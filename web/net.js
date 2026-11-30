@@ -22,8 +22,8 @@
      cached copy would play an old client against a new server. */
   for (const [tag, attrs] of [
     ['link', { rel: 'manifest', href: '/manifest.webmanifest' }],
-    ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/icons/favicon-32.png' }],
-    ['link', { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/icons/saltline.svg' }],
+    ['link', { rel: 'apple-touch-icon', href: '/icons/saltline.svg' }],
     ['meta', { name: 'theme-color', content: '#0b0d0f' }],
     ['meta', { name: 'apple-mobile-web-app-title', content: 'Saltline' }],
     ['meta', { name: 'mobile-web-app-capable', content: 'yes' }],
