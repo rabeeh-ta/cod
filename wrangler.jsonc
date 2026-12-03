@@ -28,5 +28,8 @@
   ],
   // optional, for voice behind strict NATs: Cloudflare Realtime TURN key
   //   wrangler secret put TURN_KEY_ID   ·   wrangler secret put TURN_KEY_API_TOKEN
-  "observability": { "enabled": true }
+  // Logs keep one request in a hundred. Every message a player sends to a room is a request of its own (about 15 a
+  // second each, 150 in a full room), so logging them all would use up the day's log allowance in an hour or two of
+  // play; one in a hundred still shows anything that keeps going wrong
+  "observability": { "enabled": true, "head_sampling_rate": 0.01 }
 }
