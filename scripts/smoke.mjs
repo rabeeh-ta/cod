@@ -208,26 +208,33 @@ await sleep(200);
 {
   const code = await newRoom();
   const p1 = client(code, 75), p2 = client(code, 76); await p1.in(); await p2.in();
-  // every key a page sends today (the game's match and lobby presence, the key its leave clears, the two net.js adds for voice)
+  // every key a page sends today: the game's match and lobby presence, the key its leave clears, and the mic (vm, net.js)
   const real = { m: 'tdm', tm: 1, p: [1.25, 0, -3.5], r: [0.5, -0.1], st: 1, hp: 100, w: 0, ks: 0, ln: 0, lo: 0, rd: 5, n: 'Ana', k: 2, d: 1, sh: [3, 0], h: [[1, 'peer0076', 26, 0]], dl: [], bx: [], g: [],
-    am: [1, 2], vt: null, c: '#ff4b3e', bk: [['peer0001', 0, 3, 'user-1xx', 'Bo', 1]], kt: [[1, 0], [2, 1]], ld: 'abc123', uid: 'user-75xx', ts: [4, 2], v: null, vv: 1, vm: 1 };
+    am: [1, 2], vt: null, c: '#ff4b3e', bk: [['peer0001', 0, 3, 'user-1xx', 'Bo', 1]], kt: [[1, 0], [2, 1]], ld: 'abc123', uid: 'user-75xx', ts: [4, 2], v: null, vm: 0 };
+  const nReal = Object.keys(real).length;
   p1.send({ t: 'p', d: real }); await sleep(200);
   const got = p2.msgs.find(m => m.t === 'p' && m.peer === p1.peer);
-  ok(got && JSON.stringify(got.d) === JSON.stringify(real), `all ${Object.keys(real).length} keys a page sends are relayed as they are`);
-  const from = p2.msgs.length;
-  p1.send({ t: 'p', d: Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['x' + i, 1])) });                    // too many keys in one message
-  p1.send({ t: 'p', d: { ['k'.repeat(17)]: 1 } }); p1.send({ t: 'p', d: { 'a b': 1 } }); p1.send({ t: 'p', d: JSON.parse('{"__proto__":{"x":1}}') });   // odd key names
-  for (let i = 0; i < 50; i++) p1.send({ t: 'p', d: { ['j' + i]: i } });                                             // new keys one at a time: 30 + 50 is over the 64 a presence holds
-  await sleep(400);
-  const junk = new Set(); for (const m of p2.msgs.slice(from)) if (m.t === 'p') for (const k of Object.keys(m.d)) junk.add(k);
-  ok(junk.size === 64 - Object.keys(real).length && [...junk].every(k => /^j\d+$/.test(k)), `a presence holds 64 keys: of 50 more, ${junk.size} are taken and the rest, like odd or too many keys, are not passed on`);
+  ok(got && JSON.stringify(got.d) === JSON.stringify(real), `all ${nReal} keys a page sends are relayed as they are`);
+  const seen = () => p2.msgs.filter(m => m.t === 'p' && m.peer === p1.peer);
+  let from = seen().length;
+  p1.send({ t: 'p', d: { ['k'.repeat(17)]: 1, 'a b': 1, ...JSON.parse('{"__proto__":{"x":1}}'), p: [2, 0, 2] } }); await sleep(200);
+  const odd = seen().slice(from);
+  ok(odd.length === 1 && JSON.stringify(Object.keys(odd[0].d)) === '["p"]', 'keys with odd names are left out, and the rest of the message still goes through');
+  from = seen().length;
+  p1.send({ t: 'p', d: Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['x' + i, 1])) }); await sleep(200);
+  for (let i = 0; i < 20; i++) p1.send({ t: 'p', d: { ['j' + i]: i } });
+  p1.send({ t: 'p', d: { p: [3, 0, 3], j99: 1 } }); await sleep(300);
+  const junk = new Set(); for (const m of seen().slice(from)) for (const k of Object.keys(m.d)) if (k !== 'p') junk.add(k);
+  const last = seen().pop();
+  ok(junk.size === 64 - nReal && [...junk].every(k => /^x\d+$/.test(k)), `a presence holds 64 keys: of 85 new ones, ${junk.size} are taken and the rest are not passed on`);
+  ok(last && last.d.p && last.d.p[0] === 3 && !('j99' in last.d), 'a player at the limit still moves: changes to the keys they have go through');
   const big = client(code, 77), from2 = (await big.in(), p2.msgs.length);
   for (const k of ['a', 'b', 'c']) big.send({ t: 'p', d: { [k]: 'x'.repeat(5000) } });                               // 5 KB each: the third would make the state bigger than one message
   await sleep(300);
   const sizes = p2.msgs.slice(from2).filter(m => m.t === 'p' && m.peer === big.peer).length;
   const late = client(code, 78), hl = await late.in();
   const kept = hl && hl.peers.find(p => p.peer === big.peer), kept1 = hl && hl.peers.find(p => p.peer === p1.peer);
-  ok(sizes === 2 && kept && Object.keys(kept.p).length === 2 && kept1 && Object.keys(kept1.p).length === 64 && kept1.p.n === 'Ana', 'a state never grows past the size of one message, and a late joiner is sent only what was kept');
+  ok(sizes === 2 && kept && Object.keys(kept.p).length === 2 && kept1 && Object.keys(kept1.p).length === 64 && kept1.p.n === 'Ana' && kept1.p.p[0] === 3, 'a state never grows past the size of one message, and a late joiner is sent only what was kept');
   for (const c of [p1, p2, big, late]) c.ws.close();
 }
 

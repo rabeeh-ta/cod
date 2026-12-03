@@ -49,8 +49,9 @@
 // One player's share of it is limited (see MAX_DROPS_EACH, the budgets and GUN_ROUNDS below): a drop over the budget
 // is not made, a take over it is answered with fail, and rounds over what a gun holds are left out.
 //
-// Presence is whatever the game sends, within limits (MAX_KEYS keys with short plain names, and a whole state no
-// bigger than one message): a message that goes over them is neither kept nor passed on.
+// Presence is whatever the game sends, within limits: MAX_KEYS keys with short plain names (a key over them is left
+// out, the rest of its message goes on), and a whole state no bigger than one message (a message that would make it
+// bigger is neither kept nor passed on).
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -137,16 +138,21 @@ function laid(list, add, peer) {
 }
 
 // a player's presence after a message: the keys it sent laid over what it had (or instead of it, for a full state).
-// null if it asks for more than a presence may hold; the message is then neither kept nor passed on
+// A key with an odd name is left out, and so is a new key once the presence holds MAX_KEYS; the rest of the message
+// goes through, so one bad key never freezes a player. Gives {next, d}: the new state and what is passed on. null
+// when the state would be bigger than one message: that message is then neither kept nor passed on (a page must be
+// able to send its whole state in one message after a reconnect)
 function presenceOf(had, d, full) {
-  const keys = Object.keys(d);
-  if (keys.length > MAX_KEYS || !keys.every((k) => KEY_RE.test(k))) return null;
-  if (full) return d; // no bigger than the one message it came in
-  const next = Object.assign({}, had, d);
-  if (Object.keys(next).length > MAX_KEYS) return null;
-  // a page must be able to send its whole state in one message after a reconnect, so a state is never bigger than one
-  if (JSON.stringify(next).length > MAX_MSG_BYTES) return null;
-  return next;
+  const base = full ? {} : had || {}, keep = {};
+  let n = Object.keys(base).length;
+  for (const k of Object.keys(d)) {
+    if (!KEY_RE.test(k)) continue;
+    if (!Object.hasOwn(base, k)) { if (n >= MAX_KEYS) continue; n++; }
+    keep[k] = d[k];
+  }
+  const next = full ? keep : Object.assign({}, base, keep);
+  if (tooBig(JSON.stringify(next))) return null;
+  return { next, d: keep };
 }
 
 // the map and mode a request asks for, from its JSON body
@@ -393,13 +399,13 @@ export class Room extends DurableObject {
     if (!a || a.dead) return;
 
     if (m.t === "p") {
-      const next = presenceOf(a.p, m.d, m.full);
-      if (!next) return;
-      a.p = next;
+      const got = presenceOf(a.p, m.d, m.full);
+      if (!got || (!m.full && !Object.keys(got.d).length)) return;
+      a.p = got.next;
       // the attachment survives hibernation, so late joiners get the full picture in their hello. What does not fit
       // in one (16 KB) is not passed on either: every page keeps what it is sent, so nothing unbounded goes out
       try { ws.serializeAttachment(a); } catch { return; }
-      this.broadcast(m.full ? { t: "p", peer: a.peer, d: m.d, full: true } : { t: "p", peer: a.peer, d: m.d }, ws);
+      this.broadcast(m.full ? { t: "p", peer: a.peer, d: got.d, full: true } : { t: "p", peer: a.peer, d: got.d }, ws);
     } else if (m.t === "map" && MAPS.includes(m.d.map)) {
       // a private room's map, changed from its lobby. Everyone moves to it, so nobody plays a different map in the same room
       if (await this.ctx.storage.get("mm")) return;
