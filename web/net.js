@@ -1,15 +1,12 @@
-/* Saltline network adapter: runs the game outside claude.ai, on Cloudflare.
-   The multiplayer layer was written against the claude.ai artifact runtime (window.claude.use('room' | 'user' |
-   'permissions' | 'db' | 'dictation' | 'tts')). This file provides the same interface:
-     room        -> a WebSocket to a Cloudflare Durable Object (one per room code, max 10 players)
-     user        -> an anonymous id kept in localStorage
-     permissions -> everything granted except the mic, which follows the browser's own permission
-     dictation   -> drives VOICE CHAT. The game's mic key (V), its touch MIC button and its "Mic on/off" HUD all
-                    work as before, but instead of speech-to-text the mic now goes out as live audio (WebRTC,
-                    peer to peer, signalled through the room's Durable Object, STUN/TURN from Cloudflare)
-     tts, db     -> not provided (typed radio, which tts read aloud, is gone; db was only for connection diagnostics)
+/* Saltline network adapter: connects the game to Cloudflare.
+   The game's multiplayer layer reads window.__SALTLINE_HOST (scripts/host-hooks.mjs makes it do so), set up here:
+     uid  -> an anonymous id kept in localStorage
+     room -> a WebSocket to a Cloudflare Durable Object (one per room code, max 10 players), once a room is chosen
+     mic  -> VOICE CHAT. The game's mic key (V), its touch MIC button and its "Mic on/off" HUD switch the mic, which
+             goes out as live audio (WebRTC, peer to peer, signalled through the room's Durable Object, STUN/TURN from
+             Cloudflare). Its permission is the browser's own
    It also owns the front end around the matches: home, quick play, private match and the room lobby.
-   Loaded as a plain <script> right before the multiplayer layer, so window.claude exists when that layer starts.
+   Loaded as a plain <script> right before the multiplayer layer, so window.__SALTLINE_HOST exists when that layer starts.
    It brings in touch.js too: the layout editor for the touch buttons (Settings → Touch controls), fullmap.js: the
    whole map in the top right corner of the pause screen, fragpath.js: the path of a cooked grenade, and bag.js: the two
    things a player carries in a match and the guns left on the ground (B opens the bag, G picks a gun up), and news.js: the
@@ -415,7 +412,7 @@
     };
   })();
 
-  /* ------------------------------------------------------------------ the runtime the game expects */
+  /* ------------------------------------------------------------------ the mic, as the game sees it */
   let micGranted = false;
   async function micState() {
     if (!voice.supported) return 'unavailable';
@@ -424,7 +421,7 @@
   async function micRequest() {
     const st = await micState();
     if (st !== 'prompt') return st;
-    // the game asks once on load; on the open web a mic prompt nobody asked for is rude, so wait for a key or tap
+    // a mic prompt nobody asked for is rude, so ask only on a key or tap
     if (navigator.userActivation && !navigator.userActivation.isActive) return 'prompt';
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -433,25 +430,12 @@
       return 'granted';
     } catch { return 'denied'; }
   }
-  const permissions = {
-    async state(name) {
-      if (name) return name === 'dictation' ? micState() : name === 'db' ? 'denied' : 'granted';
-      return { room: 'granted', user: 'granted', db: 'denied', dictation: await micState() };
-    },
-    async request(names) {
-      const out = { room: 'granted', user: 'granted', db: 'denied' };
-      if ((names || []).includes('dictation')) out.dictation = await micRequest();
-      return out;
-    },
-    manage() { return Promise.reject({ code: 'unsupported' }); }, // the game then explains where to switch it on
-  };
-
-  // the game's radio mic, wired to voice chat: start() opens the mic to the room, stop() closes it
+  // the game's mic: state() and request() follow the browser's permission, start() opens the mic to the room, stop() closes it
   function makeVoiceMic() {
     const fns = [];
     const emit = e => { for (const f of fns) try { f(e); } catch { /* fine */ } };
     return {
-      onPartial() {}, onFinal() {}, onState(f) { fns.push(f); },
+      state: micState, request: micRequest, onState(f) { fns.push(f); },
       async start() {
         emit({ state: 'starting' });
         try { await voice.micOn(); } catch (e) {
@@ -482,20 +466,9 @@
   }
   const voiceMic = makeVoiceMic();
   window.__net = { session, voice: () => voice.debug(), room: () => room }; // for the console: __net.voice(); the room for the colour rows
-  const user = { id: () => Promise.resolve(uid), profiles: () => Promise.resolve({}) };
 
   window.__SALTLINE_ROOM = () => roomReady; // the room for the rest of the page (web/bag.js), once it is set up
-  window.claude = {
-    use(name) {
-      switch (name) {
-        case 'room': return roomReady;
-        case 'user': return Promise.resolve(user);
-        case 'permissions': return Promise.resolve(permissions);
-        case 'dictation': return roomReady.then(r => (r && voice.supported ? voiceMic : null));
-        default: return Promise.resolve(null);
-      }
-    },
-  };
+  window.__SALTLINE_HOST = { uid, room: roomReady, mic: roomReady.then(r => (r && voice.supported ? voiceMic : null)) };
 
   /* ------------------------------------------------------------------ front end (home, quick play, private match, room lobby), voice panel */
   const ui = (() => {
@@ -809,8 +782,8 @@
       @media (prefers-reduced-motion: reduce) { #view, .net-load { transition: none; } }
       /* quick play has no room lobby: the first screen is home, so the game's title screen must never paint, not even for a frame */
       html.net-public #ui .m-title { visibility: hidden !important; }
-      /* the room lobby: solo lives on the first screen now, and there is no permissions menu outside claude.ai */
-      .mp-lobby [data-mp="solo"], .mp-lobby [data-mp="perms"] { display: none !important; }
+      /* the room lobby: solo lives on the first screen now */
+      .mp-lobby [data-mp="solo"] { display: none !important; }
     `;
     document.head.appendChild(css);
 

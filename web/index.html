@@ -1,6 +1,5 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>COD</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;900&family=IBM+Plex+Mono:wght@400;500&family=Barlow+Condensed:wght@400;500;600&display=swap">
 <style>
@@ -6854,7 +6853,7 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
       seen: new Map(), shSeq: 0, shot: null, hSeq: 0, hits: [], dSeq: 0, dl: [], bSeq: 0, bx: [], bank: {},
       dirty: true, sendT: 0, away: false, obj: '', tally: '', board: false, boardPin: false, hudT: 0, round: 0, last: {}, final: null, warned: 0, frame: 0,
     };
-    const net = { sent: 0, err: '', db: null, perm: '', room: null, user: null, perms: null, ch: null, named: false, myPeer: null, myId: null, prof: {}, state: 'connecting', why: '', lobbyPeers: [] };
+    const net = { sent: 0, err: '', room: null, ch: null, named: false, myPeer: null, myId: null, state: 'connecting', why: '', lobbyPeers: [] };
     const remotes = new Map();
     const S = () => stats[mp.mode] || stats.dm;
     /* ---- scores (scripts/score-hooks.mjs) */
@@ -6876,15 +6875,12 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
     }
 
     /* ------------------------------------------------------------------ names and colours */
-    function profileOf(id) { return id && net.prof[id] || null; }
-    function displayName(id, peer, typed) { if (typed) return typed; const p = profileOf(id); return p && p.name || 'Breacher ' + String(peer || '').slice(-3).toUpperCase(); }
-    function shortName(id, peer, typed) { if (typed) return typed; const n = displayName(id, peer); return (profileOf(id) && profileOf(id).name ? n.split(/\s+/)[0] : n).slice(0, 16); }
-    // a player's own colour: the one they picked, else their claude.ai colour, else one from the palette
+    function displayName(id, peer, typed) { return typed || 'Breacher ' + String(peer || '').slice(-3).toUpperCase(); }
+    function shortName(id, peer, typed) { return typed || displayName(id, peer).slice(0, 16); }
+    // a player's own colour: the one they picked, else one from the palette
     function cssColor(id, peer, tm, picked) {
       if (tm === 0 || tm === 1) return TEAMS[tm].css;
       if (isHex(picked)) return picked.toLowerCase();
-      const p = profileOf(id);
-      if (p && isHex(p.color)) return p.color;
       return PALETTE[hash(id || peer) % PALETTE.length];
     }
     const my = { color: '', name: '' };
@@ -6893,19 +6889,6 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
     const myColor = () => my.color || PALETTE[hash(net.myId || net.myPeer || 'me') % PALETTE.length];
     window.__SALTLINE_COLOR = { palette: PALETTE, names: SHADES, get: () => myColor(), set(c) { if (!isHex(c)) return false; my.color = c.toLowerCase(); try { localStorage.setItem('saltline.mp.color', my.color); } catch { /* this visit only */ } lobbySig = ''; try { lobbyPresence(); renderLobby(); } catch { /* not built yet */ } mp.dirty = true; return true; } };
     const hexOf = css => parseInt(String(css).slice(1), 16) || 0xe8e4da;
-    let resolving = false;
-    function resolve(ids) {
-      if (!net.user || resolving) return;
-      ids = [...new Set(ids.filter(Boolean))];
-      if (!ids.some(i => !(i in net.prof))) return;
-      resolving = true;
-      net.user.profiles(ids).then(ps => {
-        resolving = false;
-        for (const id of ids) { const p = ps && ps[id]; net.prof[id] = { name: p && p.name || '', color: p && p.color || '' }; }
-        lobbySig = ''; renderLobby();
-        for (const R of remotes.values()) restyle(R, true);
-      }, () => { resolving = false; });
-    }
 
     /* ------------------------------------------------------------------ lobby (the outer page) */
     const titleMain = root.querySelector('.m-title-main');
@@ -6936,7 +6919,6 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
       <p class="mp-stat" data-mp-f="stat"></p>
       <div class="mp-foot">
         <div class="mp-colors"><label for="mp-name">Your name</label><input id="mp-name" class="mp-name" type="text" maxlength="16" autocomplete="off" spellcheck="false"><span role="group" aria-label="Your colour" class="mp-sw" data-mp-f="colors"></span></div>
-        <button class="btn small" data-mp="perms" hidden>Open permissions</button>
         <button class="btn small" data-mp="mic" hidden>Allow mic</button>
         <button class="btn small" data-mp="solo">Play solo</button>
         <button class="btn small" data-act="settings">Settings</button>
@@ -6946,7 +6928,6 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
     const f = k => lobby.querySelector(`[data-mp-f="${k}"]`);
     const joinBtns = [...lobby.querySelectorAll('[data-mp^="join-"]')];
     const joinDm = lobby.querySelector('[data-mp="join-dm"]');
-    const permBtn = lobby.querySelector('[data-mp="perms"]');
 
     // ways back to the lobby from the solo title and from every card
     const toLobbyTitle = el('button', 'btn', 'Multiplayer'); toLobbyTitle.dataset.mp = 'to-lobby-title';
@@ -6986,9 +6967,7 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
       else if (a === 'to-lobby-title') setView(true);
       else if (a === 'lobby') leave();
       else if (a === 'color' && isHex(b.dataset.c)) { my.color = b.dataset.c.toLowerCase(); try { localStorage.setItem('saltline.mp.color', my.color); } catch { /* fine */ } lobbySig = ''; lobbyPresence(); renderLobby(); }
-      else if (a === 'mic') { if (radio.perm === 'denied' && net.perms) net.perms.manage().catch(() => {}); else if (radio.perm !== 'granted') askMic(); }
-      else if (a === 'hear') { radio.hear = !radio.hear; try { localStorage.setItem('saltline.mp.hear', radio.hear ? '1' : '0'); } catch { /* fine */ } if (!radio.hear) try { radio.tts && radio.tts.stop(); } catch { /* fine */ } micHud(); }
-      else if (a === 'perms' && net.perms) net.perms.manage().then(() => { f('netnote').textContent = 'Reload the page to connect.'; }, () => { f('netnote').textContent = 'Open the Permissions menu on this page, allow the connection, then reload.'; });
+      else if (a === 'mic') { if (radio.perm !== 'granted' && radio.perm !== 'denied') askMic(); }
     });
     // Enter on the title deploys the solo mission; while the lobby is showing that would be a surprise
     addEventListener('keydown', ev => {
@@ -7022,10 +7001,9 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
       if (root.classList.contains('mp-solo') || game.state !== 'title') return;
       const es = lobbyEntries();
       const ok = net.state === 'on';
-      const sig = net.state + net.why + myColor() + my.name + '|' + es.map(e => [e.peer, e.c, e.n, e.m, e.tm, e.k, e.ts && e.ts.join('-'), profileOf(e.id) ? profileOf(e.id).name : '?'].join(',')).join(';');
+      const sig = net.state + net.why + myColor() + my.name + '|' + es.map(e => [e.peer, e.c, e.n, e.m, e.tm, e.k, e.ts && e.ts.join('-')].join(',')).join(';');
       if (sig === lobbySig) return;
       lobbySig = sig;
-      resolve(es.map(e => e.id));
       const byK = (a, b) => b.k - a.k;
       const dm = es.filter(e => e.m === 'dm').sort(byK);
       const tm = [0, 1].map(i => es.filter(e => e.m === 'tdm' && e.tm === i).sort(byK));
@@ -7049,7 +7027,6 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
       }
       f('online').textContent = ok ? es.length + (es.length === 1 ? ' breacher online' : ' breachers online') : net.state === 'connecting' ? 'Connecting' : 'Offline';
       f('netnote').textContent = ok ? '' : NOTES[net.why] || '';
-      permBtn.hidden = !(net.why === 'denied' && net.perms);
       for (const b of joinBtns) b.disabled = !ok;
     }
 
@@ -7066,34 +7043,15 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
       net.room.presence(o).then(() => { net.sent++; }, e => { lobbyPresSig = ''; net.err = 'lobby:' + (e && e.code || 'error'); });
     }
     async function connect() {
-      let c = window.claude;
-      for (let i = 0; i < 24 && !(c && typeof c.use === 'function'); i++) { await new Promise(r => setTimeout(r, 500)); c = window.claude; }
-      if (!c || typeof c.use !== 'function') { net.state = 'off'; net.why = 'nohost'; renderLobby(); return; }
-      try { initRadio(c); } catch { /* no radio */ }
-      let room = null, user = null, perms = null, db = null;
-      try { [room, user, perms, db] = await Promise.all([c.use('room'), c.use('user'), c.use('permissions'), c.use('db')]); } catch { room = null; }
-      net.db = db; net.hasRoom = !!room; net.hasUser = !!user;
-      net.user = user; net.perms = perms;
+      const host = window.__SALTLINE_HOST;
+      if (!host) { net.state = 'off'; net.why = 'nohost'; renderLobby(); return; }
+      net.myId = host.uid || null;
+      try { initRadio(host); } catch { /* no voice chat */ }
+      let room = null;
+      try { room = await host.room; } catch { room = null; }
       if (!room) { net.state = 'off'; net.why = 'nohost'; lobbySig = ''; renderLobby(); return; }
-      // ask for the connection up front, in one dialog, instead of leaving it to a background call the viewer may never notice
-      if (perms) {
-        let st = null;
-        try { st = await perms.state(); } catch { st = null; }
-        if (st && (st.room === 'prompt' || st.user === 'prompt')) {
-          net.why = 'prompt'; lobbySig = ''; renderLobby();
-          try { st = await perms.request(['room', 'user', 'db', 'dictation']); } catch { /* the room call below will ask instead */ }
-          micAsked(true);
-        } else if (st && st.dictation === 'prompt' && !micAsked()) { // already connected on an earlier visit: ask for the mic once, without holding up the lobby
-          micAsked(true);
-          perms.request(['dictation']).then(s2 => { if (s2 && s2.dictation) { radio.perm = s2.dictation; micHud(); } }, () => {});
-        }
-        if (st && st.dictation) { radio.perm = st.dictation; try { micHud(); } catch { /* not built yet */ } }
-        try { net.perm = JSON.stringify(st); } catch { net.perm = ''; }
-        if (st && st.room === 'denied') { net.state = 'off'; net.why = 'denied'; lobbySig = ''; renderLobby(); return; }
-        net.why = '';
-      }
       net.room = room;
-      const dead = e => { net.state = 'off'; net.why = e && e.code === 'not_granted' ? 'denied' : 'lost'; net.room = null; lobbySig = ''; if (mp.live) leave(); else renderLobby(); };
+      const dead = () => { net.state = 'off'; net.why = 'lost'; net.room = null; lobbySig = ''; if (mp.live) leave(); else renderLobby(); };
       room.onPeers(ch => {
         net.lobbyPeers = ch.peers;
         const me = ch.peers.find(p => p.sameTab);
@@ -7101,23 +7059,16 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
         renderLobby();
       }, dead);
       lobbyPresence();
-      if (user) user.id().then(id => { net.myId = id || null; lobbyPresence(); }, () => {});
       setTimeout(stuck, 6000);
     }
-    // still not in the room after a few seconds: find out whether the viewer was asked and has not answered, or said no
-    async function stuck() {
+    // still not in the room after a few seconds: say so
+    function stuck() {
       if (net.state !== 'connecting') return;
-      let st = '';
-      try { st = net.perms ? await net.perms.state('room') : ''; } catch { st = ''; }
-      if (net.state !== 'connecting') return;
-      net.why = st === 'denied' ? 'denied' : st === 'prompt' ? 'prompt' : 'slow';
-      lobbySig = ''; renderLobby();
+      net.why = 'slow'; lobbySig = ''; renderLobby();
       setTimeout(stuck, 4000);
     }
     const NOTES = {
       nohost: 'You are not in a room. Pick Multiplayer to join a match or a room. Solo works either way.',
-      denied: 'This page is not allowed to connect you with your team. Switch it back on in the page’s Permissions menu, then reload.',
-      prompt: 'Waiting for your OK. If Claude asked whether this page may connect you with your team, allow it.',
       slow: 'Still connecting to the team server. If this does not clear, reload the page.',
       lost: 'Lost the connection to the team server. Reload the page to rejoin.',
     };
@@ -7638,12 +7589,6 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
       row.appendChild(nameEl(V, 'vn'));
       pushRow(row, 6500);
     }
-    function radioLine(W, text) {
-      if (!W) return;
-      const row = el('div', 'mp-kl radio' + (W.me ? ' mine' : ''));
-      row.append(iconEl('mic'), nameEl(W, 'kn'), el('span', 'say', text));
-      pushRow(row, 9000);
-    }
     // a plain line in the same list: joins, leaves, notes. `W` puts a player's name in front, in their colour
     function feed(text, W) {
       const row = el('div', 'mp-kl info');
@@ -7736,11 +7681,9 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
         // the same player back within a minute (a dropped connection, a reload, a change of side): carry on from what was
         // seen from them, so a death or a hit in this first message still counts
         R.shSeq = back.sh; R.hSeq = back.h; R.dSeq = back.dl; R.bSeq = back.bx; R.gSeq = back.g; R.vSeq = maxSeq(pr.v);
-        resolve([R.id]);
         feed(ld && back.ld && ld !== back.ld ? 'reloaded and is back' : R.tm !== back.tm && (R.tm === 0 || R.tm === 1) ? 'joined ' + TEAMS[R.tm].name : 'is back', who(R.peer));
       } else if (first) {
         R.shSeq = Array.isArray(pr.sh) ? +pr.sh[0] || 0 : 0; R.hSeq = maxSeq(pr.h); R.dSeq = maxSeq(pr.dl); R.bSeq = maxSeq(pr.bx); R.gSeq = maxSeq(pr.g); R.vSeq = maxSeq(pr.v);
-        resolve([R.id]);
         if (performance.now() - mp.joinedAt > 1500) feed('dropped in', who(R.peer));
         return;
       } else if (ld && ldWas && ld !== ldWas) feed('reloaded and is back', who(R.peer)); // reloaded so fast the room never saw them go
@@ -8377,84 +8320,64 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
 
     /* ------------------------------------------------------------------ radio: hold V and talk. The platform turns your words into text (the page never
        gets the sound), the text goes to the match, and each player's page can read it out in a voice. Team play keeps it to your team. */
-    const radio = { dict: null, tts: null, perm: '', state: 'idle', down: false, partial: '', sent: [], seq: 0, hear: true };
-    try { radio.hear = localStorage.getItem('saltline.mp.hear') !== '0'; } catch { /* fine */ }
+    const radio = { mic: null, perm: '', state: 'idle', down: false };
     const micEl = el('div', 'mp-mic'); const micKey = el('kbd', '', 'V'); const micText = el('em');
     micEl.append(micKey, el('b', '', 'Mic'), micText); micEl.hidden = true;
     const micBtn = el('button', 'mp-micbtn', 'MIC'); micBtn.type = 'button'; micBtn.hidden = true; micBtn.setAttribute('aria-label', 'Mic on or off');
     micBtn.addEventListener('pointerdown', ev => { ev.preventDefault(); micToggle(); });
     mpui.append(micEl, micBtn);
-    const VOICES = ['buttery', 'airy', 'glassy', 'rounded'];
-    const voiceOf = peer => { let h = 0; for (let i = 0; i < peer.length; i++) h = (h * 31 + peer.charCodeAt(i)) >>> 0; return VOICES[h % 4]; };
-    const cleanSay = t => String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110);
     function micHud() {
-      micEl.hidden = !radio.dict; micBtn.hidden = !radio.dict;
+      micEl.hidden = !radio.mic; micBtn.hidden = !radio.mic;
       const live = radio.state === 'listening', busy = radio.state === 'starting' || radio.state === 'finishing';
       micEl.classList.toggle('on', live); micEl.classList.toggle('wait', busy); micBtn.classList.toggle('active', live || busy);
-      const t = live ? (radio.partial || 'On') : radio.state === 'starting' ? 'Opening' : radio.state === 'finishing' ? 'Closing' : radio.perm === 'granted' || !net.perms ? 'Off' : radio.perm === 'denied' ? 'Blocked' : 'Press to allow';
+      const t = live ? 'On' : radio.state === 'starting' ? 'Opening' : radio.state === 'finishing' ? 'Closing' : radio.perm === 'granted' ? 'Off' : radio.perm === 'denied' ? 'Blocked' : 'Press to allow';
       if (micText.textContent !== t) micText.textContent = t;
-      const mb = lobby.querySelector('[data-mp="mic"]'), hb = lobby.querySelector('[data-mp="hear"]');
-      if (mb) { mb.hidden = !radio.dict; mb.textContent = radio.perm === 'granted' ? 'Mic allowed · ' + kn('mic') + ' switches it on in a match' : radio.perm === 'denied' ? 'Mic blocked · open permissions' : 'Allow mic'; }
-      if (hb) { hb.hidden = !radio.tts; hb.textContent = 'Radio voice: ' + (radio.hear ? 'on' : 'off'); hb.setAttribute('aria-pressed', String(radio.hear)); }
+      const mb = lobby.querySelector('[data-mp="mic"]');
+      if (mb) { mb.hidden = !radio.mic; mb.textContent = radio.perm === 'granted' ? 'Mic allowed · ' + kn('mic') + ' switches it on in a match' : radio.perm === 'denied' ? 'Mic blocked · allow it in the browser’s site settings' : 'Allow mic'; }
     }
-    function say(text) {
-      const t = cleanSay(text); if (!t || !mp.live) return;
-      radio.sent.push([++radio.seq, t]); while (radio.sent.length > 2) radio.sent.shift();
-      mp.dirty = true; radioLine(who(net.myPeer), t);
-    }
-    function heard(R, text) {
-      if (mp.mode === 'tdm' && R.tm !== mp.team) return;
-      const t = cleanSay(text); if (!t) return;
-      radioLine(who(R.peer), t);
-      if (radio.tts && radio.hear && radio.state === 'idle') try { const p = radio.tts.add([{ text: t, voice: voiceOf(R.peer) }]); if (p && p.catch) p.catch(() => {}); } catch { /* the line is on screen either way */ }
-    }
-    function micAsked(set) { try { if (set) localStorage.setItem('saltline.mp.micAsked', '1'); return localStorage.getItem('saltline.mp.micAsked') === '1'; } catch { return true; } }
     function askMic() {
-      if (!net.perms) return Promise.resolve('');
-      return net.perms.request(['dictation']).then(st => { radio.perm = st && st.dictation || radio.perm; micHud(); return radio.perm; }, () => radio.perm);
+      if (!radio.mic) return Promise.resolve('');
+      return radio.mic.request().then(st => { radio.perm = st || radio.perm; micHud(); return radio.perm; }, () => radio.perm);
     }
-    // the mic is the player's switch: V turns it on, V turns it off. It opens only once they have allowed it for this page
+    // the mic is the player's switch: V turns it on, V turns it off. It opens only once the browser allows it
     function micToggle() {
       if (!mp.live || game.state !== 'playing') return;
       const tell = (t, n) => { try { hud.message(t, n); } catch { /* fine */ } };
       if (radio.down || radio.state === 'listening' || radio.state === 'starting') { pttUp(true); tell('Mic off', 2); return; }
-      const d = radio.dict;
-      if (!d) { tell('Voice chat is not available in this browser', 4.5); return; }
-      if (radio.perm !== 'granted' && net.perms) { // not allowed yet: ask, or say where to switch it back on. Nothing is heard until the answer is yes
-        net.perms.state('dictation').then(st => {
+      const m = radio.mic;
+      if (!m) { tell('Voice chat is not available in this browser', 4.5); return; }
+      if (radio.perm !== 'granted') { // not allowed yet: ask, or say where to switch it back on. Nothing is heard until the answer is yes
+        m.state().then(st => {
           radio.perm = st || radio.perm; micHud();
           if (st === 'granted') tell('Mic allowed. Press ' + kn('mic') + ' to switch it on', 3.5);
           else if (st === 'prompt') return askMic().then(p => tell(p === 'granted' ? 'Mic allowed. Press ' + kn('mic') + ' to switch it on' : 'Mic not allowed. It stays off until you allow it', 3.5));
-          else tell(st === 'denied' ? 'The mic is switched off for this page. Turn it on in the page’s Permissions menu' : 'The mic is not available in this browser', 5);
+          else tell(st === 'denied' ? 'The mic is blocked for this site. Allow it in the browser’s site settings' : 'The mic is not available in this browser', 5);
         }, () => {});
         return;
       }
       radio.down = true;
-      try { if (radio.tts) radio.tts.stop(); } catch { /* fine */ }
-      let p; try { p = d.start(); } catch (e) { p = Promise.reject(e); }
+      let p; try { p = m.start(); } catch (e) { p = Promise.reject(e); }
       Promise.resolve(p).then(() => { if (radio.down) tell('Mic on. Press ' + kn('mic') + ' to switch it off', 3); }, e => {
         radio.down = false; const c = e && e.code;
         if (c === 'not_granted') radio.perm = 'denied';
-        if (c && c !== 'stopped' && c !== 'dismissed') tell(c === 'not_granted' ? 'The mic is switched off for this page' : c === 'rate_limited' ? 'The mic is busy. Try again in a moment' : 'The mic did not start. Try again', 3.5);
+        if (c && c !== 'stopped' && c !== 'dismissed') tell(c === 'not_granted' ? 'The mic is blocked for this site' : 'The mic did not start. Try again', 3.5);
         micHud();
       });
     }
     function pttUp(force) {
       if (!radio.down && !force) return;
       radio.down = false;
-      try { const p = radio.dict && radio.dict.stop(); if (p && p.catch) p.catch(() => {}); } catch { /* fine */ }
+      try { const p = radio.mic && radio.mic.stop(); if (p && p.catch) p.catch(() => {}); } catch { /* fine */ }
     }
     addEventListener('keydown', ev => { if (ev.code && ev.code === kb.mic && !ev.repeat && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !(ev.target && ev.target.tagName === 'INPUT')) micToggle(); }, true);
     keyWatch.push(() => { micKey.textContent = kn('mic'); try { micHud(); } catch { /* not built yet */ } });
     function closeChat() { /* typed radio is gone; leaving a match still calls this */ }
-    function initRadio(c) {
-      Promise.all([c.use('dictation'), c.use('tts'), c.use('permissions')]).then(([d, t, perms]) => {
-        radio.dict = d || null; radio.tts = t || null; if (perms && !net.perms) net.perms = perms;
-        if (d) {
-          d.onPartial(e => { radio.partial = cleanSay(e && e.text).slice(-46); micHud(); });
-          d.onFinal(e => { radio.partial = ''; if (radio.state !== 'idle' && (radio.perm === 'granted' || !net.perms)) say(e && e.text); micHud(); }); // words count only while the mic is switched on and allowed
-          d.onState(e => { radio.state = e && e.state || 'idle'; if (radio.state === 'idle') { const was = radio.down; radio.down = false; radio.partial = ''; if (e && e.reason === 'not_granted') radio.perm = 'denied'; if (was && mp.live) try { hud.message(e && e.reason === 'time_limit' ? 'Mic off after an hour. Press ' + kn('mic') + ' to switch it back on' : 'Mic off. Press ' + kn('mic') + ' to switch it back on', 3.5); } catch { /* fine */ } } micHud(); });
-          if (net.perms) net.perms.state('dictation').then(st => { radio.perm = st || ''; micHud(); }, () => {});
+    function initRadio(host) {
+      Promise.resolve(host.mic).then(m => {
+        radio.mic = m || null;
+        if (m) {
+          m.onState(e => { radio.state = e && e.state || 'idle'; if (radio.state === 'idle') { const was = radio.down; radio.down = false; if (e && e.reason === 'not_granted') radio.perm = 'denied'; if (was && mp.live) try { hud.message('Mic off. Press ' + kn('mic') + ' to switch it back on', 3.5); } catch { /* fine */ } } micHud(); });
+          m.state().then(st => { radio.perm = st || ''; micHud(); }, () => {});
         }
         micHud();
       }, () => {});
@@ -8509,29 +8432,16 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
     const BUILD = 19;
     const pauseStat = el('p', 'm-line mp-pause-note mp-stat');
     if (pausedCard) pausedCard.insertBefore(pauseStat, pausedCard.querySelector('.m-actions'));
-    const uaBrief = () => { try { const d = navigator.userAgentData; if (d && d.brands) return d.brands.map(b => b.brand + ' ' + b.version).join(', ') + ' / ' + d.platform; } catch { /* fall through */ } return String(navigator.userAgent || '').slice(0, 140); };
-    const micPolicy = () => { try { const fp = document.featurePolicy || document.permissionsPolicy; return fp && fp.allowsFeature ? String(fp.allowsFeature('microphone')) : 'unknown'; } catch { return 'unknown'; } };
     function status() {
       let linked = false; try { linked = !!(net.room && net.room.connected()); } catch { linked = false; }
-      const here = { dm: 0, tdm: 0, solo: 0, lobby: 0 }; let total = 0;
-      for (const p of net.lobbyPeers) { if (!p || p.kind !== 'viewer') continue; total++; const m = p.presence && p.presence.m; here[m === 'dm' || m === 'tdm' || m === 'solo' ? m : 'lobby']++; }
-      return { build: BUILD, state: net.state, why: net.why, linked, here: total, dm: here.dm, tdm: here.tdm, solo: here.solo, lobby: here.lobby,
-        mode: mp.live ? mp.mode : '', team: mp.live ? mp.team : -1, inMatch: mp.live ? remotes.size + 1 : 0, game: game.state, sent: net.sent > 0, err: net.err,
-        perm: net.perm, dict: !!radio.dict, tts: !!radio.tts, micPerm: radio.perm, lang: navigator.language || '', langs: (navigator.languages || []).slice(0, 4).join(','), ua: uaBrief(), micPolicy: micPolicy(), room: !!net.hasRoom, user: !!net.hasUser, peer: net.myPeer || '', framed: window.top !== window };
+      let here = 0; for (const p of net.lobbyPeers) if (p && p.kind === 'viewer') here++;
+      return { build: BUILD, state: net.state, linked, here, inMatch: mp.live ? remotes.size + 1 : 0, err: net.err };
     }
-    let diagSig = '', diagBusy = false, diagId = '';
     function report() {
       const s = status();
       const line = `Build ${s.build} · ${s.state === 'on' ? (s.linked ? 'connected' : 'reconnecting') : s.state === 'off' ? 'offline' : 'connecting'} · ${s.here} here` + (mp.live ? ` · ${s.inMatch} in this match` : '') + (s.err ? ` · ${s.err}` : '');
       const st = f('stat'); if (st.textContent !== line) st.textContent = line;
       if (pauseStat.textContent !== line) pauseStat.textContent = line;
-      if (!net.db || diagBusy) return;
-      const sig = JSON.stringify(s);
-      if (sig === diagSig) return;
-      if (!diagId) diagId = net.myId || ('anon-' + (net.myPeer || Math.random().toString(36).slice(2, 10)));
-      diagBusy = true; diagSig = sig;
-      let w; try { w = net.db.doc('diag/' + diagId).set({ ...s, at: Date.now() }); } catch { w = Promise.reject(); }
-      Promise.resolve(w).then(() => { diagBusy = false; }, () => { diagBusy = false; net.db = null; });
     }
     setInterval(report, 4000); setTimeout(report, 1500);
     try {
@@ -8551,7 +8461,7 @@ window.__SALTLINE_SFX={"ding":["data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPA
     } catch { /* the panel is optional */ }
     applyKeys(false);
 
-    window.__mp = { kb, setKey, BINDS, mp, net, remotes, stats, enter, leave, status, frag, startCook, releaseFrag, feed, knife, setKnife, roundOver, my, lean, radio, say, sfxName, killLine, who }; // for debugging from the console
+    window.__mp = { kb, setKey, BINDS, mp, net, remotes, stats, enter, leave, status, frag, startCook, releaseFrag, feed, knife, setKnife, roundOver, my, lean, radio, sfxName, killLine, who }; // for debugging from the console
   }
 })();
 </script>

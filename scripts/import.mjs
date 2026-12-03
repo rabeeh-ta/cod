@@ -4,7 +4,7 @@
 // The game code is left as it is; only these targeted edits are made, and each one fails loudly if its anchor moved:
 //   1. drop the embedded "version 8" build (1.9 MB of base64 that loads only from a menu button)
 //   2. empty the author's note (the menu code needs the element; with no v8 build the game keeps it hidden)
-//   3. swap the lobby's team-server label for the room, and reword the offline note (it pointed at claude.ai)
+//   3. swap the lobby's team-server label for the room
 //   4. load /net.js (the Cloudflare adapter) right before the multiplayer layer
 //   5. louder enemy footsteps: more gain point blank, a gentler fade with distance (hearing ranges unchanged), teammates much quieter (5%)
 //   6. a new round restarts every player: new spawn point, full health and ammo (it used to reset only the kill counts)
@@ -16,6 +16,7 @@
 //  11. window.__SALTLINE_COLOR: the player's colour, settable from web/net.js
 //  12. the score hooks: kills and deaths right across reconnects, reloads, rounds and changes of side (scripts/score-hooks.mjs)
 //  13. the bag hooks: two things carried, guns dropped on going down and picked up from the ground (scripts/bag-hooks.mjs)
+//  14. the host hooks: no claude.ai runtime left; the game talks to window.__SALTLINE_HOST from web/net.js (scripts/host-hooks.mjs)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,7 @@ import { applyGunHooks } from './gun-hooks.mjs';
 import { applyPerfHooks } from './perf-hooks.mjs';
 import { applyScoreHooks } from './score-hooks.mjs';
 import { applyBagHooks } from './bag-hooks.mjs';
+import { applyHostHooks } from './host-hooks.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = resolve(process.cwd(), process.argv[2] || 'COD.html');
@@ -42,7 +44,6 @@ once(/<aside class="m-callout"[\s\S]*?<\/aside>/,
   "the author's note");
 once(/\/\* Felix's note[^*]*\*\//, "/* author's note (kept empty): floats top right; dismissing folds it to a tab */", "the note's CSS comment");
 once(/<span>[^<]*team server<\/span>/, '<span data-net-room>Online room</span>', 'the lobby eyebrow');
-once(/nohost: '[^']*'/, "nohost: 'You are not in a room. Pick Multiplayer to join a match or a room. Solo works either way.'", 'the offline note');
 once('<script>\n/* Saltline multiplayer layer.', '<script src="/net.js"></script>\n<script>\n/* Saltline multiplayer layer.', 'the multiplayer layer');
 
 once("const STEP = { run: 26, walk: 18, crouch: 6, gRun: 2.5, gWalk: 2, gCrouch: .8 };", "const STEP = { run: 26, walk: 18, crouch: 6, gRun: 4.5, gWalk: 3.6, gCrouch: 1.3 };", 'the footstep levels');
@@ -72,9 +73,12 @@ html = applyGunHooks(html);
 html = applyPerfHooks(html);
 html = applyScoreHooks(html);
 html = applyBagHooks(html);
+html = applyHostHooks(html);
 
 const leftover = html.match(/blend-ed|felix|claude\.ai\/artifact/gi);
 if (leftover) throw new Error(`import: personal references left in the game: ${[...new Set(leftover)].join(', ')}`);
+const runtime = html.match(/.{0,40}(?:claude|anthropic).{0,40}/gi);
+if (runtime) throw new Error(`import: claude.ai runtime left in the game (scripts/host-hooks.mjs should have removed it):\n  ${runtime.join('\n  ')}`);
 
 writeFileSync(resolve(root, 'web/index.html'), html);
 console.log(`web/index.html  ${(before / 1e6).toFixed(2)} MB -> ${(html.length / 1e6).toFixed(2)} MB`);
