@@ -156,12 +156,18 @@
   async function makeMaterials(G) {
     const T = G.THREE, loader = new T.TextureLoader(), aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), mats = {};
     const one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); return t; };
+    /* A set whose pictures do not load is drawn in one flat colour of its own, and said: one lost file used to stop the whole map
+       from starting. The stand-ins are a colour, a flat relief and an even roughness. */
+    const FLAT = { plaster: '#c9c0ac', yard: '#9a7f60', desert: '#b08e78' };
+    const flat = (css, srgb, tile) => { const c = document.createElement('canvas'); c.width = c.height = 4; const g = c.getContext('2d'); g.fillStyle = css; g.fillRect(0, 0, 4, 4); const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.repeat.set(1 / tile, 1 / tile); return t; };
     const own = async (name, file, tile, macro, color = 0xffffff) => {
-      const [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]);
+      let albedo, normal, orm, size = 1024;
+      try { [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]); size = albedo.image.width; }
+      catch (e) { console.warn('[area51] the ' + file.split('/').pop() + ' pictures did not load; what they cover is drawn plain'); albedo = flat(FLAT[name] || '#9a9488', true, tile); normal = flat('#8080ff', false, tile); orm = flat('#ffd080', false, tile); }
       const src = G.mats.get('concrete', { vertexColors: true }), m = src.clone();
       m.map = albedo; m.normalMap = normal; m.roughnessMap = m.metalnessMap = m.aoMap = orm; m.color.set(color); m.roughness = 1; m.metalness = 0; m.normalScale.set(1.2, 1.2); m.vertexColors = true;
       m.defines = { ...src.defines };
-      const uniforms = { uSlWet: G.mats.uniforms.wet, uSlWetP: { value: new T.Vector4(0.3, 0.5, 0.6, 0) }, uSlMacro: { value: new T.Vector4(...macro) }, uSlUv: { value: new T.Vector3(1, 1, albedo.image.width) }, uSlX: { value: new T.Vector2(1, 0) } };
+      const uniforms = { uSlWet: G.mats.uniforms.wet, uSlWetP: { value: new T.Vector4(0.3, 0.5, 0.6, 0) }, uSlMacro: { value: new T.Vector4(...macro) }, uSlUv: { value: new T.Vector3(1, 1, size) }, uSlX: { value: new T.Vector2(1, 0) } };
       m.onBeforeCompile = shader => { src.onBeforeCompile(shader); Object.assign(shader.uniforms, uniforms); };
       m.customProgramCacheKey = src.customProgramCacheKey; m.name = 'a51_' + name;
       return (mats[name] = m);

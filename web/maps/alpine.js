@@ -146,10 +146,16 @@
   async function loadTextures(G) {
     const T = G.THREE, loader = new T.TextureLoader(), aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1);
     const one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); t.name = 'alp_' + file; return t; };
+    /* A set whose pictures do not load is drawn in one flat colour of its own, and said: one lost file used to stop the whole map
+       from starting. The stand-ins are a colour, a flat relief and an even roughness; `size` stays what the real pictures are. */
+    const FLAT = { plaster: '#c9c0ac', plasterD: '#bdb39e', stone: '#8f8a80', cobble: '#77726a', tile: '#a8553a', wood: '#7a5e42', dirt: '#7d6a52', turf: '#5d7040', rubble: '#8a857c', bark: '#5a4a3a' };
+    const flat = (css, srgb, tile) => { const c = document.createElement('canvas'); c.width = c.height = 4; const g = c.getContext('2d'); g.fillStyle = css; g.fillRect(0, 0, 4, 4); const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.repeat.set(1 / tile, 1 / tile); return t; };
     const sets = {};
     await Promise.all(Object.entries(SET_DEFS).map(async ([name, [file, tile]]) => {
-      const [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]);
-      sets[name] = { albedo, normal, orm, tile: [tile, tile], size: albedo.image.width };
+      let albedo, normal, orm, size = 1024;
+      try { [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]); size = albedo.image.width; }
+      catch (e) { console.warn('[alpine] the ' + file + ' pictures did not load; what they cover is drawn plain'); albedo = flat(FLAT[name] || '#9a9488', true, tile); normal = flat('#8080ff', false, tile); orm = flat('#ffd080', false, tile); }
+      sets[name] = { albedo, normal, orm, tile: [tile, tile], size };
     }));
     return sets;
   }
