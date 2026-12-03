@@ -61,12 +61,20 @@
      reloads a page in the background brings back the same player: the others carry on counting what they had seen
      from them, and the game gives back this round's kills (scripts/score-hooks.mjs). A duplicated tab copies
      sessionStorage, so before using a kept id the page asks the other tabs (BroadcastChannel) whether one already
-     has it, and takes a new id if so. Every tab answers for its own id. */
-  let peerId = null;
-  try { const kept = sessionStorage.getItem('saltline.peer'); if (kept && /^[a-z0-9]{10}$/.test(kept)) peerId = kept; } catch { /* private mode */ }
+     has it, and takes a new id if so. Every tab answers for its own id.
+     Beside the id the tab keeps a key that only it and the room know (saltline.key). Player ids are seen by everyone
+     in a room; the key is what makes the room give this id's place to this tab only (src/worker.js), so nobody else
+     can throw the player out by connecting under their id. A new id always comes with a new key. */
+  let peerId = null, peerKey = null;
+  try {
+    const kept = sessionStorage.getItem('saltline.peer'), key = sessionStorage.getItem('saltline.key');
+    if (kept && /^[a-z0-9]{10}$/.test(kept)) { peerId = kept; if (key && /^[a-z0-9]{24}$/.test(key)) peerKey = key; }
+  } catch { /* private mode */ }
   const keptPeer = !!peerId;
   if (!peerId) peerId = rnd(10);
-  const keepPeer = () => { try { sessionStorage.setItem('saltline.peer', peerId); } catch { /* this load only */ } };
+  if (!peerKey) peerKey = rnd(24);
+  const keepPeer = () => { try { sessionStorage.setItem('saltline.peer', peerId); sessionStorage.setItem('saltline.key', peerKey); } catch { /* this load only */ } };
+  const newPeer = () => { peerId = rnd(10); peerKey = rnd(24); keepPeer(); };
   keepPeer();
   const peerReady = new Promise(done => {
     let bc = null;
@@ -75,7 +83,7 @@
     bc.onmessage = e => {
       const m = e.data || {};
       if (m.q && m.q === peerId) bc.postMessage({ taken: m.q });
-      else if (t && m.taken && m.taken === peerId) { peerId = rnd(10); keepPeer(); clearTimeout(t); t = 0; done(); }
+      else if (t && m.taken && m.taken === peerId) { newPeer(); clearTimeout(t); t = 0; done(); }
     };
     if (!keptPeer) { done(); return; }
     bc.postMessage({ q: peerId });
@@ -89,6 +97,10 @@
     let me = { peer: peerId, by: uid, kind: 'viewer', presence: {}, sameTab: true };
     let ws = null, open = false, joined = false, dead = false, tries = 0, notifyT = 0, pingT = 0;
     const before = new Set(); let helloSeen = false; // the players already in the room when this page first joined it: they came first
+    // ... as this page saw it. The room says it better: it numbers the players in the order they came in (j in its hello
+    // and in every join), the same for every page, where this page's own list changed whenever it reloaded
+    const joinNo = new Map(); let myNo = 0, numbered = false;
+    let helloAt = 0; // when the room last said hello on the socket that is open now
     const sent = {}; // key -> JSON of the value last sent, so only changed keys go on the wire
     const listeners = new Set();
     // the guns on the ground (web/bag.js): the room's list and its changes, as they come. The list is also kept here, so
@@ -124,8 +136,8 @@
     function connect() {
       if (dead) return;
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const sock = new WebSocket(`${proto}//${location.host}/api/rooms/${code}/ws?peer=${peerId}&uid=${encodeURIComponent(uid)}`);
-      ws = sock;
+      const sock = new WebSocket(`${proto}//${location.host}/api/rooms/${code}/ws?peer=${peerId}&uid=${encodeURIComponent(uid)}&k=${peerKey}`);
+      ws = sock; helloAt = 0;
       sock.onopen = () => { open = true; };
       sock.onmessage = ev => {
         if (ev.data === 'pong') return;
@@ -139,6 +151,16 @@
         if (ev.code === 4001) return fatal('full');
         if (ev.code === 4000) return fatal('bad_request');
         if (dead) return;
+        // This player id is another page's now: one that connected after this one with the same id and key (a copy of
+        // this tab that the other tabs' answer did not reach in time: 4009), or one whose key this page does not have
+        // (4003). Coming back under the same id would only throw the other out in turn, for ever. This page carries on
+        // as a new player; the voice connections, made under the old id, are made again.
+        if (ev.code === 4009 || ev.code === 4003) {
+          newPeer(); me = { ...me, peer: peerId };
+          for (const p of peers.keys()) hooks.onLeave(p);
+        }
+        // a connection that held (ten seconds past its hello) starts the waits over; one that keeps falling waits longer each time
+        if (helloAt && realNow() - helloAt > 10000) tries = 0;
         // transient drop: keep the roster, reconnect with backoff; the game shows "Reconnecting"
         setTimeout(connect, Math.min(8000, 400 * 2 ** tries++) + Math.random() * 300);
       };
@@ -150,10 +172,11 @@
         return;
       }
       if (m.t === 'hello') {
-        tries = 0;
+        helloAt = realNow();
         if (typeof m.now === 'number') skew = m.now - realNow(); // one-way delay (tens of ms) is close enough for round ends
-        peers.clear();
-        for (const p of m.peers || []) { peers.set(p.peer, peerOf(p.peer, p.by, p.p)); if (!helloSeen) before.add(p.peer); }
+        peers.clear(); joinNo.clear();
+        numbered = typeof m.j === 'number'; myNo = numbered ? m.j : 0;
+        for (const p of m.peers || []) { peers.set(p.peer, peerOf(p.peer, p.by, p.p)); joinNo.set(p.peer, +p.j || 0); if (!helloSeen) before.add(p.peer); }
         helloSeen = true; joined = true;
         if (Object.keys(me.presence).length) sendRaw({ t: 'p', full: true, d: me.presence }); // after a reconnect
         clearInterval(pingT); pingT = setInterval(() => { if (ws && ws.readyState === 1) ws.send('ping'); }, 20000);
@@ -164,6 +187,7 @@
       } else if (m.t === 'join') {
         // a player already on the list keeps what we know of them (an older server announced every reconnect as a join)
         peers.set(m.peer, peerOf(m.peer, m.by, peers.has(m.peer) ? peers.get(m.peer).presence : {}));
+        joinNo.set(m.peer, +m.j || 0);
         hooks.onJoin(m.peer);
         notify();
       } else if (m.t === 'leave') {
@@ -223,7 +247,9 @@
       onDrops(fn) { dropFns.add(fn); if (joined) { const list = dropList.slice(); setTimeout(() => { if (dropFns.has(fn)) try { fn({ list, now: realNow() + skew }); } catch (e) { console.error('[net] drops', e); } }, 0); } return () => dropFns.delete(fn); },
       serverNow: () => realNow() + skew, // the room's clock, untouched by anything that moves Date.now
       get: peer => peers.get(peer),
-      earlier: peer => before.has(peer), // in the room before this page joined it (everyone agrees on who came first)
+      // in the room before this player, by the room's own numbering (everyone agrees on who came first); an older
+      // server sent no numbers, and then it is whoever was there when this page first joined
+      earlier: peer => { if (!numbered) return before.has(peer); const no = joinNo.get(peer) || 0; return no < myNo || (no === myNo && peer < peerId); },
     };
   }
 

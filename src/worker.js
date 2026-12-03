@@ -15,18 +15,22 @@
 //                                   A room starts on the map it was made with; anyone in a private room can change it
 //                                   (the 'map' message below). No map, or one this server doesn't know, means the harbour ("terminal"). mode is 'dm' (Deathmatch) or 'tdm' (Team
 //                                   deathmatch): the mode a room opens on; players in a room can still pick either.
-//   GET  /api/rooms/:code/ws     -> WebSocket upgrade            join (?peer=…&uid=…)
+//   GET  /api/rooms/:code/ws     -> WebSocket upgrade            join (?peer=…&uid=…&k=…; k is the tab's own secret:
+//                                   while a socket that came with one is in the room, its peer id is only given
+//                                   to the same k. Pages from before k send none and work as they did)
 //   GET  /api/ice?room=CODE      -> 200 { iceServers }           STUN/TURN for voice (TURN when a key is configured)
 //   GET  /api/online             -> 200 { online, dm:{players, matches}, rooms:{players, rooms} }
 //                                                                 players connected right now: in quick-play
 //                                                                 Deathmatch (public rooms) and in private rooms
 //
 // Wire protocol (JSON text frames; "ping" -> "pong" is answered without waking the object)
-//   server -> client  {t:'hello', you, code, max, now, map, peers:[{peer, by, p}]}
-//                     {t:'join', peer, by} · {t:'leave', peer} · {t:'p', peer, d, full?} · {t:'sig', from, d}
+//   server -> client  {t:'hello', you, j, code, max, now, map, peers:[{peer, by, j, p}]}   j: the order players came in
+//                     {t:'join', peer, by, j} · {t:'leave', peer} · {t:'p', peer, d, full?} · {t:'sig', from, d}
 //                     {t:'map', map, peer}   the room's map changed (to everyone, the one who changed it too): every
 //                                            page reloads into it
-//                     {t:'error', code}  followed by a close (4000 bad request, 4001 full, 4004 no such room)
+//                     {t:'error', code}  followed by a close (4000 bad request, 4001 full, 4003 taken: that peer id
+//                                        belongs to a tab with another key, 4004 no such room)
+//                     other closes: 4008 flooding, 4009 replaced by a newer socket of the same peer id
 //   client -> server  {t:'p', d:{…changed presence keys…}, full?:true} · {t:'sig', to, d}
 //                     {t:'map', d:{map}}      change a private room's map (public rooms keep theirs: quick play finds them by map)
 //
@@ -56,6 +60,8 @@ const CODE_LEN = 6;
 const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 const PEER_RE = /^[a-z0-9]{6,16}$/;
 const UID_RE = /^[A-Za-z0-9_-]{6,40}$/;
+const TAB_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/; // the secret a tab proves its peer id with (optional: older pages send none)
+const KEY_HELD_MS = 60 * 1000; // a peer id stays its tab's for this long after the tab's socket has gone
 const EMPTY_TTL_MS = 30 * 60 * 1000; // an empty room is deleted after 30 minutes
 const MAX_MSG_BYTES = 12288;
 const MAX_MSGS_PER_SEC = 60; // presence is ~15/s; voice setup sends a short burst of ICE candidates
@@ -239,6 +245,7 @@ export class Room extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.rate = new WeakMap(); // ws -> {t, n, over, shut}; in memory only, which is fine
     this.mapAt = 0; // when the map last changed; in memory only (a room quiet enough to sleep is past the gap)
+    this.keys = new Map(); // peer -> {k, j, t}: the key and join number of a player who just left; in memory only (see fetch)
   }
 
   // live sockets, excluding ones we replaced or are closing
@@ -312,33 +319,53 @@ export class Room extends DurableObject {
     };
 
     if (!code) return refuse(4004, "not_found");
-    if (!PEER_RE.test(peer) || !UID_RE.test(by)) return refuse(4000, "bad_request");
+    const k = url.searchParams.get("k") || "";
+    if (!PEER_RE.test(peer) || !UID_RE.test(by) || (k && !TAB_KEY_RE.test(k))) return refuse(4000, "bad_request");
 
     // a reconnect from the same tab reuses its peer id: retire the stale socket quietly. To everyone else it is the same
     // player carrying on, so they are not told about a join (that made their games forget what they had already seen
     // from this player, and a kill reported in the first message after it was never counted), and the stored state
-    // stays until the player's own full state arrives
-    let kept = null;
+    // stays until the player's own full state arrives.
+    // Peer ids are known to everyone in the room, so the id alone must not be enough to do this: anyone could throw a
+    // player out and carry on as them. A tab also sends a key that only it knows (k), kept here and never passed on,
+    // and a socket that came with a key gives way only to the same key. A page from before keys sends none and is
+    // replaced as it always was, until its next reload.
+    const mine = [];
     for (const ws of this.sockets()) {
       const a = ws.deserializeAttachment();
-      if (a.peer === peer) {
-        kept = a.p || {};
-        ws.serializeAttachment({ ...a, dead: true });
-        try { ws.close(4009, "replaced"); } catch { /* already gone */ }
-      }
+      if (a.peer !== peer) continue;
+      if (a.k && a.k !== k) return refuse(4003, "taken");
+      mine.push([ws, a]);
+    }
+    // ... and for a minute after it left (a dropped connection, a reload): the others' games carry on counting for a
+    // player id that comes back within a minute, so that id is not free for someone else to walk in as
+    const was = mine.length ? null : this.keys.get(peer);
+    if (was && Date.now() - was.t < KEY_HELD_MS && was.k !== k) return refuse(4003, "taken");
+    let kept = null, j = 0;
+    for (const [ws, a] of mine) {
+      kept = a.p || {}; j = a.j || j;
+      ws.serializeAttachment({ ...a, dead: true });
+      try { ws.close(4009, "replaced"); } catch { /* already gone */ }
     }
     const others = this.sockets();
     if (others.length >= MAX_PLAYERS) return refuse(4001, "full");
 
+    // the order players came in, for anything that goes to whoever was here first (a Deathmatch colour two players
+    // both want). The room hands out the numbers, so every page agrees. A reconnect keeps its number, and so does a
+    // tab that comes back with its key within the minute (a reload); nobody else is given a number still held
+    const joinNo = (ws) => ws.deserializeAttachment().j || 0; // (0: a socket from before numbers, here before any with one)
+    if (!j && was && was.k === k && Date.now() - was.t < KEY_HELD_MS) j = was.j || 0;
+    if (!j) j = 1 + Math.max(0, ...others.map(joinNo), ...[...this.keys.values()].map((w) => w.j || 0));
+    this.keys.delete(peer);
     const map = (await this.ctx.storage.get("map")) || MAPS[0];
     const e = (await this.ctx.storage.get("ep")) || 0; // how many times the map had changed when this socket joined
-    server.serializeAttachment({ peer, by, ...(e ? { e } : {}), p: kept || {} });
+    server.serializeAttachment({ peer, by, j, ...(k ? { k } : {}), ...(e ? { e } : {}), p: kept || {} });
     const drops = await this.drops();
     server.send(JSON.stringify({
-      t: "hello", you: peer, code, max: MAX_PLAYERS, now: Date.now(), map, drops,
-      peers: others.map((ws) => { const a = ws.deserializeAttachment(); return { peer: a.peer, by: a.by, p: a.p }; }),
+      t: "hello", you: peer, j, code, max: MAX_PLAYERS, now: Date.now(), map, drops,
+      peers: others.map((ws) => { const a = ws.deserializeAttachment(); return { peer: a.peer, by: a.by, j: a.j || 0, p: a.p }; }),
     }));
-    if (!kept) this.broadcast({ t: "join", peer, by }, server);
+    if (!kept) this.broadcast({ t: "join", peer, by, j }, server);
     this.report(others.length + 1);
     return done();
   }
@@ -436,6 +463,11 @@ export class Room extends DurableObject {
     // a replaced socket shares its peer id with the new one: don't announce a leave for it
     if (a && a.peer && !rest.some((s) => s.deserializeAttachment().peer === a.peer)) {
       this.broadcast({ t: "leave", peer: a.peer }, ws);
+      if (a.k) {
+        const now = Date.now();
+        for (const [peer, was] of this.keys) if (now - was.t >= KEY_HELD_MS) this.keys.delete(peer);
+        this.keys.set(a.peer, { k: a.k, j: a.j || 0, t: now });
+      }
     }
     await this.report(rest.length);
     if (!rest.length) {

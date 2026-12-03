@@ -17,6 +17,10 @@ function client(code, n, query = '') {
   c.hello = async () => { for (let i = 0; i < 50 && !c.msgs.some(m => m.t === 'hello' || m.t === 'error'); i++) await sleep(50); return c.msgs.find(m => m.t === 'hello'); };
   c.send = m => ws.send(JSON.stringify(m));
   c.in = async () => { await c.ready; return c.hello(); };
+  // the room has closed this socket. (Node's WebSocket hears a close made while the room is still answering the
+  // connection, or one made for another socket, only as CLOSING: its close event and code never come. Chrome gets
+  // the code, 4003 or 4009, about two seconds later.)
+  c.shut = () => c.closed !== null || ws.readyState >= 2;
   // the guns on the ground, as the room lists them when asked
   c.list = async () => { const from = c.msgs.length; c.send({ t: 'drops', d: {} }); for (let i = 0; i < 40; i++) { const m = c.msgs.slice(from).find(x => x.t === 'drops' && x.list); if (m) return m.list; await sleep(50); } return null; };
   return c;
@@ -169,6 +173,35 @@ await sleep(200);
   p1.send({ t: 'take', d: { id: l3[0] && l3[0].id } }); await sleep(200);
   ok(l3.length === 1 && (await p3.list()).length === 1 && p1.msgs.some(m => m.t === 'drops' && m.fail), 'a page on the new map drops as before, and the old page cannot take from it');
   for (const c of [p1, p2, p3]) c.ws.close();
+}
+
+// a player's place is their tab's: with the tab's key the room gives it to nobody else, and the room numbers players in the order they came
+{
+  const code = await newRoom();
+  const K1 = '&k=' + 'a'.repeat(24), K2 = '&k=' + 'b'.repeat(24);
+  const v = client(code, 90, K1), o = client(code, 91); const hv = await v.in(); const ho = await o.in();
+  v.send({ t: 'p', d: { n: 'victim', k: 7 } }); await sleep(150);
+  const from = o.msgs.length;
+  const noKey = client(code, 90), wrong = client(code, 90, K2); await noKey.in(); await wrong.in(); await sleep(300);
+  const taken = c => c.msgs.some(m => m.t === 'error' && m.code === 'taken') && !c.msgs.some(m => m.t === 'hello') && c.shut();
+  ok(taken(noKey) && taken(wrong) && !v.shut() && !o.msgs.slice(from).length,
+    'another page connecting under a player\'s id, without their key or with another, is refused as "taken" (4003); the player stays and nobody hears of it');
+  ok(!JSON.stringify(ho).includes('a'.repeat(24)), 'the key is never sent to other players');
+  const again = client(code, 90, K1); const ha = await again.in(); await sleep(300);
+  ok(ha && v.shut() && ha.j === hv.j && !o.msgs.slice(from).some(m => m.t === 'join' || m.t === 'leave'), 'the same tab (same key) takes its place back quietly, as a reconnect always did, and keeps its number');
+  const late = client(code, 92); const hl = await late.in(); await sleep(200);
+  const seen = hl && hl.peers.find(p => p.peer === v.peer);
+  ok(hv.j === 1 && ho.j === 2 && hl.j === 3 && seen && seen.j === 1 && seen.p.n === 'victim' && o.msgs.some(m => m.t === 'join' && m.peer === late.peer && m.j === 3), `players are numbered in the order they came in (${hv.j}, ${ho.j}, ${hl.j}), and everyone is told the same numbers`);
+  again.ws.close(); await sleep(300); // the tab goes (a reload): for a minute its id is still its own
+  const thief = client(code, 90, K2); await thief.in(); await sleep(200);
+  const back = client(code, 90, K1); const hb = await back.in(); await sleep(200);
+  ok(taken(thief) && hb && hb.j === 1, 'after the tab has gone its id cannot be picked up by another page; the tab itself comes back to its number');
+  ok((await client(code, 93, '&k=short').in()) === undefined, 'a key of the wrong shape is a bad request');
+  // a page from before keys (none sent) is replaced as it always was, also by its own reload, which now brings a key
+  const old = client(code, 94); await old.in();
+  const reloaded = client(code, 94, K2); const hr = await reloaded.in(); await sleep(200);
+  ok(hr && old.shut(), 'a page without a key is replaced as before (4009), and its reload comes back with one');
+  for (const c of [o, late, back, reloaded]) c.ws.close();
 }
 
 // presence: everything the game sends goes through, and a page cannot make the others carry keys without end
