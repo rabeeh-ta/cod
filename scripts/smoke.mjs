@@ -7,16 +7,23 @@ const ok = (cond, msg) => { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CODE = /^[A-HJ-NP-Z2-9]{6}$/;
 
-function client(code, n) {
+function client(code, n, query = '') {
   const peer = 'peer' + String(n).padStart(4, '0');
-  const ws = new WebSocket(`${wsBase}/api/rooms/${code}/ws?peer=${peer}&uid=user-${n}xx`);
+  const ws = new WebSocket(`${wsBase}/api/rooms/${code}/ws?peer=${peer}&uid=user-${n}xx${query}`);
   const c = { peer, ws, msgs: [], closed: null };
   ws.onmessage = e => { if (e.data !== 'pong') c.msgs.push(JSON.parse(e.data)); };
   ws.onclose = e => { c.closed = e.code; };
   c.ready = new Promise(r => { ws.onopen = r; ws.onerror = r; });
   c.hello = async () => { for (let i = 0; i < 50 && !c.msgs.some(m => m.t === 'hello' || m.t === 'error'); i++) await sleep(50); return c.msgs.find(m => m.t === 'hello'); };
+  c.send = m => ws.send(JSON.stringify(m));
+  c.in = async () => { await c.ready; return c.hello(); };
+  // the guns on the ground, as the room lists them when asked
+  c.list = async () => { const from = c.msgs.length; c.send({ t: 'drops', d: {} }); for (let i = 0; i < 40; i++) { const m = c.msgs.slice(from).find(x => x.t === 'drops' && x.list); if (m) return m.list; await sleep(50); } return null; };
   return c;
 }
+const newRoom = async body => (await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })).json()).code;
+const quick = async body => (await (await fetch(base + '/api/quick', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })).json()).code;
+const GUN = { g: 'rifle', m: 30, r: 150, x: 1, y: 0, z: 1, yw: 0, rd: 5, md: 'dm' };
 
 const page = await fetch(base + '/r/ABCDEF');
 ok(page.ok && (await page.text()).includes('/net.js'), 'invite link serves the game with net.js');
@@ -125,6 +132,58 @@ ok(bad.msgs.some(m => m.t === 'error' && m.code === 'not_found'), 'joining an un
 }
 
 for (const c of [a, a2, ...more]) try { c.ws.close(); } catch { /* fine */ }
+await sleep(200);
+
+// quick play: players who ask at the same moment get the same room, and a leave does not give away a held place
+{
+  // (thirty, so the rooms have to be made while others are asking; four rooms at most, as places held by an earlier run may be in the way)
+  const codes = await Promise.all(Array.from({ length: 30 }, () => quick({ map: 'alpine', mode: 'tdm' })));
+  const rooms = [...new Set(codes)];
+  ok(codes.every(c => CODE.test(c)) && rooms.length <= 4, `thirty players asking at once fill rooms together, not a room each (${rooms.length} rooms)`);
+  const x = await quick({ map: 'maram' });
+  const ps = [];
+  for (let i = 0; i < 9; i++) { const c = client(x, 60 + i); ps.push(c); await c.in(); }
+  await sleep(300); // nine in, and nobody on their way
+  const held = await quick({ map: 'maram' }); // the tenth place, held for a player on their way
+  ps[8].ws.close(); await sleep(300); // one leaves: eight in, one on the way
+  const ninth = await quick({ map: 'maram' }), over = await quick({ map: 'maram' });
+  ok(held === x && ninth === x && CODE.test(over) && over !== x, `a player leaving does not give away the place held for one on their way (${x}: ${held}, ${ninth}, then ${over})`);
+  for (const c of ps) c.ws.close();
+}
+
+// a private room's map: the same map again changes nothing, a change clears the ground, and a page still on the old map adds nothing to the new one
+{
+  const code = await newRoom({ map: 'colosseum' });
+  const p1 = client(code, 70), p2 = client(code, 71); await p1.in(); await p2.in();
+  p1.send({ t: 'drop', d: { items: [GUN] } }); await sleep(200);
+  p1.send({ t: 'map', d: { map: 'colosseum' } }); await sleep(300);
+  ok(!p2.msgs.some(m => m.t === 'map') && (await p1.list()).length === 1, 'asking for the map a room already plays changes nothing, and the guns stay on the ground');
+  p1.send({ t: 'map', d: { map: 'alpine' } }); p2.send({ t: 'map', d: { map: 'maram' } }); await sleep(300);
+  const moves = p2.msgs.filter(m => m.t === 'map'), now = moves[0] && moves[0].map; // whichever of the two the room read first
+  ok(moves.length === 1 && (now === 'alpine' || now === 'maram') && (await (await fetch(`${base}/api/rooms/${code}`)).json()).map === now, `a map change reaches everyone, and a second one in the same moment is not made (${now})`);
+  p1.send({ t: 'drop', d: { items: [GUN] } }); await sleep(200); // p1 has not reloaded yet: its page is still on the old map
+  const p3 = client(code, 72); const h3 = await p3.in();
+  ok(h3 && h3.map === now && h3.drops.length === 0 && (await p1.list()).length === 0, 'a gun dropped by a page still on the old map does not land on the new one');
+  p3.send({ t: 'drop', d: { items: [GUN] } }); await sleep(200);
+  const l3 = await p3.list();
+  p1.send({ t: 'take', d: { id: l3[0] && l3[0].id } }); await sleep(200);
+  ok(l3.length === 1 && (await p3.list()).length === 1 && p1.msgs.some(m => m.t === 'drops' && m.fail), 'a page on the new map drops as before, and the old page cannot take from it');
+  for (const c of [p1, p2, p3]) c.ws.close();
+}
+
+// flooding: over the rate a socket's messages are dropped, and one that keeps it up is closed
+{
+  const code = await newRoom();
+  const f = client(code, 73), w = client(code, 74); await f.in(); await w.in();
+  f.send({ t: 'p', d: { n: 'é'.repeat(8000) } }); await sleep(200); // 8000 letters, 16,000 bytes: over the size a message may be
+  ok(!w.msgs.some(m => m.t === 'p'), 'a message is measured in bytes: 8000 accented letters are too many');
+  for (let k = 0; k < 400; k++) f.send({ t: 'p', d: { p: [k, 0, 0] } });
+  await sleep(600);
+  const got = w.msgs.filter(m => m.t === 'p').length;
+  ok(f.closed === 4008 && got <= 60 && w.msgs.some(m => m.t === 'leave' && m.peer === f.peer), `400 messages in one burst: ${got} relayed, the socket closed (${f.closed}) and the others told it left`);
+  ok((await (await fetch(`${base}/api/rooms/${code}`)).json()).players === 1, 'and it no longer counts as a player');
+  w.ws.close();
+}
 await sleep(200);
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

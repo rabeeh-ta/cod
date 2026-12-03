@@ -54,6 +54,11 @@ const UID_RE = /^[A-Za-z0-9_-]{6,40}$/;
 const EMPTY_TTL_MS = 30 * 60 * 1000; // an empty room is deleted after 30 minutes
 const MAX_MSG_BYTES = 12288;
 const MAX_MSGS_PER_SEC = 60; // presence is ~15/s; voice setup sends a short burst of ICE candidates
+// Messages over that rate are dropped. A socket that keeps it up is closed (4008): this many seconds over the rate
+// in a row, or this many messages inside one second. No game sends that; a page closed this way reconnects by itself.
+const FLOOD_SECONDS = 5;
+const FLOOD_BURST = 240;
+const MAP_GAP_MS = 2000; // a private room's map changes at most this often (every change reloads every page in it)
 const MAPS = ["terminal", "colosseum", "alpine", "maram", "area51"]; // the first is the game's own harbour; the others are the files in web/maps/
 const MODES = ["dm", "tdm"]; // Deathmatch and Team deathmatch; the first is the default
 const DROP_GUNS = ["rifle", "shotgun", "sniper", "knife"];
@@ -68,6 +73,11 @@ const json = (data, status = 200) =>
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
+
+// a message's size is counted in bytes, as it travels: a JavaScript string's length counts an accented letter or an
+// emoji as one or two, where it takes two to four. Only a message long enough to matter is measured
+const utf8 = new TextEncoder();
+const tooBig = (s) => s.length > MAX_MSG_BYTES || (s.length * 3 > MAX_MSG_BYTES && utf8.encode(s).length > MAX_MSG_BYTES);
 
 // an item a page wants on the ground, checked; null if anything about it is off
 const fin = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
@@ -177,7 +187,8 @@ export class Room extends DurableObject {
     super(ctx, env);
     // keep-alive pings are answered by the runtime, so an idle lobby can hibernate
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-    this.rate = new WeakMap(); // ws -> {t, n}; in memory only, which is fine
+    this.rate = new WeakMap(); // ws -> {t, n, over, shut}; in memory only, which is fine
+    this.mapAt = 0; // when the map last changed; in memory only (a room quiet enough to sleep is past the gap)
   }
 
   // live sockets, excluding ones we replaced or are closing
@@ -208,7 +219,9 @@ export class Room extends DurableObject {
   async report(n) {
     const code = await this.ctx.storage.get("code");
     if (!code) return;
-    const mm = await this.ctx.storage.get("mm");
+    await this.tell(code, await this.ctx.storage.get("mm"), n);
+  }
+  async tell(code, mm, n) {
     try { await this.env.CENSUS.getByName("global").report(code, n, !!mm); } catch { /* the census audits quiet rooms */ }
     if (!mm) return;
     try { await this.env.MATCH.getByName(mm).report(code, n); } catch { /* next change reports again */ }
@@ -267,8 +280,9 @@ export class Room extends DurableObject {
     const others = this.sockets();
     if (others.length >= MAX_PLAYERS) return refuse(4001, "full");
 
-    server.serializeAttachment({ peer, by, p: kept || {} });
     const map = (await this.ctx.storage.get("map")) || MAPS[0];
+    const e = (await this.ctx.storage.get("ep")) || 0; // how many times the map had changed when this socket joined
+    server.serializeAttachment({ peer, by, ...(e ? { e } : {}), p: kept || {} });
     const drops = await this.drops();
     server.send(JSON.stringify({
       t: "hello", you: peer, code, max: MAX_PLAYERS, now: Date.now(), map, drops,
@@ -280,11 +294,20 @@ export class Room extends DurableObject {
   }
 
   async webSocketMessage(ws, message) {
-    if (typeof message !== "string" || message.length > MAX_MSG_BYTES) return;
+    if (typeof message !== "string" || tooBig(message)) return;
     const now = Date.now();
     let r = this.rate.get(ws);
-    if (!r || now - r.t >= 1000) { r = { t: now, n: 0 }; this.rate.set(ws, r); }
-    if (++r.n > MAX_MSGS_PER_SEC) return;
+    if (!r) { r = { t: now, n: 0, over: 0, shut: false }; this.rate.set(ws, r); }
+    if (r.shut) return; // closed for flooding; what it still sends is not read
+    if (now - r.t >= 1000) { r.over = r.n > MAX_MSGS_PER_SEC ? r.over + 1 : 0; r.t = now; r.n = 0; }
+    if (++r.n > MAX_MSGS_PER_SEC) {
+      if (r.n > FLOOD_BURST || r.over >= FLOOD_SECONDS) {
+        r.shut = true;
+        try { ws.close(4008, "flood"); } catch { /* already gone */ }
+        await this.gone(ws); // the others hear the leave now, not when the flooder's side gets round to closing
+      }
+      return;
+    }
 
     let m;
     try { m = JSON.parse(message); } catch { return; }
@@ -300,9 +323,21 @@ export class Room extends DurableObject {
     } else if (m.t === "map" && MAPS.includes(m.d.map)) {
       // a private room's map, changed from its lobby. Everyone moves to it, so nobody plays a different map in the same room
       if (await this.ctx.storage.get("mm")) return;
+      // the map it already plays changes nothing (it used to clear the guns on the ground and reload every page), and
+      // a room is not moved twice within two seconds: whoever asked second is taken along by the first change
+      if (m.d.map === ((await this.ctx.storage.get("map")) || MAPS[0]) || now - this.mapAt < MAP_GAP_MS) return;
+      this.mapAt = now;
       if (m.d.map === MAPS[0]) await this.ctx.storage.delete("map"); else await this.ctx.storage.put("map", m.d.map);
       await this.ctx.storage.delete("drops"); // they lay on the old map
+      // every page now reloads into the new map and comes back on a new socket. Until it does (a page in a match plays
+      // on for a few seconds), what its old socket says about guns on the ground is about the old map: the room counts
+      // its map changes, each socket remembers the count it joined at, and only sockets of this map drop and take
+      await this.ctx.storage.put("ep", ((await this.ctx.storage.get("ep")) || 0) + 1);
       this.broadcast({ t: "map", map: m.d.map, peer: a.peer });
+    } else if ((m.t === "drop" || m.t === "take" || m.t === "drops") && (a.e || 0) !== ((await this.ctx.storage.get("ep")) || 0)) {
+      // a page still on the map the room has left: nothing of its goes down, and it is shown and given nothing of the new map's
+      if (m.t === "take" && typeof m.d.id === "string") { try { ws.send(JSON.stringify({ t: "drops", now, fail: m.d.id })); } catch { /* gone */ } }
+      else if (m.t === "drops") { try { ws.send(JSON.stringify({ t: "drops", now, list: [] })); } catch { /* gone */ } }
     } else if (m.t === "drop" && Array.isArray(m.d.items) && m.d.items.length && m.d.items.length <= 3) {
       // a player went down: their guns on the ground, for everyone (the sender too: everyone shows the room's copy)
       const now = Date.now(), add = [];
@@ -342,7 +377,8 @@ export class Room extends DurableObject {
   async gone(ws) {
     const a = ws.deserializeAttachment();
     if (a && a.dead && !a.peer) { try { ws.close(1000, "refused"); } catch { /* done */ } return; } // refused before it joined
-    ws.serializeAttachment({ ...(a || {}), dead: true });
+    if (a && a.left) return; // already seen off (a socket closed for flooding comes here twice)
+    ws.serializeAttachment({ ...(a || {}), dead: true, left: true });
     const rest = this.sockets(ws);
     // a replaced socket shares its peer id with the new one: don't announce a leave for it
     if (a && a.peer && !rest.some((s) => s.deserializeAttachment().peer === a.peer)) {
@@ -364,13 +400,20 @@ export class Room extends DurableObject {
     const emptySince = (await this.ctx.storage.get("emptySince")) || 0;
     const due = emptySince + EMPTY_TTL_MS;
     if (Date.now() < due) { await this.ctx.storage.setAlarm(due); return; }
-    await this.report(0);
+    // The room is given up first and the census and the matchmaker are told after. Telling them is a call to another
+    // object, and while it is awaited this one takes other requests: a player who joined in that moment used to be let
+    // in and then have the room wiped under them. Now they find no room (4004), which is the truth
+    const code = await this.ctx.storage.get("code"), mm = await this.ctx.storage.get("mm");
     await this.ctx.storage.deleteAll(); // the code is free again
+    if (code) await this.tell(code, mm, 0);
   }
 }
 
-// Quick play. Keeps {code: {n, pending, t}} for the public rooms on one continent.
+// Quick play. Keeps {code: {n, p}} for the public rooms on one continent, map and mode: n players connected, and p,
+// the places held for players who were sent there and have not arrived yet (when each was sent; held 20 seconds).
 // Rooms are filled fullest-first so players end up together instead of alone in ten half-empty rooms.
+const HOLD_MS = 20000;
+const held = (r, now) => (Array.isArray(r.p) ? r.p.filter((t) => now - t < HOLD_MS) : []); // (an entry from before places had times holds none)
 export class Matchmaker extends DurableObject {
   async rooms() {
     if (!this.map) this.map = (await this.ctx.storage.get("rooms")) || {};
@@ -380,28 +423,43 @@ export class Matchmaker extends DurableObject {
 
   async assign(name, map, mode) {
     const rooms = await this.rooms();
-    const now = Date.now();
-    let best = null, bestLoad = -1;
-    for (const [code, r] of Object.entries(rooms)) {
-      if (now - r.t > 20000) r.pending = 0; // assigned players who never showed up
-      const load = r.n + (r.pending || 0);
-      if (load < MAX_PLAYERS && load > bestLoad) { best = code; bestLoad = load; }
+    for (let turn = 0; turn < 20; turn++) { // one room is made per turn: more turns than a crowd asking at once needs
+      const now = Date.now();
+      let best = null, bestLoad = -1;
+      for (const [code, r] of Object.entries(rooms)) {
+        r.p = held(r, now); // players who were sent and never showed up let go of their places
+        const load = r.n + r.p.length;
+        if (load < MAX_PLAYERS && load > bestLoad) { best = code; bestLoad = load; }
+      }
+      if (best) {
+        rooms[best].p.push(now);
+        await this.save();
+        return best;
+      }
+      // No room has a place: open one. Making it is a call to another object, and while it is awaited this one takes
+      // the next request, so players who ask in the same moment wait for the one room being made (each used to open
+      // a room of their own and sit alone in it), then take their places in it on the next turn of this loop
+      if (!this.making) {
+        this.making = createRoom(this.env, { mm: name, map, mode })
+          .then((code) => { if (code) rooms[code] = { n: 0, p: [] }; return code; }, () => null)
+          .finally(() => { this.making = null; });
+      }
+      if (!(await this.making)) return null;
     }
-    if (!best) {
-      best = await createRoom(this.env, { mm: name, map, mode });
-      if (!best) return null;
-      rooms[best] = { n: 0, pending: 0, t: now };
-    }
-    rooms[best].pending = (rooms[best].pending || 0) + 1;
-    rooms[best].t = now;
-    await this.save();
-    return best;
+    return null;
   }
 
   async report(code, n) {
     const rooms = await this.rooms();
     if (n <= 0) delete rooms[code];
-    else rooms[code] = { n, pending: Math.max(0, ((rooms[code] && rooms[code].pending) || 0) - 1), t: Date.now() };
+    else {
+      // A player who arrives uses up the oldest place held. A player who leaves uses none: every report used to take
+      // one, so a leave gave away the place of someone still on their way, and one player too many was sent to the
+      // room (refused as full, their page went looking for another match)
+      const r = rooms[code], p = r ? held(r, Date.now()) : [];
+      for (let k = r ? r.n : 0; k < n && p.length; k++) p.shift();
+      rooms[code] = { n, p };
+    }
     await this.save();
   }
 }
