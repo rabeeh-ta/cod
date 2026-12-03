@@ -2345,7 +2345,7 @@ void main(){
   gl_FragColor = vec4(uCol * a, a);
 }`;
   function makeMotes(G, root, air) {
-    const T = G.THREE, q = (G.quality && G.quality.name) || 'high', n = { low: 400, medium: 900, high: 1500, ultra: 2200 }[q] || 1500, seed = new Float32Array(n * 4), r = rng(7);
+    const T = G.THREE, COUNT = [400, 900, 1500, 2200], n = COUNT[3], seed = new Float32Array(n * 4), r = rng(7);       // made once for Ultra; each quality draws the first so many (set), so a change of quality in the middle of a match takes effect
     for (let i = 0; i < n * 4; i++) seed[i] = r();
     const g = new T.BufferGeometry(); g.setAttribute('seed', new T.BufferAttribute(seed, 4)); g.setAttribute('position', new T.BufferAttribute(new Float32Array(n * 3), 3));
     const sun = G.render.sun, u = { tShadow: { value: null }, uShadowMatrix: { value: new T.Matrix4() }, uHasShadow: { value: 0 }, uTime: { value: 0 }, uNear: { value: 0 }, uPx: { value: 800 },
@@ -2359,7 +2359,7 @@ void main(){
       const map = sun && sun.shadow && sun.shadow.map; u.tShadow.value = map ? map.texture : null; u.uHasShadow.value = map ? 1 : 0; if (map) u.uShadowMatrix.value.copy(sun.shadow.matrix);
       renderer.getDrawingBufferSize(size); u.uPx.value = size.y * 0.5 / Math.tan((cam.fov || 70) * Math.PI / 360);
     };
-    return { count: n, update(t) { u.uTime.value = t; } };
+    return { count: n, update(t) { u.uTime.value = t; }, set(q) { this.count = COUNT[q] || COUNT[2]; g.setDrawRange(0, this.count); } };
   }
   /* Beams, drawn: the haze is too thin to show light past a roof's edge into its shade, and its thickness is fixed when the
      game starts. For every floor square under a roof 1.9 to 7 m up that the sun reaches (a ray toward the sun gets out), a
@@ -2397,7 +2397,6 @@ void main(){
       if (h && h.dist > 1.7 && h.dist < 6.8) cells.add(Math.floor(x / 2) + ',' + Math.floor(z / 2));       // under a roof: the motes thicken there, but no beam is drawn (an open-sided roof at noon throws none: they stood out as white plumes)
     }
     air.cells = cells;
-    if (((G.quality && G.quality.name) || 'high') === 'low') rays.length = 0;         // none at all on low
     const n = rays.length, P = new Float32Array(n * 12), side = new Float32Array(n * 4), along = new Float32Array(n * 4), seed = new Float32Array(n * 4), kk = new Float32Array(n * 4), idx = [], r = rng(31);
     rays.forEach(([x, y, z, L, k], i) => {
       const e = [x + sd.x * L, y + sd.y * L, z + sd.z * L], sv0 = r();
@@ -2410,14 +2409,22 @@ void main(){
     const u = { uSun: { value: sd }, uW: { value: C * 0.42 }, uCol: { value: new T.Color(1.0, 0.9, 0.72) }, uTime: { value: 0 }, uStrength: { value: 0.3 } };
     const m = new T.ShaderMaterial({ uniforms: u, vertexShader: BEAM_V, fragmentShader: BEAM_F, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide });
     const mesh = new T.Mesh(g, m); mesh.name = 'a51:beams'; mesh.renderOrder = 4; mesh.frustumCulled = n > 0; root.add(mesh);
-    return { count: n, update(t) { u.uTime.value = t; } };
+    return { count: n, update(t) { u.uTime.value = t; }, set(q) { mesh.visible = q > 0 && n > 0; } };         // none at all on low
   }
+  /* How many steps of 1/60 s a frame owes the cloth and the windsock. They used to take one step every frame whatever the frame's
+     length, so on a 120 Hz screen they moved twice as fast as on a 60 Hz one, and 2.4 times at 144 Hz. The time not yet stepped is
+     carried to the next frame: at 120 Hz that is one step every other frame. A frame within a tenth of a step of a whole number of
+     steps counts as that number, so at 60 Hz it is still exactly one step a frame (frames a millisecond early or late never add up
+     to a frame of none and a frame of two). `per`: steps are taken so many at a time (Medium moves its cloth in twos, every other
+     frame at 60 Hz). Never more than `most` in a frame: a slow frame slows the cloth, not the game. */
+  function owedSteps() { let acc = 0; return (dt, per, most) => { let s = Math.min(dt > 0 ? dt : 1 / 60, 0.1) * 60; const whole = Math.round(s); if (whole >= 1 && Math.abs(s - whole) < 0.1) s = whole;
+    acc += s; const n = Math.round(acc / per) * per; if (n <= 0) return 0; if (n > most) { acc = 0; return most; } acc -= n; return n; }; }
   /* The windsock (4, 7): a cone of cloth in five bands on a hoop at the mast's arm. Its middle line is a chain of points left to
      the wind and their weight (Verlet steps, each link kept to length): it streams out and lifts in a gust, sags and hangs
      when the wind drops, swings round as the wind backs, and whips at its tail. The cloth is drawn round the chain, full when
-     the wind fills it and flattening as it empties. On low quality it is set once and left. */
+     the wind fills it and flattening as it empties. On low quality it is left as it hangs. */
   function makeWindsock(G, root) {
-    const T = G.THREE, live = ((G.quality && G.quality.name) || 'high') !== 'low', N = 10, SEG = 14, LEN = 1.8, seg = LEN / N, base = [41.25, 5.75, 9], R0 = 0.3, R1 = 0.12;
+    const T = G.THREE, N = 10, SEG = 14, LEN = 1.8, seg = LEN / N, base = [41.25, 5.75, 9], R0 = 0.3, R1 = 0.12;
     const P = new Float32Array((N + 1) * 3), Q = new Float32Array((N + 1) * 3);
     for (let k = 0; k <= N; k++) { P.set([base[0] + k * seg, base[1] - k * k * 0.004, base[2]], k * 3); Q.set([base[0] + k * seg, base[1] - k * k * 0.004, base[2]], k * 3); }
     // rings of the drawn cloth: each band has its own first and last ring, so the colours meet in a line
@@ -2430,14 +2437,14 @@ void main(){
     const mesh = new T.Mesh(g, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: T.DoubleSide }));
     mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'a51:windsock'; mesh.matrixAutoUpdate = false; root.add(mesh);
     const hoop = new T.Mesh(new T.TorusGeometry(R0, 0.012, 5, 20), new T.MeshStandardMaterial({ color: 0x777772, roughness: 0.6, metalness: 0.6 })); hoop.name = 'a51:windsock'; hoop.matrixAutoUpdate = false; root.add(hoop);
-    const tv = new T.Vector3(), sv = new T.Vector3(), uv = new T.Vector3(), UP = new T.Vector3(0, 1, 0);
+    const tv = new T.Vector3(), sv = new T.Vector3(), uv = new T.Vector3(), UP = new T.Vector3(0, 1, 0), FWD = new T.Vector3(0, 0, 1), owed = owedSteps();
     const step = (t, h) => {
       const yaw = 0.45 + 0.5 * Math.sin(t * 0.11) + 0.22 * Math.sin(t * 0.31 + 1), spd = Math.min(1.3, Math.max(0.06, 0.62 + 0.5 * Math.sin(t * 0.37) * Math.sin(t * 0.91 + 1.3) + 0.2 * Math.sin(t * 1.7)));
       const wx = Math.cos(yaw), wz = Math.sin(yaw), h2 = h * h;
       for (let k = 1; k <= N; k++) { const o = k * 3, f = k / N, fl = spd * f;
         const ax = wx * spd * 15 - wz * Math.sin(t * 7.1 + k * 0.9) * 3.2 * fl, ay = -6.5 + spd * 2.4 + Math.sin(t * 5.3 + k * 1.2) * 2.0 * fl, az = wz * spd * 15 + wx * Math.sin(t * 7.1 + k * 0.9) * 3.2 * fl;
         const x = P[o], y = P[o + 1], z = P[o + 2]; P[o] = x + (x - Q[o]) * 0.955 + ax * h2; P[o + 1] = y + (y - Q[o + 1]) * 0.955 + ay * h2; P[o + 2] = z + (z - Q[o + 2]) * 0.955 + az * h2; Q[o] = x; Q[o + 1] = y; Q[o + 2] = z; }
-      for (let it = 0; it < 6; it++) for (let k = 1; k <= N; k++) { const o = k * 3, m = o - 3, dx = P[o] - P[m], dy = P[o + 1] - P[m + 1], dz = P[o + 2] - P[m + 2], d = Math.hypot(dx, dy, dz) || 1e-6, c = (d - seg) / d;
+      for (let it = 0; it < 6; it++) for (let k = 1; k <= N; k++) { const o = k * 3, m = o - 3, dx = P[o] - P[m], dy = P[o + 1] - P[m + 1], dz = P[o + 2] - P[m + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, c = (d - seg) / d;
         if (k === 1) { P[o] -= dx * c; P[o + 1] -= dy * c; P[o + 2] -= dz * c; } else { P[o] -= dx * c * 0.5; P[o + 1] -= dy * c * 0.5; P[o + 2] -= dz * c * 0.5; P[m] += dx * c * 0.5; P[m + 1] += dy * c * 0.5; P[m + 2] += dz * c * 0.5; } }
       return spd;
     };
@@ -2449,19 +2456,21 @@ void main(){
         for (let a = 0; a <= SEG; a++) { const an = a / SEG * 6.2832, w = 1 + 0.07 * Math.sin(t * 11 + k * 1.7 + an * 3) * spd * f, cs = Math.cos(an) * rr * w, sn = Math.sin(an) * ru * w, o = (r * (SEG + 1) + a) * 3;
           pos[o] = P[k * 3] + sv.x * cs + uv.x * sn; pos[o + 1] = P[k * 3 + 1] + sv.y * cs + uv.y * sn - (1 - full) * rr * 0.5 * f; pos[o + 2] = P[k * 3 + 2] + sv.z * cs + uv.z * sn; } });
       pa.needsUpdate = true; g.computeVertexNormals();
-      tv.set(P[3] - P[0], P[4] - P[1], P[5] - P[2]).normalize(); hoop.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), tv); hoop.position.set(base[0], base[1], base[2]); hoop.updateMatrix();
+      tv.set(P[3] - P[0], P[4] - P[1], P[5] - P[2]).normalize(); hoop.quaternion.setFromUnitVectors(FWD, tv); hoop.position.set(base[0], base[1], base[2]); hoop.updateMatrix();
     };
     let spd0 = 0.6; for (let k = 0; k < 240; k++) spd0 = step(k / 60, 1 / 60); draw2(4, spd0);
-    return { update(t, dt) { if (!live) return; const n = Math.min(3, Math.max(1, Math.round((dt || 1 / 60) * 60))); let sp = 0.6; for (let k = 0; k < n; k++) sp = step(t, 1 / 60); draw2(t, sp); } };
+    let sp = spd0;
+    return { update(t, dt, q) { if (q < 1) return; const n = owed(dt, 1, 3); if (!n) return; for (let k = 0; k < n; k++) sp = step(t, 1 / 60); draw2(t, sp); } };      // q: the quality of the moment (0 low: left as it hangs)
   }
   /* Cloth: the picnic canopy's six sheets and the dock's sail (the build lists them). Each is a grid of points joined to its
      neighbours and across its squares; some are held (a ridge, a rafter, a corner), the rest hang by their weight and move in
      the wind: Verlet steps, each join pulled back to its length a few times a step (cloth does not push, so only a join
      stretched too far is corrected). The wind presses on a sheet by how squarely it faces it and in waves of pressure
-     crossing the yard, so a sheet bellies, lifts and snaps. Low quality hangs them once and leaves them; medium moves them
-     every other frame; high and ultra every frame. */
+     crossing the yard, so a sheet bellies, lifts and snaps. Sixty steps a second on any screen (owedSteps). Low quality leaves
+     them as they hang; Medium moves them two steps at a time (every other frame at 60 Hz); High and Ultra step by step. A sheet
+     that is out of view, its shadow on the ground with it, is not moved: it carries on from where it stopped when it is seen again. */
   function makeCloths(G, root, specs, mats) {
-    const T = G.THREE, q = (G.quality && G.quality.name) || 'high', live = q !== 'low', every = q === 'medium' ? 2 : 1, list = [], WX = 0.86, WZ = 0.5;
+    const T = G.THREE, list = [], WX = 0.86, WZ = 0.5, sd = G.consts.sun.dir, owed = owedSteps(), fr = new T.Frustum(), pm = new T.Matrix4();
     // canvas as the pictures show it: sun-faded, blotched lighter and darker, a seam or two, a stitched patch
     const clothTex = (kind, seed) => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), r = rng(900 + seed * 13), P = kind === 'cream' ? ['#e4dfd2', '#efebe0', '#cdc5b0', '#d9d1bc', '#bdb399'] : ['#77734a', '#8a8150', '#5e663a', '#978b5c', '#565831'];
       g.fillStyle = P[0]; g.fillRect(0, 0, 256, 256);
@@ -2492,25 +2501,31 @@ void main(){
         : new T.MeshStandardMaterial({ color: new T.Color(s.color[0], s.color[1], s.color[2]), roughness: 0.93, metalness: 0, side: T.DoubleSide }), s.net ? 0.35 : 0.6);
       m.name = 'a51_cloth' + ci;
       m.name = 'a51_cloth'; const mesh = new T.Mesh(g, m); mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'a51:cloth'; mesh.matrixAutoUpdate = false; root.add(mesh);
-      list.push({ g, pa, pos, prev, pin, cons: new Float32Array(cons), n, ph: ci * 1.7, calm: s.calm == null ? 1 : s.calm });
+      // where it can be seen from: a ball round the sheet as it hangs and round its shadow on the ground (each point carried down the sun's ray), and 1.5 m to spare for its swing
+      const bb = new T.Box3(), pt = new T.Vector3(); for (let k = 0; k < n; k++) { const x = pos[k * 3], y = pos[k * 3 + 1], z = pos[k * 3 + 2], d = sd.y > 0.05 ? Math.max(0, y) / sd.y : 0; bb.expandByPoint(pt.set(x, y, z)); bb.expandByPoint(pt.set(x - sd.x * d, 0, z - sd.z * d)); }
+      const seen = bb.getBoundingSphere(new T.Sphere()); seen.radius += 1.5;
+      list.push({ g, pa, pos, prev, pin, cons: new Float32Array(cons), n, ph: ci * 1.7, calm: s.calm == null ? 1 : s.calm, seen });
     }
+    const lim = v => (v > 0.035 ? 0.035 : v < -0.035 ? -0.035 : v);                                        // no point moves more than 3.5 cm a step: a sheet that gains speed without end tears itself apart
     const step = (c, t, h) => {
       const P = c.pos, Q = c.prev, Nn = c.g.attributes.normal.array, h2 = h * h, gust = 1.0 + 0.75 * Math.sin(t * 0.37) * Math.sin(t * 0.91 + 1.3) + 0.3 * Math.sin(t * 1.9 + c.ph);
       for (let k = 0; k < c.n; k++) { if (c.pin[k]) continue; const o = k * 3, x = P[o], y = P[o + 1], z = P[o + 2], nx = Nn[o], ny = Nn[o + 1], nz = Nn[o + 2];
         const loc = Math.max(0, gust + 0.45 * Math.sin(t * 2.3 + x * 0.55 + z * 0.4) + 0.22 * Math.sin(t * 5.1 + x * 1.7 - z * 1.3));           // the gust as it crosses this point, and its flutter
         const press = ((WX * nx + WZ * nz) * 3.0 + 1.0 * Math.sin(t * 1.3 + x * 0.5 + z * 0.35 + c.ph) + 0.5 * Math.sin(t * 2.9 - x * 0.9 + z * 0.6)) * Math.min(loc, 2.2) * c.calm;   // along the sheet's own normal
         const ax = nx * press + WX * loc * 0.3, ay = ny * press - 2.4, az = nz * press + WZ * loc * 0.3;
-        const lim = v => (v > 0.035 ? 0.035 : v < -0.035 ? -0.035 : v);                                    // no point moves more than 3.5 cm a step: a sheet that gains speed without end tears itself apart
         P[o] = x + lim((x - Q[o]) * 0.972 + ax * h2); P[o + 1] = y + lim((y - Q[o + 1]) * 0.972 + ay * h2); P[o + 2] = z + lim((z - Q[o + 2]) * 0.972 + az * h2); Q[o] = x; Q[o + 1] = y; Q[o + 2] = z; }
       const C = c.cons;
-      for (let it = 0; it < 4; it++) for (let e = 0; e < C.length; e += 3) { const a = C[e] * 3, b = C[e + 1] * 3, dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2], d = Math.hypot(dx, dy, dz);
+      for (let it = 0; it < 4; it++) for (let e = 0; e < C.length; e += 3) { const a = C[e] * 3, b = C[e + 1] * 3, dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (d <= C[e + 2]) continue; const pa2 = c.pin[C[e]], pb2 = c.pin[C[e + 1]]; if (pa2 && pb2) continue; const f = (d - C[e + 2]) / d, wa = pa2 ? 0 : pb2 ? 1 : 0.5, wb = pb2 ? 0 : pa2 ? 1 : 0.5;
         P[a] += dx * f * wa; P[a + 1] += dy * f * wa; P[a + 2] += dz * f * wa; P[b] -= dx * f * wb; P[b + 1] -= dy * f * wb; P[b + 2] -= dz * f * wb; }
     };
     const show = c => { c.pa.needsUpdate = true; c.g.computeVertexNormals(); };
     for (const c of list) { for (let k = 0; k < 260; k++) { step(c, k / 60, 1 / 60); if (k % 20 === 19) c.g.computeVertexNormals(); } show(c); }     // hung before the first frame
-    let frame = 0;
-    return { count: list.length, update(t, dt) { if (!live || (frame++ % every)) return; const n = Math.min(2, Math.max(1, Math.round((dt || 1 / 60) * 60 * every))); for (const c of list) { for (let k = 0; k < n; k++) step(c, t, 1 / 60); show(c); } } };
+    return { count: list.length, moved: 0,
+      // q: the quality of the moment (0 low to 3 ultra), read every frame, so a change in the middle of a match takes effect
+      update(t, dt, q) { if (q < 1) return; const n = owed(dt, q === 1 ? 2 : 1, 2); if (!n) return;
+        const cam = G.camera; if (cam) fr.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+        let moved = 0; for (const c of list) { if (cam && !fr.intersectsSphere(c.seen)) continue; for (let k = 0; k < n; k++) step(c, t, 1 / 60); show(c); moved++; } this.moved = moved; } };
   }
 
   /* Standing water. Each puddle is a flat patch with a ragged outline, clear at its edge, lying a millimetre over its mud.
@@ -2688,15 +2703,15 @@ void main(){
       // the two ammunition sets: a crate on the stores dock and a crate under the camo net, at opposite ends
       ammoSpots: [{ x: -28.0, y: 1.05, z: 17.45 }, { x: 37.6, y: 1.2, z: -27.4 }],
       explosives: built.explosives, explosivesOnly: true, ambience: { sea: 0, harbour: false, rain: 0, wind: 0 },
-      stats: { ...meshes, scrub: plants.tris, models: vehicles, shadow, sky, walkable, spawns: spawns.length, puddles: built.puddles.length, clutter: [clutter.stones, clutter.tufts], boxes: G.physics.boxes.length, beams: beams.count, motes: motes.count, get rescues() { return rescues; } },
+      stats: { ...meshes, scrub: plants.tris, models: vehicles, shadow, sky, walkable, spawns: spawns.length, puddles: built.puddles.length, clutter: [clutter.stones, clutter.tufts], boxes: G.physics.boxes.length, beams: beams.count, get motes() { return motes.count; }, get rescues() { return rescues; } },
       groundSurfaceAt: () => 'dirt',
       update(dt) {
         { const qn = { low: 0, medium: 1, high: 2, ultra: 3 }[(G.quality && G.quality.name) || 'high'] ?? 2; if (qn !== mats.q.value || !anisoSet) { mats.q.value = qn; anisoSet = true;
           const most = G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1;       // Ultra: every texture filtered at the card's most (16), sharp to the horizon; below Ultra each keeps what it was given
           for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture) continue; if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
             const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } }
-          clutter.set(qn); } }
-        hold(); if ((frame++ & 1) === 0) guard(); fall(); clock += dt; plants.update(clock); beams.update(clock); motes.update(clock); sock.update(clock, dt); cloth.update(clock, dt); if (water) water.update(); for (const sp of spinners) sp.g.rotation.y = clock * sp.speed; mats.wind.value = clock;
+          clutter.set(qn); motes.set(qn); beams.set(qn); } }
+        hold(); if ((frame++ & 1) === 0) guard(); fall(); clock += dt; plants.update(clock); beams.update(clock); motes.update(clock); sock.update(clock, dt, mats.q.value); cloth.update(clock, dt, mats.q.value); if (water) water.update(); for (const sp of spinners) sp.g.rotation.y = clock * sp.speed; mats.wind.value = clock;
         if (G.render.interiorEnv) G.render.interiorEnv = null;          // the air box is not indoors (see makeAir)
         outdoorSound(G, air.box);                                        // nor to the ears
         if (G.render.sunDir && G.camera) { const d = G.camera.getWorldDirection(fwd), e = Math.max(0, d.x * G.render.sunDir.x + d.z * G.render.sunDir.z); fill += (1.1 + 0.6 * e * e - fill) * Math.min(1, dt * 2.5); G.render.viewFill = fill; }
