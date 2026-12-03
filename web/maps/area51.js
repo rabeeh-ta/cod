@@ -443,10 +443,15 @@
     const T = G.THREE, out = {}, aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), loader = new T.TextureLoader();
     // a file that is not there is answered with the game's own page (the server's fallback for invite links), so a page is refused as well as an error
     const get = (file, how) => fetch(MDIR + file).then(r => { if (!r.ok || /text\/html/.test(r.headers.get('content-type') || '')) throw new Error(file + ' ' + (r.ok ? 'missing' : r.status)); return r[how](); });
-    // a picture two materials share (scripts/area51-models.mjs keeps a repeated one once) is loaded and put on the card once
-    const cache = new Map();
+    /* A picture two materials share (scripts/area51-models.mjs keeps a repeated one once) is loaded and put on the card once. On Low
+       and Medium every picture over 256 px is drawn down to half its size as it arrives: the models' pictures take 68 MB on the
+       card instead of 240, for the cards those settings are for (60 frames a second first). The setting when the map loads
+       decides it; a change in the middle of a match leaves them as they are until the next map */
+    const half = ['low', 'medium'].includes(G.quality && G.quality.name) && typeof createImageBitmap === 'function', cache = new Map();
     const tex = (file, srgb) => { if (!file) return null; const key = file + (srgb ? '|srgb' : '');
-      if (!cache.has(key)) cache.set(key, loader.loadAsync(MDIR + file).then(t => { t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; }));
+      if (!cache.has(key)) cache.set(key, loader.loadAsync(MDIR + file).then(async t => {
+        if (half && t.image && t.image.width > 256) { try { t.image = await createImageBitmap(t.image, { resizeWidth: t.image.width >> 1, resizeHeight: t.image.height >> 1, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (e) { /* kept at full size */ } }
+        t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; }));
       return cache.get(key); };
     await Promise.all(MODELS.map(async id => {
       try {
