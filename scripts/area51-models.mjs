@@ -5,15 +5,18 @@
 //
 //   node scripts/area51-models.mjs ~/Downloads/3d "~/Downloads/3d new"            (all of them; a file is looked for in each folder)
 //   node scripts/area51-models.mjs ~/Downloads/3d "~/Downloads/3d new" ural suv   (some)
+//   node scripts/area51-models.mjs --tidy [id ...]                                (only the last step, tidy(), over what is already in models/)
 //
-// Needs macOS (`sips` resizes and re-encodes the textures). A model with `simplify` set also needs the meshoptimizer
+// Needs macOS (`sips` resizes and re-encodes the textures). `jpegtran` (libjpeg-turbo), when it is there, packs each JPEG
+// tighter without changing a pixel. A model with `simplify` set also needs the meshoptimizer
 // package (`npm i --no-save meshoptimizer`); nothing else does.
 //
 // In the output every model is in the same space: metres, its front toward +X, up +Y, its right-hand side +Z, the middle of
 // its footprint at the origin and its wheels on y = 0. The collision is boxes in that space: each 30 cm column of the model,
 // from its lowest surface to its highest, the columns of one height merged. The map turns a model only by quarter turns, so
 // the boxes stay square to the world.
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, renameSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { inflateSync, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
@@ -45,6 +48,8 @@ const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'maps', '
      center    [[x0, z0], [x1, z1]] in the file's own space: the middle of this, not of the whole model, goes to the origin
                (a radar that swings out to one side)
      clip      the collision only inside this box (output space): mirrors and antennas are drawn, not walked into
+     small     { under, px }: the pictures of a material drawn with fewer than `under` triangles (a grille, a label) are made
+               at most px wide: a roof unit's two-triangle grille had its own 1024 px pictures
      textures  longest side, in pixels, of each kind of texture                                                         */
 const MODELS = {
   ural: {
@@ -92,7 +97,7 @@ const MODELS = {
   acacia: { file: 'acacia_tree.glb', size: ['y', 6.2], center: [[-0.01, -0.01], [0.01, 0.01]], noBoxes: true, simplify: 2600, simplifySkip: ['acacia_branch_1Mat'], textures: { color: 1024, normal: 512, orm: 256 } },
   acunit: { file: 'ac_outdoor_unit_-_lowploy_game_asset.glb', size: ['y', 0.62], textures: { color: 512, normal: 512, orm: 256 } },                             // CC BY-NC
   hvac: { file: 'hvac_unit.glb', only: ['material39'], size: ['y', 1.1], opaque: true, simplify: 800, textures: { color: 1024, normal: 512, orm: 512 } },
-  rtu: { file: 'rooftop_ventilation_modular_kit.glb', nodes: ['HVAC_UnitA'], size: ['x', 1], textures: { color: 1024, normal: 512, orm: 512 } },         // the packaged rooftop unit out of the kit (3.5 m, 1.64 m tall): roof cover
+  rtu: { file: 'rooftop_ventilation_modular_kit.glb', nodes: ['HVAC_UnitA'], size: ['x', 1], small: { under: 200, px: 256 }, textures: { color: 1024, normal: 512, orm: 512 } },         // the packaged rooftop unit out of the kit (3.5 m, 1.64 m tall): roof cover
   // not taken: the radio telescope (1.9 million triangles), the hose reel scan (600,000) and the freeway flood light (350,000 in 23
   // materials) would not come under 15,000 without their textures tearing; the solar water heater (450,000) loses its tubes; the cable reel and the case stack stay over 14,000 each; the old bicycle and the jersey barrier are under
   // Sketchfab's Standard licence, which does not let a public repository hand them on
@@ -106,7 +111,8 @@ const MODELS = {
   },
 };
 
-const args = process.argv.slice(2), only = args.filter(a => MODELS[a]), srcDirs = args.filter(a => !MODELS[a]);
+const args = process.argv.slice(2), only = args.filter(a => MODELS[a]), srcDirs = args.filter(a => !MODELS[a] && a !== '--tidy');
+if (args.includes('--tidy')) { for (const [id, cfg] of Object.entries(MODELS)) if (!only.length || only.includes(id)) tidy(id, cfg); process.exit(0); }
 if (!srcDirs.length) { console.error('usage: node scripts/area51-models.mjs <folder with the .glb files> [another folder ...] [id ...]'); process.exit(1); }
 mkdirSync(OUT, { recursive: true });
 for (const [id, cfg] of Object.entries(MODELS)) if (!only.length || only.includes(id)) await convert(id, cfg);
@@ -238,6 +244,7 @@ async function convert(id, cfg) {
     if (kind === 'color' && !cfg.opaque && (gltf.materials[mi] || {}).alphaMode === 'BLEND' && data[0] === 0x89 && data[25] === 6 && data[24] === 8) data = overGlass(data, [10, 13, 16]);
     writeFileSync(raw, data);
     execFileSync('sips', ['-Z', String(cut ? Math.min(512, cfg.textures[kind]) : cfg.textures[kind]), '-s', 'format', cut ? 'png' : 'jpeg', ...(cut ? [] : ['-s', 'formatOptions', kind === 'color' ? '82' : '88']), raw, '--out', join(OUT, name)], { stdio: 'ignore' });
+    pack(join(OUT, name));
     return name;
   };
   // materials that sample the same pictures with the same numbers are one (unify); the untextured ones become one, their
@@ -301,6 +308,64 @@ async function convert(id, cfg) {
   writeFileSync(join(OUT, id + '.bin'), Buffer.concat(chunks));
   writeFileSync(join(OUT, id + '.json'), JSON.stringify(manifest));
   console.log(`${id}: ${kept.length} triangles, ${parts.length} part(s), ${(at / 1024).toFixed(0)} KB geometry, ${boxes.length} collision boxes, size ${size.join(' x ')} m; textures ${materials.map(m => [m.map, m.normal, m.orm].filter(Boolean).join(' ')).join(' | ')}`);
+  tidy(id, cfg);
+}
+
+/* A JPEG packed tighter by jpegtran (its Huffman tables made for the picture, nothing else kept): the same pixels, a few per cent
+   smaller. Baseline, not progressive: a progressive JPEG took Chrome more than twice as long to put on the card (4.7 ms to 11.5 ms
+   for a 1024 px picture, 3 Dec), and a picture first seen in the middle of a match is put on the card in a frame. Skipped
+   where jpegtran is not installed. */
+function pack(file) {
+  if (!/\.jpe?g$/i.test(file)) return;
+  try { const tmp = file + '.packed'; execFileSync('jpegtran', ['-optimize', '-copy', 'none', '-outfile', tmp, file], { stdio: 'ignore' });
+    if (readFileSync(tmp).length < readFileSync(file).length) renameSync(tmp, file); else rmSync(tmp); } catch { /* no jpegtran: left as sips wrote it */ }
+}
+
+/* What the pictures turn out to be, once written (also on its own: --tidy). Every change here keeps the look or is listed:
+   - a colour picture of one colour throughout is no picture: its colour goes into the material's (a 1024 px grey square was
+     5 MB on the card for nothing)
+   - a relief picture that is flat (every pixel the 128, 128, 255 of a surface facing straight out) is left off; so is one that is
+     not a tangent-space relief at all (its flat parts are not that colour: the radar truck's had its panels lit as if tilted,
+     in stripes), which three.js can only draw wrongly
+   - the same picture twice in one model (pixel for pixel) is kept once, and both materials point at it
+   - `small` (see MODELS): the pictures of a material with only a few triangles are made smaller
+   Pictures no material points at any more are deleted. */
+function tidy(id, cfg) {
+  const file = join(OUT, id + '.json'), man = JSON.parse(readFileSync(file, 'utf8')), tmp = mkdtempSync(join(tmpdir(), 'a51-tidy-'));
+  const tris = []; for (const p of man.parts) tris[p.material] = (tris[p.material] || 0) + p.indices / 3;
+  // the pixels, by way of a BMP from sips: { w, h, mean [r, g, b], sd [r, g, b], alpha (any pixel not opaque), hash }
+  const look = name => { const bmp = join(tmp, 'p.bmp'); execFileSync('sips', ['-s', 'format', 'bmp', join(OUT, name), '--out', bmp], { stdio: 'ignore' });
+    const b = readFileSync(bmp), off = b.readUInt32LE(10), w = b.readInt32LE(18), h = Math.abs(b.readInt32LE(22)), bpp = b.readUInt16LE(28) / 8, stride = (w * bpp + 3) & ~3;
+    const at = bpp === 4 && b.readUInt32LE(30) === 3 ? [b.readUInt32LE(54), b.readUInt32LE(58), b.readUInt32LE(62)].map(m => Math.log2(m & -m) / 8) : [2, 1, 0];     // where red, green and blue sit in a pixel
+    const s = [0, 0, 0], q = [0, 0, 0], hash = createHash('sha1'); let alpha = false;
+    for (let y = 0; y < h; y++) { const row = b.subarray(off + y * stride, off + y * stride + w * bpp); hash.update(row);
+      for (let x = 0; x < w; x++) { for (let c = 0; c < 3; c++) { const v = row[x * bpp + at[c]]; s[c] += v; q[c] += v * v; } if (bpp === 4 && row[x * bpp + 3] < 255) alpha = true; } }
+    const n = w * h, mean = s.map(v => v / n);
+    return { w, h, mean, sd: q.map((v, c) => Math.sqrt(Math.max(0, v / n - mean[c] * mean[c]))), alpha, hash: hash.digest('hex') + w + 'x' + h };
+  };
+  const lin = c => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)), was = new Set(), seen = new Map();
+  for (const [i, m] of man.materials.entries()) for (const k of ['map', 'normal', 'orm']) {
+    const name = m[k]; if (!name) continue; was.add(name);
+    let px = look(name);
+    if (cfg.small && (tris[i] || 0) < cfg.small.under && Math.max(px.w, px.h) > cfg.small.px) {
+      execFileSync('sips', ['-Z', String(cfg.small.px), ...(/\.png$/.test(name) ? [] : ['-s', 'formatOptions', k === 'map' ? '82' : '88']), join(OUT, name)], { stdio: 'ignore' }); pack(join(OUT, name));     // as texture() writes them
+      console.log(`${id}: ${name} (${tris[i]} triangles) made ${cfg.small.px} px`); px = look(name);
+    }
+    if (k === 'map' && !px.alpha && Math.max(...px.sd) < 1) {
+      m.color = m.color.map((c, j) => +(c * lin(px.mean[j] / 255)).toFixed(4)); m.map = null;
+      console.log(`${id}: ${name} is one colour throughout; the material takes its colour`); continue;
+    }
+    if (k === 'normal') {
+      const [r, g, bl] = px.mean, flat = Math.max(...px.sd) < 2 && Math.abs(r - 128) < 3 && Math.abs(g - 128) < 3 && bl > 250, tangent = Math.abs(r - 128) < 24 && Math.abs(g - 128) < 24 && bl > 190;
+      if (flat || !tangent) { m.normal = null; console.log(`${id}: ${name} left off (${flat ? 'flat' : 'not a tangent-space relief: its mean is ' + px.mean.map(Math.round).join(', ')})`); continue; }
+    }
+    if (seen.has(px.hash)) { if (seen.get(px.hash) !== name) console.log(`${id}: ${name} is ${seen.get(px.hash)} again; kept once`); m[k] = seen.get(px.hash); continue; }
+    seen.set(px.hash, name);
+  }
+  const now = new Set(man.materials.flatMap(m => [m.map, m.normal, m.orm]).filter(Boolean));
+  for (const name of was) if (!now.has(name)) rmSync(join(OUT, name), { force: true });
+  writeFileSync(file, JSON.stringify(man));
+  rmSync(tmp, { recursive: true, force: true });
 }
 
 /* An 8-bit RGBA PNG laid over a flat colour: its alpha becomes how much of the picture shows. Returns an RGB PNG. */

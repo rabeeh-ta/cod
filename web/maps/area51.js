@@ -443,7 +443,11 @@
     const T = G.THREE, out = {}, aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), loader = new T.TextureLoader();
     // a file that is not there is answered with the game's own page (the server's fallback for invite links), so a page is refused as well as an error
     const get = (file, how) => fetch(MDIR + file).then(r => { if (!r.ok || /text\/html/.test(r.headers.get('content-type') || '')) throw new Error(file + ' ' + (r.ok ? 'missing' : r.status)); return r[how](); });
-    const tex = async (file, srgb) => { if (!file) return null; const t = await loader.loadAsync(MDIR + file); t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; };
+    // a picture two materials share (scripts/area51-models.mjs keeps a repeated one once) is loaded and put on the card once
+    const cache = new Map();
+    const tex = (file, srgb) => { if (!file) return null; const key = file + (srgb ? '|srgb' : '');
+      if (!cache.has(key)) cache.set(key, loader.loadAsync(MDIR + file).then(t => { t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; }));
+      return cache.get(key); };
     await Promise.all(MODELS.map(async id => {
       try {
         const [man, bin] = await Promise.all([get(id + '.json', 'json'), get(id + '.bin', 'arrayBuffer')]);
