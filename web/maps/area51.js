@@ -2515,11 +2515,12 @@ void main(){
 
   /* Standing water. Each puddle is a flat patch with a ragged outline, clear at its edge, lying a millimetre over its mud.
      It is a mirror: the game's sky lighting gives it the sky at every quality, and where the game's mirror pass runs (the
-     pass the harbour's puddles use: the world drawn upside down into a picture each frame; Ultra, and High at half size)
+     pass the harbour's puddles use: the world drawn upside down into a picture each frame; Ultra only: see MIRROR_HIGH)
      that picture is laid in it instead, so the lorries, the hangars and the hills stand in the water. How much it mirrors
      grows as the eye drops toward it, as water does. The patches are on layer 2, which the mirror pass's camera does not
      see: a puddle drawn into the picture it is reading would be a loop. */
-  const MIRROR_HIGH = 0.5, MIRROR_NEAR = { high: 16, ultra: 30 };          // the mirror pass's size at High, as a part of the screen (0: sky only at High); how near a puddle must be for the pass to run (farther off a puddle is a sliver, and the sky in it reads the same)
+  // at High the puddles mirror the sky only, as at Medium (his call, 3 Dec: a steady 60 fps comes before the look; the pass drew 149 more calls and 717,000 more triangles a frame there)
+  const MIRROR_HIGH = 0, MIRROR_NEAR = { high: 16, ultra: 30 };          // the mirror pass's size at High, as a part of the screen (0: sky only at High); how near a puddle must be for the pass to run (farther off a puddle is a sliver, and the sky in it reads the same)
   let PUDDLES = [];
   const puddleAt = (x, z, grow = 1) => PUDDLES.some(p => { const c = Math.cos(p.rot), sn = Math.sin(p.rot), dx = x - p.x, dz = z - p.z, lx = (dx * c + dz * sn) / (p.rx * grow), lz = (-dx * sn + dz * c) / (p.rz * grow); return lx * lx + lz * lz < 0.7; });
   function makePuddles(G, root, specs, mats) {
@@ -2554,7 +2555,7 @@ void main(){
     if (G.camera) G.camera.layers.enable(2);
     return { count: specs.length, mesh,
       /* The mirror pass draws the whole world a second time (at High it roughly doubled the frame time, measured on a busy machine), so it runs
-         only while a puddle is within MIRROR_NEAR of the eye (16 m at High, 30 m at Ultra) and in view, eased in and out over a third of a second, and the picture itself comes into
+         on Ultra alone (MIRROR_HIGH), and only while a puddle is within MIRROR_NEAR of the eye (16 m at High, 30 m at Ultra) and in view, eased in and out over a third of a second, and the picture itself comes into
          the water over the last stretch of the walk up to it (60 to 95% of that distance), so nothing pops; the rest of the time the puddles mirror the sky, which costs nothing. */
       update() { const gr = G.ground, q = G.quality, cam = G.camera, now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now; if (!gr || !gr.planar || !q || !cam) return;
         if (!cam.layers.isEnabled(2)) cam.layers.enable(2);
