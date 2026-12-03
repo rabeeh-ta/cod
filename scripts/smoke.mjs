@@ -130,6 +130,7 @@ ok(bad.msgs.some(m => m.t === 'error' && m.code === 'not_found'), 'joining an un
   ok(st.dm.players >= 10 && st.dm.matches >= 1, `online counts quick-play players (${st.dm.players} in ${st.dm.matches} matches)`);
   ok(st.rooms.rooms >= 1 && st.rooms.players >= 1, `online counts private rooms (${st.rooms.rooms} rooms, ${st.rooms.players} players)`);
   ok(st.online === st.dm.players + st.rooms.players, `online is the sum (${st.online})`);
+  ok(/max-age=\d/.test((await fetch(base + '/api/online')).headers.get('cache-control') || ''), 'the online numbers may be kept a few seconds (every home screen asks)');
   const q3 = (await (await fetch(base + '/api/quick', { method: 'POST' })).json()).code;
   ok(CODE.test(q3) && q3 !== q1, `a full public room is skipped (${q3})`);
   for (const c of qs) c.ws.close();

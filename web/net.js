@@ -1423,7 +1423,8 @@
     }
     const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-    // live numbers on the first screen: who's online, how many in quick play, how many rooms are going. Every 10 s while up.
+    // live numbers on the first screen: who's online, how many in quick play, how many rooms are going. Every 10 s while up
+    // and in view.
     const gateStats = (() => {
       const onlineEl = $('[data-net-stat="online"]'), dmEl = $('[data-net-stat="dm"]'), roomsEl = $('[data-net-stat="rooms"]');
       let at = 0, inflight = false;
@@ -1436,8 +1437,10 @@
         dmEl.textContent = s.dm.players ? plural(s.dm.players, 'player', 'players') + ' in ' + plural(s.dm.matches, 'match', 'matches') : '';
         roomsEl.textContent = s.rooms.rooms ? plural(s.rooms.rooms, 'room', 'rooms') + ' going · ' + plural(s.rooms.players, 'player', 'players') : '';
       }
+      // a tab in the background asks nothing; it asks at once when it is looked at again
+      document.addEventListener('visibilitychange', () => { if (document.hidden) return; at = 0; });
       return () => {
-        if (gate.hidden || inflight || Date.now() - at < 10000) return;
+        if (gate.hidden || document.hidden || inflight || Date.now() - at < 10000) return;
         inflight = true;
         fetchStats().then(s => { render(s); at = Date.now(); inflight = false; });
       };

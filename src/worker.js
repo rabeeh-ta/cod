@@ -95,6 +95,7 @@ const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/;
 const STUN_ONLY = [{ urls: ["stun:stun.cloudflare.com:3478"] }];
 const CENSUS_AUDIT_MS = 60 * 1000; // how often the census re-checks rooms that have been quiet
 const CENSUS_STALE_MS = 2 * 60 * 1000; // a room quiet this long is asked for its real count
+const STATS_CACHE_S = 5; // the numbers on the home screen may be this many seconds old
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -195,7 +196,7 @@ async function iceServers(env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -217,7 +218,16 @@ export default {
     }
 
     if (path === "/api/online") {
-      return json(await env.CENSUS.getByName("global").stats());
+      // every home screen asks every ten seconds, and the census is one object for the whole world: each Cloudflare
+      // location keeps the answer for a few seconds and asks the census only then
+      const cache = caches.default, key = new Request(url.origin + "/api/online");
+      const hit = await cache.match(key);
+      if (hit) return hit;
+      const res = new Response(JSON.stringify(await env.CENSUS.getByName("global").stats()), {
+        headers: { "content-type": "application/json", "cache-control": `public, max-age=${STATS_CACHE_S}` },
+      });
+      ctx.waitUntil(cache.put(key, res.clone()));
+      return res;
     }
 
     if (path === "/api/ice") {
@@ -574,21 +584,15 @@ export class Census extends DurableObject {
   }
 
   async stats() {
-    const rooms = await this.rooms();
     const now = Date.now();
-    if (now - (this.audited || 0) > CENSUS_AUDIT_MS) {
+    if (this.last && now - this.last.t < STATS_CACHE_S * 1000) return this.last.v;
+    const rooms = await this.rooms();
+    // the audit asks other objects and can take a while: it runs beside the answer, never in its way (one at a time),
+    // and what it finds shows from the next answer on
+    if (now - (this.audited || 0) > CENSUS_AUDIT_MS && !this.auditing) {
       this.audited = now;
-      const quiet = Object.keys(rooms).filter((code) => now - rooms[code].t > CENSUS_STALE_MS);
-      if (quiet.length) {
-        await Promise.all(quiet.map(async (code) => {
-          try {
-            const { players } = await this.env.ROOMS.getByName(code).info();
-            if (players > 0) rooms[code] = { ...rooms[code], n: players, t: now };
-            else delete rooms[code];
-          } catch { /* leave it for the next audit */ }
-        }));
-        await this.save();
-      }
+      this.auditing = this.audit(rooms, now).finally(() => { this.auditing = null; });
+      this.ctx.waitUntil(this.auditing);
     }
     const dm = { players: 0, matches: 0 }, priv = { players: 0, rooms: 0 };
     for (const r of Object.values(rooms)) {
@@ -596,6 +600,22 @@ export class Census extends DurableObject {
       b.players += r.n;
       if (r.pub) dm.matches++; else priv.rooms++;
     }
-    return { online: dm.players + priv.players, dm, rooms: priv };
+    const v = { online: dm.players + priv.players, dm, rooms: priv };
+    this.last = { t: now, v };
+    return v;
+  }
+
+  async audit(rooms, now) {
+    const quiet = Object.keys(rooms).filter((code) => now - rooms[code].t > CENSUS_STALE_MS);
+    if (!quiet.length) return;
+    await Promise.all(quiet.map(async (code) => {
+      try {
+        const { players } = await this.env.ROOMS.getByName(code).info();
+        if (players > 0) rooms[code] = { ...rooms[code], n: players, t: Date.now() };
+        else delete rooms[code];
+      } catch { /* leave it for the next audit */ }
+    }));
+    await this.save();
+    this.last = null;
   }
 }
