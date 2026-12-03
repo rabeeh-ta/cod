@@ -2679,7 +2679,8 @@ void main(){
       enemySpawns: spawns.map(([x, z]) => ({ pos: new T.Vector3(x, 0, z), zone: 'base', type: 'ground' })),
       vaultMax: 1.65, vaultSteps: true, vaultClimb: 0.85,   // over 0.85 m a deep top (a compressor, a crate, a generator) is climbed onto: jumping at one should land you on it (he asked, 24 Nov)
         // web/vault.js: a rail beside a stair is vaulted from the stair; the next tread up does not stop it
-      zones: [{ name: 'base', min: [WORLD.x0, WORLD.z0], max: [WORLD.x1, WORLD.z1] }], interiorBoxes: [air.box], coverPoints: [], skylights: [], shedLights: [], placed: built.placed,
+      zones: [{ name: 'base', min: [WORLD.x0, WORLD.z0], max: [WORLD.x1, WORLD.z1] }], interiorBoxes: [air.box], noInteriorProbe: true,     // the air box is not a room: the game need not draw the picture of one that update() below throws away
+      coverPoints: [], skylights: [], shedLights: [], placed: built.placed,
       cinematicPath: [
         { pos: [-58, 1.8, 12], look: [-30, 3, 8] }, { pos: [-44, 2.0, 12], look: [-20, 3, -10] }, { pos: [-28, 2.2, -12], look: [0, 6, -26] }, { pos: [-6, 2.0, -12], look: [26, 12, -2] },
         { pos: [1, 2.0, 6], look: [26, 5, 18] }, { pos: [0, 1.9, 28], look: [-30, 3, 22] }, { pos: [-24, 4.6, 28], look: [-40, 3, 10] }, { pos: [-35, 5.2, 13.0], look: [-44, 2, 2] }, { pos: [-44, 1.9, 4], look: [-20, 4, -20] },     // down the apron's middle, clear of the workshop's corner and the awning's posts; up over the containers on the way back to the gate

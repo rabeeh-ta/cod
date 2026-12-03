@@ -897,7 +897,8 @@ void main(){
       playerStart: { pos: new T.Vector3(start.x, start.y, start.z), yaw: start.yaw },
       objectives: [], extraction: { pos: new T.Vector3(0, -50, 0), radius: 1 },
       enemySpawns: spawns.map(p => ({ pos: new T.Vector3(p.x, p.y, p.z), zone: 'town', type: 'ground' })),
-      zones: [{ name: 'town', min: [BOUNDS.x0, BOUNDS.z0], max: [BOUNDS.x1, BOUNDS.z1] }], interiorBoxes: [air.box], coverPoints: [], skylights: [], shedLights: [], placed: [],
+      zones: [{ name: 'town', min: [BOUNDS.x0, BOUNDS.z0], max: [BOUNDS.x1, BOUNDS.z1] }], interiorBoxes: [air.box], noInteriorProbe: true,     // the air box is not a room: the game need not draw the picture of one that update() below throws away
+      coverPoints: [], skylights: [], shedLights: [], placed: [],
       cinematicPath: data.cinematic || [],
       explosives: [], explosivesOnly: true, ambience: { sea: 0, harbour: false, rain: 0, wind: 0 },
       stats: { ...model, boxes, physics, shadow, sky, beams: beams.count, palms: palms.count, palmTris: palms.tris, check: data.check, get rescues() { return rescues; } },
