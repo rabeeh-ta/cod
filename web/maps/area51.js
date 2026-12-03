@@ -2727,10 +2727,10 @@ void main(){
     async ground(G, base) {
       const g = await base();
       g.apron.visible = false; g.sea.visible = false;
-      g.root.children.forEach((c, i) => { if (i === 2 && c !== g.rain) c.visible = false; });
-      g.setRain(0);
-      // the game eases its rain out from 0.6 over some 20 s after loading; in the desert it is gone from the first frame
-      for (const o of [g.rain, g.root.getObjectByName('rainSplash')]) { const u = o && o.material && o.material.uniforms; if (u && u.uRain) u.uRain.value = 0; }
+      { const skirt = g.root.getObjectByName('quaySkirt'); if (skirt) skirt.visible = false; else console.warn('[area51] the quay wall under the harbour was not found by its name; it may show under the ground'); }
+      // the game eases its rain from 0.6 toward what is asked, four fifths of the way a second, so it fell for the first five seconds of every match:
+      // one long step of the ground's own clock takes it there at once (nothing else is due in it: the thunder is 22 s off at the least)
+      g.setRain(0); try { g.update(2); } catch (e) { console.warn('[area51] the rain could not be stopped at once:', e); }
       if (g.planar) g.planar.enabled = false;                       // makePuddles turns the mirror pass on where the quality has it: the yard's puddles are its only use here
       g.isPuddle = (x, z) => puddleAt(x, z); g.puddleDepth = (x, z) => (puddleAt(x, z) ? 0.03 : -0.2); g.wetnessAt = (x, z) => (puddleAt(x, z) ? 1 : puddleAt(x, z, 1.9) ? 0.6 : 0);
       return g;

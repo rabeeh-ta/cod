@@ -2494,7 +2494,7 @@ void main(){
     async ground(G, base) {
       const g = await base();
       g.apron.visible = false; g.sea.visible = false;
-      g.root.children.forEach((c, i) => { if (i === 2 && c !== g.rain) c.visible = false; });   // the sea's skirt
+      { const skirt = g.root.getObjectByName('quaySkirt'); if (skirt) skirt.visible = false; else console.warn('[colosseum] the quay wall under the harbour was not found by its name; it may show under the ground'); }   // the sea's skirt
       g.setRain(0.35);
       // the pools read the game's mirror picture through the same uniforms the harbour's apron uses, and come back into view once it is drawn
       if (POOLS && g.uniforms && g.uniforms.uRefl) { Object.assign(POOLS.mat.uniforms, { uRefl: g.uniforms.uRefl, uReflMatrix: g.uniforms.uReflMatrix, uReflOn: g.uniforms.uReflOn }); G.render.addPrePass(() => { POOLS.mesh.visible = true; }); }

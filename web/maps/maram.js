@@ -924,8 +924,10 @@ void main(){
     async ground(G, base) {
       const g = await base();
       g.apron.visible = false; g.sea.visible = false;
-      g.root.children.forEach((c, i) => { if (i === 2 && c !== g.rain) c.visible = false; });
-      g.setRain(0);
+      { const skirt = g.root.getObjectByName('quaySkirt'); if (skirt) skirt.visible = false; else console.warn('[maram] the quay wall under the harbour was not found by its name; it may show under the ground'); }
+      // the game eases its rain from 0.6 toward what is asked, four fifths of the way a second, so it fell for the first five seconds of every match:
+      // one long step of the ground's own clock takes it there at once (nothing else is due in it: the thunder is 22 s off at the least)
+      g.setRain(0); try { g.update(2); } catch (e) { console.warn('[maram] the rain could not be stopped at once:', e); }
       if (g.planar) g.planar.enabled = false;                    // the harbour draws the world upside down each frame for its puddles; there are none here
       g.isPuddle = () => false; g.puddleDepth = () => -0.2; g.wetnessAt = () => 0;
       return g;
