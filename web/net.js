@@ -1637,7 +1637,7 @@
       const held = { crouch: !!this.down('crouch'), jump: !!this.down('jump'), sprint: !!this.sprint, leanL: !!this.down('leanL'), leanR: !!this.down('interact') };
       const now = performance.now();
       if (mode !== 'hold') {
-        if (!P || !P.alive) { down = false; crouchHold = 0; }
+        if (!P || !P.alive || P.enabled === false) { down = false; crouchHold = 0; }   // (a player down in a match stays alive at 1 health, disabled)
         else {
           if (held.crouch && !was.crouch) {
             if (mode === 'toggle') down = !down;
@@ -1650,7 +1650,7 @@
         this.crouch = down;
       }
       if (peekMode !== 'hold') {
-        if (!P || !P.alive || P.sprinting || held.sprint || !G.game || G.game.state !== 'playing') { lean = 0; leanHold = null; }
+        if (!P || !P.alive || P.enabled === false || P.sprinting || held.sprint || !G.game || G.game.state !== 'playing') { lean = 0; leanHold = null; }
         else for (const [side, k] of [[-1, 'leanL'], [1, 'leanR']]) {
           if (held[k] && !was[k]) {
             if (peekMode === 'toggle') lean = lean === side ? 0 : side;
