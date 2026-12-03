@@ -435,7 +435,8 @@
   const MODELS = ['ural', 'forklift', 'suv', 'renault', 'marmot', 'crate1', 'crate2', 'crate3', 'crate5', 'pallet', 'tyre', 'ibc', 'table', 'jerry', 'bicycle', 'bench', 'hoist', 'gen', 'genset', 'ammo', 'acacia', 'acunit', 'hvac', 'apc', 'rtu'], MDIR = '/maps/area51/models/';
   async function loadModels(G) {
     const T = G.THREE, out = {}, aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), loader = new T.TextureLoader();
-    const get = (file, how) => fetch(MDIR + file).then(r => { if (!r.ok) throw new Error(file + ' ' + r.status); return r[how](); });
+    // a file that is not there is answered with the game's own page (the server's fallback for invite links), so a page is refused as well as an error
+    const get = (file, how) => fetch(MDIR + file).then(r => { if (!r.ok || /text\/html/.test(r.headers.get('content-type') || '')) throw new Error(file + ' ' + (r.ok ? 'missing' : r.status)); return r[how](); });
     const tex = async (file, srgb) => { if (!file) return null; const t = await loader.loadAsync(MDIR + file); t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; };
     await Promise.all(MODELS.map(async id => {
       try {
@@ -456,7 +457,7 @@
           return { geo: g, mat: mats[p.material] };
         });
         out[id] = { man, parts };
-      } catch (e) { console.warn('[area51] the ' + id + ' model did not load (' + e.message + '); its vehicle is built in code'); }
+      } catch (e) { console.warn('[area51] the ' + id + ' model did not load (' + e.message + '); what it draws is built in code'); }
     }));
     return out;
   }
@@ -1029,7 +1030,8 @@
       else v.solid('steel', -0.98, 0.85, -0.88, -0.62, 1.2, 0.88, { tint: [0.62, 0.62, 0.6] });
     }
     // the forklift "04 STORES YARD LIFT" (26-28)
-    if (!placeModel('forklift', -39.7, 12.5, 0, 'forklift')) {      // east and south of the code one's place: between the intro camera's first pass and its last const v = vehicle(-42, 10.5, true, 1, [0.92, 0.72, 0.3]);
+    if (!placeModel('forklift', -39.7, 12.5, 0, 'forklift')) {      // east and south of the code one's place: between the intro camera's first pass and its last
+      const v = vehicle(-42, 10.5, true, 1, [0.92, 0.72, 0.3]);
       for (const u of [0.45, -0.95]) for (const s of [-1, 1]) v.wheel(u, s * 0.58, 0.33, 0.24);
       v.solid('paint', -1.35, 0.22, -0.6, 0.6, 1.15, 0.6); v.solid('steel', 0.62, 0, -0.42, 0.78, 2.55, 0.42, { tint: [0.4, 0.42, 0.38] });
       for (const s of [-0.28, 0.28]) v.solid('steel', 0.78, 0.04, s - 0.06, 1.95, 0.1, s + 0.06, { tint: [0.45, 0.45, 0.42] });
@@ -1043,7 +1045,24 @@
         for (let k = 0; k < 10; k++) beamPQ('steel', q(k / 10 * TAU), q((k + 1) / 10 * TAU), 0.025, 0.025, { tint: [0.15, 0.15, 0.15], hi: false }); beamPQ('steel', v.W3(0.36, 1.15, 0), c, 0.04, 0.04, { tint: [0.15, 0.15, 0.15], hi: false }); }
       cyl('paint', 'y', v.W3(-0.95, 2.26, 0.42), 0.07, 0.12, { tint: [1.6, 0.8, 0.15], n: 10 });
       for (const s of [-1, 1]) { v.draw('steel', 0.36, 2.0, s * 0.52 - 0.06, 0.48, 2.12, s * 0.52 + 0.06, { tint: [0.2, 0.2, 0.2], flat: true }); v.quad('paint', 'f', 0.486, s * 0.52 - 0.05, s * 0.52 + 0.05, 2.01, 2.11, [1.6, 1.55, 1.35]); } }
-    placeModel('apc', 10, -6, 2, 'apc');         // the APC, in the open yard north of the middle, nose to the gate: clear of the intro camera's pass from the barracks to the hangars
+    // the APC, in the open yard north of the middle, nose to the gate: clear of the intro camera's pass from the barracks to the hangars
+    if (!placeModel('apc', 10, -6, 2, 'apc')) {      // the model did not load: an eight-wheeled carrier built in code in its place, as long, wide and tall
+      const v = vehicle(10, -6, true, -1, OLIVE);
+      for (const u of [2.6, 1.0, -0.8, -2.4]) for (const s of [-1, 1]) v.wheel(u, s * 1.2, 0.55, 0.36);
+      v.solid('paint', -3.6, 0.5, -1.0, 3.3, 1.15, 1.0, { tint: OLIVE2 });                    // the belly between the wheels
+      v.solid('paint', -3.8, 1.1, -1.42, 3.5, 1.95, 1.42);                                    // the hull, over the wheels
+      v.solid('paint', 3.5, 1.1, -1.3, 3.85, 1.5, 1.3, { tint: OLIVE2 });                     // the nose plate
+      v.solid('paint', -1.3, 1.95, -0.75, 0.4, 2.5, 0.75, { tint: OLIVE2 });                  // the turret
+      beamPQ('steel', v.W3(0.4, 2.25, 0), v.W3(2.6, 2.25, 0), 0.09, 0.09, { tint: [0.24, 0.25, 0.22] });   // its gun
+      for (const s of [-1, 1]) { const sd = s > 0 ? 'l' : 'r';
+        v.quad('glass', 'f', 3.506, s * 0.62 - 0.38, s * 0.62 + 0.38, 1.66, 1.9);            // the driver's and commander's vision blocks
+        v.quad('paint', 'f', 3.858, s * 0.95 - 0.12, s * 0.95 + 0.12, 1.22, 1.42, [1.6, 1.55, 1.35]);     // head lamps
+        for (const u of [-2.9, -1.7, -0.5]) v.quad('steel', sd, s * 1.426, u - 0.16, u + 0.16, 1.55, 1.63, [0.2, 0.21, 0.19]);   // firing ports
+        v.quad('steel', sd, s * 1.426, 1.3, 2.5, 1.2, 1.9, [0.4, 0.42, 0.31]);              // the side door
+        v.solid('steel', -3.4, 1.95, s * 1.1 - 0.12, -2.2, 2.05, s * 1.1 + 0.12, { tint: [0.3, 0.31, 0.27] }); }   // the engine deck's grilles
+      v.solid('steel', -1.0, 2.5, -0.3, -0.4, 2.58, 0.3, { tint: [0.3, 0.31, 0.27] });        // the turret hatch
+      tail(v, -3.8, 1.1, 1.3);
+      placed.push({ name: 'apc', x: 10, y: 0, z: -6, yaw: Math.PI }); }
     // the compressor trailer by the comm block (6, 53-56): louvres, a gauge panel, fenders; the radar trailer by its south-east corner (7, 19)
     { /* The towable air compressor by the comm block (6, 53-56), to my own measure of such a machine: a single-axle chassis of two rails, a
          canopy 2.7 m long, 1.4 m wide and 1.1 m tall with its top edges rounded (a section worked out here, lofted along the length), two
@@ -1088,7 +1107,20 @@
       cyl('paint', 'y', W(-0.8, Y1 + 0.015, 0.25), 0.06, 0.03, { tint: hexLin('2c2f2f'), n: 10 });                                                                                                                                  // the fuel cap
       ph.addBox(W(X0 - 0.06, 0.44, -HW - 0.01), W(X1 + 0.06, Y1 + 0.02, HW + 0.01), { surface: 'metal' }); ph.addBox(W(-2.75, 0.3, -0.5), W(X0 - 0.06, 0.62, 0.5), { surface: 'metal' }); ph.addBox(W(-2.15, 0, 0.1), W(-1.95, 0.3, 0.3), { surface: 'metal', bulletOnly: true });
     }
-    placeModel('renault', -42, -6, 3, 'truck:radar');        // the radar truck: on the open ground west of the big truck, its nose to the gate
+    // the radar truck: on the open ground west of the big truck, its nose to the gate
+    if (!placeModel('renault', -42, -6, 3, 'truck:radar')) {      // the model did not load: a six-wheel truck built in code in its place, a set cabin on its back and the aerial folded down over it
+      const v = vehicle(-42, -6, false, 1, SAND), CAB = [0.8, 0.73, 0.58], BOX = [0.74, 0.7, 0.58];
+      for (const u of [3.6, -1.6, -3.1]) for (const s of [-1, 1]) v.wheel(u, s * 1.05, 0.55, 0.36);
+      v.solid('paint', -4.6, 0.62, -0.95, 5.05, 1.15, 0.95, { tint: vscale(SAND, 0.8) });     // the chassis
+      v.solid('paint', 3.0, 1.15, -1.25, 5.1, 2.95, 1.25, { tint: CAB }); v.solid('glass', 4.8, 1.95, -1.1, 5.12, 2.75, 1.1, { tint: [1, 1, 1], flat: true });
+      cab(v, { u1: 5.1, hw: 1.25, win: [1.95, 2.6], winU: [3.85, 4.75], door: [1.2, 2.8], doorU: [3.25, 4.8], grill: [1.3, 1.85, 0.7], lamp: 1.48, bump: [0.48, 0.85], mirror: [4.9, 2.3], step: 0.72, stepU: [4.3, 5.0] });
+      v.solid('paint', -4.6, 1.15, -1.3, 2.6, 3.3, 1.3, { tint: BOX });                       // the set cabin
+      for (const s of [-1, 1]) { const sd = s > 0 ? 'l' : 'r'; v.quad('steel', sd, s * 1.306, -0.2, 0.7, 1.3, 3.0, [0.5, 0.48, 0.4]); v.quad('grille', sd, s * 1.306, -3.9, -2.3, 2.4, 3.0); }      // its door and its louvres
+      v.quad('steel', 'b', -4.606, -0.5, 0.5, 1.3, 3.05, [0.5, 0.48, 0.4]); tail(v, -4.6, 0.8, 0.74); v.solid('steel', -4.76, 0.48, -1.15, -4.6, 0.66, 1.15, { tint: [0.3, 0.31, 0.3] });
+      v.solid('steel', -3.6, 3.3, -0.9, 1.9, 3.42, 0.9, { tint: [0.4, 0.4, 0.36] });          // the aerial's frame, laid flat on the roof
+      v.solid('grille', -3.4, 3.42, -1.05, 1.7, 3.9, 1.05, { tint: [1, 1, 1] });             // the aerial itself
+      fuel(v, 1.4, 1.0, 0.24, 1.0, 0.8);
+      placed.push({ name: 'truck:radar', x: -42, y: 0, z: -6, yaw: 3 * Math.PI / 2 }); }
     { /* The search radar by the comm block's south-east corner (7, 19, 109, 110): a low single-axle trailer on four screw legs, its draw bar toward
          the block; a plate deck with round corners over a dark frame, a stepped base plate, a flanged pedestal, and on a turntable (level():
          spinners) a tall narrow aerial leaning back: a thick frame round a face of dark and grey cells, ribs and the set box behind it, lugs
@@ -1225,7 +1257,10 @@
     for (const [x, z, n] of [[4.6, 12.8, 4], [3.2, 12.8, 3]]) for (let k = 0; k < n; k++) pallet(x, z, k * 0.15);
     // under the workshop's awning: the bench model (a bench, a tool chest, a tool board) for the code's chest and bench, the engine
     // hoist model for its crane, and a portable generator beside them
-    placeModel('gen', 2.4, 16.2, 1, 'generator');
+    if (!placeModel('gen', 2.4, 16.2, 1, 'generator')) {      // the model did not load: a small set in a tube frame, built in code in its place
+      solid('paint', 2.1, 0.12, 15.75, 2.7, 0.62, 16.65, { tint: [0.78, 0.2, 0.12] }); solid('steel', 2.14, 0.62, 15.8, 2.66, 0.78, 16.3, { tint: [0.16, 0.16, 0.16] });      // the engine's cowl, the tank on it
+      for (const x of [2.04, 2.76]) { for (const z of [15.68, 16.72]) beamPQ('steel', [x, 0, z], [x, 0.74, z], 0.04, 0.04, { tint: [0.2, 0.2, 0.2], hi: false }); beamPQ('steel', [x, 0.74, 15.68], [x, 0.74, 16.72], 0.04, 0.04, { tint: [0.2, 0.2, 0.2], hi: false }); }
+      cyl('steel', 'z', [2.4, 0.38, 16.68], 0.14, 0.06, { tint: [0.3, 0.3, 0.3], n: 12 }); }                                                                           // the pull-start's cover
     if (!placeModel('bench', 3.1, 21.0, BENCH_Q, 'workbench')) {
     solid('paint', 4.2, 0, 16.0, 5.6, 0.95, 17.0, { tint: [0.72, 0.18, 0.12] });                           // the red tool chest
     solid('wood', 3.6, 0.8, 20.2, 5.6, 0.88, 22.0, { tint: [0.7, 0.62, 0.5] }); for (const [x, z] of [[3.7, 20.3], [5.5, 20.3], [3.7, 21.9], [5.5, 21.9]]) solid('steel', x - 0.04, 0, z - 0.04, x + 0.04, 0.8, z + 0.04, { tint: [0.4, 0.4, 0.4] }); }
