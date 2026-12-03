@@ -171,6 +171,68 @@ await sleep(200);
   for (const c of [p1, p2, p3]) c.ws.close();
 }
 
+// presence: everything the game sends goes through, and a page cannot make the others carry keys without end
+{
+  const code = await newRoom();
+  const p1 = client(code, 75), p2 = client(code, 76); await p1.in(); await p2.in();
+  // every key a page sends today (the game's match and lobby presence, the key its leave clears, the two net.js adds for voice)
+  const real = { m: 'tdm', tm: 1, p: [1.25, 0, -3.5], r: [0.5, -0.1], st: 1, hp: 100, w: 0, ks: 0, ln: 0, lo: 0, rd: 5, n: 'Ana', k: 2, d: 1, sh: [3, 0], h: [[1, 'peer0076', 26, 0]], dl: [], bx: [], g: [],
+    am: [1, 2], vt: null, c: '#ff4b3e', bk: [['peer0001', 0, 3, 'user-1xx', 'Bo', 1]], kt: [[1, 0], [2, 1]], ld: 'abc123', uid: 'user-75xx', ts: [4, 2], v: null, vv: 1, vm: 1 };
+  p1.send({ t: 'p', d: real }); await sleep(200);
+  const got = p2.msgs.find(m => m.t === 'p' && m.peer === p1.peer);
+  ok(got && JSON.stringify(got.d) === JSON.stringify(real), `all ${Object.keys(real).length} keys a page sends are relayed as they are`);
+  const from = p2.msgs.length;
+  p1.send({ t: 'p', d: Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['x' + i, 1])) });                    // too many keys in one message
+  p1.send({ t: 'p', d: { ['k'.repeat(17)]: 1 } }); p1.send({ t: 'p', d: { 'a b': 1 } }); p1.send({ t: 'p', d: JSON.parse('{"__proto__":{"x":1}}') });   // odd key names
+  for (let i = 0; i < 50; i++) p1.send({ t: 'p', d: { ['j' + i]: i } });                                             // new keys one at a time: 30 + 50 is over the 64 a presence holds
+  await sleep(400);
+  const junk = new Set(); for (const m of p2.msgs.slice(from)) if (m.t === 'p') for (const k of Object.keys(m.d)) junk.add(k);
+  ok(junk.size === 64 - Object.keys(real).length && [...junk].every(k => /^j\d+$/.test(k)), `a presence holds 64 keys: of 50 more, ${junk.size} are taken and the rest, like odd or too many keys, are not passed on`);
+  const big = client(code, 77), from2 = (await big.in(), p2.msgs.length);
+  for (const k of ['a', 'b', 'c']) big.send({ t: 'p', d: { [k]: 'x'.repeat(5000) } });                               // 5 KB each: the third would make the state bigger than one message
+  await sleep(300);
+  const sizes = p2.msgs.slice(from2).filter(m => m.t === 'p' && m.peer === big.peer).length;
+  const late = client(code, 78), hl = await late.in();
+  const kept = hl && hl.peers.find(p => p.peer === big.peer), kept1 = hl && hl.peers.find(p => p.peer === p1.peer);
+  ok(sizes === 2 && kept && Object.keys(kept.p).length === 2 && kept1 && Object.keys(kept1.p).length === 64 && kept1.p.n === 'Ana', 'a state never grows past the size of one message, and a late joiner is sent only what was kept');
+  for (const c of [p1, p2, big, late]) c.ws.close();
+}
+
+// guns on the ground: no gun holds more than it can, and one player can neither bury the others' guns nor sweep the ground
+{
+  const code = await newRoom();
+  const honest = client(code, 80), x = client(code, 81); await honest.in(); await x.in();
+  honest.send({ t: 'drop', d: { items: [{ ...GUN, g: 'sniper', m: 5, r: 25 }, GUN, { ...GUN, g: 'shotgun', m: 6, r: 64 }] } }); await sleep(200);
+  x.send({ t: 'drop', d: { items: [{ ...GUN, m: 200, r: 9999 }, { ...GUN, g: 'shotgun', m: 200, r: 9999 }, { ...GUN, g: 'sniper', m: 200, r: 9999 }] } }); await sleep(200);
+  let l = await x.list();
+  const rounds = by => l.filter(i => i.by === by.peer).map(i => `${i.g} ${i.m}/${i.r}`).join(', ');
+  ok(rounds(honest) === 'sniper 5/25, rifle 30/150, shotgun 6/64', `guns dropped as a player carries them keep their rounds (${rounds(honest)})`);
+  ok(rounds(x) === 'rifle 30/300, shotgun 6/128, sniper 5/50', `a gun dropped with thousands of rounds holds a magazine and twice its reserve (${rounds(x)})`);
+  for (let k = 0; k < 20; k++) x.send({ t: 'drop', d: { items: [GUN, GUN, GUN] } });
+  await sleep(2500);
+  for (let k = 0; k < 4; k++) x.send({ t: 'drop', d: { items: [GUN] } });
+  await sleep(300);
+  l = await x.list();
+  const xs = l.filter(i => i.by === x.peer).length;
+  ok(xs === 10 && l.filter(i => i.by === honest.peer).length === 3, `one player dropping 67 guns: ${xs} of theirs lie there (their own oldest went) and the other player's three are still there`);
+  x.send({ t: 'take', d: { id: l.find(i => i.by === honest.peer).id, put: { g: 'rifle', m: 200, r: 9999 } } }); await sleep(200);
+  l = await x.list();
+  const put = l.find(i => i.tk === x.peer);
+  ok(put && put.m === 30 && put.r === 300 && l.filter(i => i.by === x.peer).length === 10, 'what is put down in a swap is held to the same numbers, and counts as that player\'s');
+  // seven more players put down eight each: the ground holds 48
+  const crowd = [];
+  for (let i = 0; i < 7; i++) { const c = client(code, 82 + i); crowd.push(c); await c.in(); for (const n of [3, 3, 2]) c.send({ t: 'drop', d: { items: Array(n).fill(GUN) } }); }
+  await sleep(500);
+  l = await x.list();
+  ok(l.length === 48, `the ground holds 48 from everyone together (${l.length})`);
+  const fails0 = x.msgs.filter(m => m.t === 'drops' && m.fail).length;
+  for (const i of l) x.send({ t: 'take', d: { id: i.id } });
+  await sleep(500);
+  const left = (await x.list()).length, fails = x.msgs.filter(m => m.t === 'drops' && m.fail).length - fails0;
+  ok(left >= 36 && fails === left,`one player asking for all 48 at once gets ${48 - left}; the other ${fails} takes are refused`);
+  for (const c of [honest, x, ...crowd]) c.ws.close();
+}
+
 // flooding: over the rate a socket's messages are dropped, and one that keeps it up is closed
 {
   const code = await newRoom();

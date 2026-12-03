@@ -42,6 +42,11 @@
 //                     {t:'drops', d:{}}                  ask for the list again
 //   server -> client  {t:'drops', now, add?:[item], took?:{id, by, item}, fail?:id, list?:[item]}   add and took go to
 //                     everyone (the sender too); fail and list only to the one who asked. hello carries drops:[item]
+// One player's share of it is limited (see MAX_DROPS_EACH, the budgets and GUN_ROUNDS below): a drop over the budget
+// is not made, a take over it is answered with fail, and rounds over what a gun holds are left out.
+//
+// Presence is whatever the game sends, within limits (MAX_KEYS keys with short plain names, and a whole state no
+// bigger than one message): a message that goes over them is neither kept nor passed on.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -64,6 +69,22 @@ const MODES = ["dm", "tdm"]; // Deathmatch and Team deathmatch; the first is the
 const DROP_GUNS = ["rifle", "shotgun", "sniper", "knife"];
 const DROP_TTL_MS = 60 * 1000; // a gun on the ground lasts a minute
 const MAX_DROPS = 48; // the oldest go first beyond this (ten players dying twice each in a minute is about 40)
+// What one player may do to the ground, so that one page cannot bury everyone else's guns, hand out guns with
+// thousands of rounds or sweep the map clean:
+//   - at most MAX_DROPS_EACH things put down by one player lie there; beyond it their own oldest go first
+//   - a budget of items to put down and of takes, per socket, refilled over time. A death puts down two guns (three
+//     at most, with one caught in a swap) and a player is down four seconds each time; a take needs the key held
+//   - a gun holds no more than its magazine, and carries no more spare than twice its own reserve: two guns of a kind
+//     share one pool of spare, so that is the most an honest player ever has to give (web/bag.js; the numbers are
+//     the guns' own, from web/guns.js and the game's rifle)
+const MAX_DROPS_EACH = 10;
+const DROP_BUDGET = { size: 8, everyMs: 1000 }; // items: eight at once, then one a second
+const TAKE_BUDGET = { size: 10, everyMs: 500 }; // takes: ten at once, then two a second
+const GUN_ROUNDS = { rifle: [30, 300], shotgun: [6, 128], sniper: [5, 50], knife: [0, 0] }; // [in the magazine, spare]
+// What one player's presence may hold. The game sends about thirty short keys; a page that kept adding new ones made
+// every other page in the room carry them all. Counted, not listed, so a new key in the game needs no change here
+const MAX_KEYS = 64;
+const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/;
 const STUN_ONLY = [{ urls: ["stun:stun.cloudflare.com:3478"] }];
 const CENSUS_AUDIT_MS = 60 * 1000; // how often the census re-checks rooms that have been quiet
 const CENSUS_STALE_MS = 2 * 60 * 1000; // a room quiet this long is asked for its real count
@@ -85,12 +106,41 @@ const whole = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 function dropItem(o, at, by) {
   if (!o || typeof o !== "object" || !DROP_GUNS.includes(o.g)) return null;
   const knife = o.g === "knife";
-  const m = knife ? 0 : o.m, r = knife ? 0 : o.r;
+  let m = knife ? 0 : o.m, r = knife ? 0 : o.r;
   if (!whole(m, 0, 200) || !whole(r, 0, 9999)) return null;
+  m = Math.min(m, GUN_ROUNDS[o.g][0]); r = Math.min(r, GUN_ROUNDS[o.g][1]); // more than the gun can hold is left behind
   if (!fin(o.x, -2000, 2000) || !fin(o.y, -200, 400) || !fin(o.z, -2000, 2000) || !fin(o.yw, -100, 100)) return null;
   if (!whole(o.rd, 0, 1e9) || !MODES.includes(o.md)) return null;
   const id = Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
   return { id, g: o.g, m, r, x: Math.round(o.x * 100) / 100, y: Math.round(o.y * 100) / 100, z: Math.round(o.z * 100) / 100, yw: Math.round(o.yw * 1000) / 1000, rd: o.rd, md: o.md, at, by };
+}
+
+// a budget that refills: true if `cost` could be paid from it now
+function spend(b, now, { size, everyMs }, cost = 1) {
+  b.n = Math.min(size, b.n + (now - b.t) / everyMs); b.t = now;
+  if (b.n < cost) return false;
+  b.n -= cost;
+  return true;
+}
+// the list of things on the ground with `add` put down by `peer`: that player's own oldest go first beyond their
+// share, then the oldest of all beyond what the ground holds
+function laid(list, add, peer) {
+  list = list.concat(add);
+  for (let extra = list.filter((d) => d.by === peer).length - MAX_DROPS_EACH; extra > 0; extra--) list.splice(list.findIndex((d) => d.by === peer), 1);
+  return list.slice(-MAX_DROPS);
+}
+
+// a player's presence after a message: the keys it sent laid over what it had (or instead of it, for a full state).
+// null if it asks for more than a presence may hold; the message is then neither kept nor passed on
+function presenceOf(had, d, full) {
+  const keys = Object.keys(d);
+  if (keys.length > MAX_KEYS || !keys.every((k) => KEY_RE.test(k))) return null;
+  if (full) return d; // no bigger than the one message it came in
+  const next = Object.assign({}, had, d);
+  if (Object.keys(next).length > MAX_KEYS) return null;
+  // a page must be able to send its whole state in one message after a reconnect, so a state is never bigger than one
+  if (JSON.stringify(next).length > MAX_MSG_BYTES) return null;
+  return next;
 }
 
 // the map and mode a request asks for, from its JSON body
@@ -316,9 +366,12 @@ export class Room extends DurableObject {
     if (!a || a.dead) return;
 
     if (m.t === "p") {
-      a.p = m.full ? m.d : Object.assign(a.p || {}, m.d);
-      // the attachment survives hibernation, so late joiners get the full picture in their hello
-      try { ws.serializeAttachment(a); } catch { /* over 16 KB: still relay, just not remembered */ }
+      const next = presenceOf(a.p, m.d, m.full);
+      if (!next) return;
+      a.p = next;
+      // the attachment survives hibernation, so late joiners get the full picture in their hello. What does not fit
+      // in one (16 KB) is not passed on either: every page keeps what it is sent, so nothing unbounded goes out
+      try { ws.serializeAttachment(a); } catch { return; }
       this.broadcast(m.full ? { t: "p", peer: a.peer, d: m.d, full: true } : { t: "p", peer: a.peer, d: m.d }, ws);
     } else if (m.t === "map" && MAPS.includes(m.d.map)) {
       // a private room's map, changed from its lobby. Everyone moves to it, so nobody plays a different map in the same room
@@ -342,23 +395,23 @@ export class Room extends DurableObject {
       // a player went down: their guns on the ground, for everyone (the sender too: everyone shows the room's copy)
       const now = Date.now(), add = [];
       for (const o of m.d.items) { const it = dropItem(o, now, a.peer); if (it) add.push(it); }
-      if (!add.length) return;
-      const list = (await this.drops()).concat(add).slice(-MAX_DROPS);
-      await this.ctx.storage.put("drops", list);
+      if (!add.length || !spend(r.drop || (r.drop = { n: DROP_BUDGET.size, t: now }), now, DROP_BUDGET, add.length)) return;
+      await this.ctx.storage.put("drops", laid(await this.drops(), add, a.peer));
       this.broadcast({ t: "drops", now, add });
     } else if (m.t === "take" && typeof m.d.id === "string") {
       // the first to ask gets it. Read, check and write with nothing awaited in between: the object takes no other
       // message until this one's storage calls are done, so two takes of one item can't both win
-      const now = Date.now(), list = await this.drops(), i = list.findIndex((d) => d.id === m.d.id);
+      const now = Date.now(), paid = spend(r.take || (r.take = { n: TAKE_BUDGET.size, t: now }), now, TAKE_BUDGET);
+      const list = paid ? await this.drops() : [], i = list.findIndex((d) => d.id === m.d.id);
       if (i < 0) { try { ws.send(JSON.stringify({ t: "drops", now, fail: m.d.id })); } catch { /* gone */ } return; }
       const item = list[i];
       list.splice(i, 1);
       let put = null;
       if (m.d.put) {
         put = dropItem({ ...m.d.put, x: item.x, y: item.y, z: item.z, yw: item.yw, rd: item.rd, md: item.md }, now, a.peer);
-        if (put) { put.tk = a.peer; put.of = item.id; list.push(put); }
+        if (put) { put.tk = a.peer; put.of = item.id; }
       }
-      await this.ctx.storage.put("drops", list.slice(-MAX_DROPS));
+      await this.ctx.storage.put("drops", laid(list, put ? [put] : [], a.peer));
       this.broadcast({ t: "drops", now, took: { id: item.id, by: a.peer, item }, add: put ? [put] : [] });
     } else if (m.t === "drops") {
       try { ws.send(JSON.stringify({ t: "drops", now: Date.now(), list: await this.drops() })); } catch { /* gone */ }
