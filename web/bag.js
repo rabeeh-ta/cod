@@ -313,12 +313,12 @@
     if (!canPick() || !room || !e) return;
     const put = putFor(bag.held); if (!put) return;
     bag.pending = { id: e.it.id, i: bag.held, it: { ...e.it }, put, t0: performance.now(), asked: false };
-    noFire(true);
+    noFire();
     if (!room.take(e.it.id, put)) settle(false);
   }
   function settle(ok, item) {
     const p = bag.pending; if (!p) return;
-    bag.pending = null; noFire(false); prog = 0;
+    bag.pending = null; noFire(); prog = 0;
     if (p.stale) return;                                    // a new life began meanwhile: what it was about belongs to the last one
     if (p.dead) { if (ok) dropAtDeath(p, item || p.it); else dropAtDeath(p, { ...p.put }); return; }
     if (!ok) { flash = { t: performance.now(), text: 'Too late: it is gone' }; return; }
@@ -332,11 +332,16 @@
     try { G.audio.play('reload_magin', { gain: 0.7, pitch: 1.1 }); } catch { /* fine */ }
     keep(); renderDrawer(true);
   }
-  let noFireWas = null;
-  function noFire(onIt) {
-    const w = W(); if (!w || !w.debug) return;
-    if (onIt) { if (noFireWas === null) noFireWas = !!w.debug.noFire; w.debug.noFire = true; }
-    else if (noFireWas !== null && !(drawerOpen || bag.pending)) { w.debug.noFire = noFireWas; noFireWas = null; }
+  /* The gun cannot fire while the bag is open or a swap is on its way, nor during a vault (web/vault.js), and both use
+     the weapon's one switch for it (debug.noFire). Neither remembers what the switch was: it is held while either wants
+     it and let go when neither does, worked out afresh on every change here and every frame in vault.js (the same rule
+     there). The bag used to put back what it found, and what it found in the middle of a vault was the vault's hold:
+     the gun then stayed dead until the page was reloaded. `saltHeld` marks a hold of ours; any other is left alone. */
+  function noFire() {
+    const w = W(), d = w && w.debug; if (!d) return;
+    const V = window.__SALTLINE_VAULT, want = !!(drawerOpen || bag.pending) || !!(V && V.active && V.active());
+    if (want) { if (!d.noFire) { d.noFire = true; d.saltHeld = true; } }
+    else if (d.saltHeld) { d.noFire = false; d.saltHeld = false; }
   }
 
   /* ------------------------------------------------------------------ the drawer (B) and the pick-up panel: the look */
@@ -477,7 +482,7 @@
     const app = document.getElementById('app'); if (app) app.classList.add('bag-open');
     // the cursor starts in the middle of the drawer
     const r = drawer.getBoundingClientRect(), hr = drawer.parentNode.getBoundingClientRect(); cx = r.left - hr.left + r.width * 0.5; cy = r.top - hr.top + r.height * 0.45;
-    showCursor(); noFire(true);
+    showCursor(); noFire();
   }
   function closeDrawer() {
     if (!drawer || !drawerOpen) return;
@@ -485,7 +490,7 @@
     drawer.classList.remove('on'); drawer.setAttribute('aria-hidden', 'true'); bagBtn.setAttribute('aria-expanded', 'false');
     cursor.classList.remove('on', 'grab');
     const app = document.getElementById('app'); if (app) app.classList.remove('bag-open');
-    noFire(false);
+    noFire();
   }
   function reorder() {
     if (bag.pending || bag.slots.length !== 2) return false;
@@ -708,14 +713,13 @@
       G = g || G; if (!G) return;
       if (bag.pending) bag.pending.stale = true;
       bag.pending = null; prog = 0; armed = false;
-      { const w = W(); if (w && w.debug && noFireWas !== null) { w.debug.noFire = noFireWas; noFireWas = null; } }
-      closeDrawer(); bag.dead = false;
+      closeDrawer(); noFire(); bag.dead = false;
       const m = M(); if (!m || !m.live) { bag.active = false; return; }
       bag.active = true;
       if (!(first && restore())) fresh(GUNS() ? GUNS().choice() : 'rifle');
       mirror(); apply(false); keep();
     },
-    left() { closeDrawer(); clearGround(); bag.active = false; bag.dead = false; if (bag.pending) bag.pending.stale = true; bag.pending = null; forget(); noFire(false); },
+    left() { closeDrawer(); clearGround(); bag.active = false; bag.dead = false; if (bag.pending) bag.pending.stale = true; bag.pending = null; forget(); noFire(); },
     refill() {      // an ammo pile: every kind of gun carried back to at least a full spare
       if (!on()) return false;
       save(); for (const it of bag.slots) if (isGun(it)) bag.pool[it.g] = Math.max(bag.pool[it.g], defOf(it.g).reserve);

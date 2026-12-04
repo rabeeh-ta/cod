@@ -249,7 +249,19 @@
 
   /* ---------------------------------------------------------------- from your own eyes: the gun dips, the hands go on the ledge */
   const PALM = { twist: -1.6, bend: [0, 0.8, 0], grip: 0 };   // the wrist rolled and turned so the palm lies flat, fingers forward
-  let arms = null, armsFailed = false, low = 0, lowSet = -1, noFireSet = false, airT = 0, fallV = 0, landK = 0, landT = 0;
+  let arms = null, armsFailed = false, low = 0, lowSet = -1, airT = 0, fallV = 0, landK = 0, landT = 0;
+  /* The gun's "cannot fire" switch (weapon.debug.noFire) has two users: a vault, and the bag (open, or a swap on its
+     way; web/bag.js). Each used to remember what the switch was when it took it and put that back when done, so the bag
+     opened in the middle of a vault remembered the vault's hold and put it back after the vault was long over: the gun
+     could not fire again until the page was reloaded. Now neither remembers anything. The gun is held while either wants
+     it held and let go when neither does, worked out afresh each time from what both are doing; web/bag.js has the same
+     rule. `saltHeld` marks a hold of ours, so one set by anything else (the game's own debug tools) is left alone. */
+  function holdFire(W) {
+    const d = W && W.debug; if (!d) return;
+    const bag = window.__SALTLINE_BAG, want = !!v || !!(bag && bag.holdFire && bag.holdFire());
+    if (want) { if (!d.noFire) { d.noFire = true; d.saltHeld = true; } }
+    else if (d.saltHeld) { d.noFire = false; d.saltHeld = false; }
+  }
   // a world point in a first-person arm's own frame, drawn by the view camera. The hand goes where the ledge is on
   // screen, but never out of sight: once the ledge drops below the view the hand stays pressed at its bottom edge
   function local(G, w, out, k, vfov, arm) {
@@ -289,10 +301,7 @@
         if (S.hol === lowSet || S.hol < mine) { S.hol = mine; lowSet = mine; }   // a weapon swap under way keeps its own
         if (mine <= 0.001 && S.hol === lowSet) { S.hol = 0; lowSet = -1; low = 0; }
       }
-      if (W && W.debug) {
-        if (v && !W.debug.noFire) { W.debug.noFire = true; noFireSet = true; }
-        else if (!v && noFireSet) { W.debug.noFire = false; noFireSet = false; }
-      }
+      holdFire(W);
     } catch { /* the gun stays as it is */ }
 
     // a landing: the view dips with the knees and comes back, deeper for a longer drop
