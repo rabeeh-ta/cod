@@ -276,12 +276,18 @@ export function applyGunHooks(html) {
   swap(`l3 = -s.lean * .16;`, `l3 = -s.lean * (s.leanK || .16);`, 'how far a lean tilts the spine');
   swap(`dt, ...(R.alive && window.__SALTLINE_VAULT ?`, `dt, leanK: .4, ...(window.__SALTLINE_VAULT && window.__SALTLINE_VAULT.body ? window.__SALTLINE_VAULT.body(R, dt) : null), ...(R.alive && window.__SALTLINE_VAULT ?`, 'other players lean further from the hips');
   swap(`if (Math.abs(lean.v) < .004) { lean.v = 0; return; }`, `if (Math.abs(lean.v) < .004) { lean.v = 0; lean.off = 0; return; }`, 'no offset when upright');
+  //     The lean eased toward the keys by dt x 11 a frame, so it was quicker at 30 frames a second than at 144. It now
+  //     eases by time (1 - e^(-12.15 dt)), the same amount a frame as before at 60 frames a second; your own eye, and the
+  //     tilt and the peek offset other players see, all use it, so the drawn soldier stays where the eye is
+  swap(`const lean = { v: 0, off: 0 };`, `const lean = { v: 0, off: 0 }, LEAN_RATE = 12.15;`, 'how fast a lean follows');
+  swap(`lean.v += (want - lean.v) * Math.min(1, dt * 11);`, `lean.v += (want - lean.v) * (1 - Math.exp(-dt * LEAN_RATE));`, 'the lean eases by time');
+  swap(`R.lean += ((R.alive ? R.tlean : 0) - R.lean) * Math.min(1, dt * 11);`, `R.lean += ((R.alive ? R.tlean : 0) - R.lean) * (1 - Math.exp(-dt * LEAN_RATE));`, 'another player\'s lean eases by time');
   swap(`P.eye.x += rx * off; P.eye.z += rz * off;`, `lean.off = sgn * off; P.eye.x += rx * off; P.eye.z += rz * off;`, 'the offset the eye really moved');
   swap(`ln: r2(lean.v),`, `ln: r2(lean.v), lo: r2(lean.off),`, 'the lean offset in the presence');
   swap(`R.tlean = Number.isFinite(+pr.ln) ? clamp(+pr.ln, -1, 1) : 0;`, `R.tlean = Number.isFinite(+pr.ln) ? clamp(+pr.ln, -1, 1) : 0; R.lo = Number.isFinite(+pr.lo) ? clamp(+pr.lo, -1, 1) : R.tlean * .5;`, 'reading the lean offset');
   swap(`window.__SALTLINE_VAULT.remote(R, dt) : null) });`, `window.__SALTLINE_VAULT.remote(R, dt) : null) });
         { // a peek: the head as far out as the player's eye, the body stepping what the tilt does not cover
-          R.loS = (R.loS || 0) + ((R.alive ? R.lo || 0 : 0) - (R.loS || 0)) * Math.min(1, dt * 11);
+          R.loS = (R.loS || 0) + ((R.alive ? R.lo || 0 : 0) - (R.loS || 0)) * (1 - Math.exp(-dt * LEAN_RATE));
           let shift = 0; const rx = Math.cos(R.yaw), rz = -Math.sin(R.yaw), hb = av.J && av.J.head;
           if (hb && Math.abs(R.loS) > .01) {
             const hv = G.__peekAt || (G.__peekAt = new T.Vector3()); av.group.updateMatrixWorld(true); hb.bone.getWorldPosition(hv);
