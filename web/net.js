@@ -171,7 +171,7 @@
     function handle(m) {
       if (m.t === 'error') { // sent right before a refusal close; act on it here rather than wait for the close
         if (m.code === 'not_found' || m.code === 'full' || m.code === 'bad_request') { fatal(m.code); try { ws.close(); } catch { /* fine */ } }
-        else if (m.code === 'taken') taken = true; // the close follows: this page carries on under a new id
+        else if (m.code === 'taken') { taken = true; try { ws.close(); } catch { /* fine */ } } // this page carries on under a new id (onclose), without waiting for the room's close
         return;
       }
       if (m.t === 'hello') {
