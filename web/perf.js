@@ -340,7 +340,7 @@
       if (size >= 0.6 && size < 1) { S.scale = size; render.resize(); log(`picture starts at ${Math.round(size * 100)} %, as it ended at ${G.quality.name} here`); }
     }
     if (G.quality && G.quality.name !== A.q) {                     // a quality chosen in Settings: judged afresh
-      if (A.q) { A.ceiling = 1; A.tries = 0; A.wait = 6; A.stuck = false; A.check = null; A.raised = -1e9; A.bad = 0; A.good = 0; }
+      if (A.q) { A.ceiling = 1; A.tries = 0; A.wait = 6; A.stuck = false; A.check = null; A.first = null; A.raised = -1e9; A.bad = 0; A.good = 0; }
       A.q = G.quality.name;
     }
     A.t += dt;
@@ -353,7 +353,7 @@
     if (A.ms < 1000 || A.list.length < 30) return;
     const n = A.list.length, late = A.late / n, inPlay = A.inPlay === n, secs = A.ms / 1000, floor = pct(A.list, 0.1), mean = A.capped / n, raw = A.ms / n, med = pct(A.list, 0.5);
     resetWindow();
-    if (A.paced) { if (floor < BUDGET * 1.1) { A.paced = false; A.display = floor; A.budget = BUDGET; log('the screen turns out to show 60 a second: holding 60 again'); } }
+    if (A.paced) { if (inPlay && floor < BUDGET * 1.1) { A.paced = false; A.display = floor; A.budget = BUDGET; log('the screen turns out to show 60 a second: holding 60 again'); } }
     else if (floor < A.display) { A.display = floor; A.budget = budgetOf(floor); }   // the screen can only turn out faster than measured
     if (A.raised > -1e8 && A.t - A.raised >= 10000) { A.raised = -1e9; saveSize(G, S); }   // the growth held
     if (A.check !== null) { if ((late > 0.1 || mean > A.budget * SLOW) && late >= A.check * 0.9 && mean >= A.checkMean * 0.95) { A.stuck = true; forget(); log('the lower quality did not help: no more quality drops on this load, and this one is not remembered'); paced(raw, med, S, G, render); } A.check = null; }
@@ -417,7 +417,8 @@
   /* A picture cut to 60 % (a third of the pixels) and frames no faster than before the first cut: the graphics card is not
      what holds the game back, the screen is (one held to 30 or 50 a second that the load did not show) or the processor.
      The pace the frames keep becomes the budget, the picture goes back to its size before the cuts, and the sizes saved
-     on this load are not kept. A screen that shows 60 again later is held to 60 again. */
+     on this load are not kept. A screen that shows 60 again later in play is held to 60 again (in play only: the title
+     and pause screens are cheaper to draw, and would undo this at every pause). */
   function paced(raw, med, S, G, render) {
     if (!A.first || raw < A.first.raw * 0.9) return false;
     const was = A.first.scale; A.first = null;
