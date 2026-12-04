@@ -22,6 +22,12 @@
       { "name": "CENSUS", "class_name": "Census" }
     ]
   },
+  // requests per address (src/worker.js, within): making rooms and quick play; room lookups, voice servers and
+  // connections. Far above what friends behind one router ask for
+  "ratelimits": [
+    { "name": "NEW_LIMIT", "namespace_id": "4101", "simple": { "limit": 60, "period": 60 } },
+    { "name": "ASK_LIMIT", "namespace_id": "4102", "simple": { "limit": 300, "period": 60 } }
+  ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room", "Matchmaker"] },
     { "tag": "v2", "new_sqlite_classes": ["Census"] }

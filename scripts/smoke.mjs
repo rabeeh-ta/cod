@@ -6,10 +6,16 @@ let failed = 0;
 const ok = (cond, msg) => { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CODE = /^[A-HJ-NP-Z2-9]{6}$/;
+// The server limits requests per address (src/worker.js). This test makes more rooms in a minute than any player, so
+// each run speaks from an address of its own (locally the server takes the address a request gives; at Cloudflare it
+// is the real one)
+const RUN_IP = `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (u, o = {}) => realFetch(u, { ...o, headers: { 'cf-connecting-ip': RUN_IP, ...(o.headers || {}) } });
 
 function client(code, n, query = '') {
   const peer = 'peer' + String(n).padStart(4, '0');
-  const ws = new WebSocket(`${wsBase}/api/rooms/${code}/ws?peer=${peer}&uid=user-${n}xx${query}`);
+  const ws = new WebSocket(`${wsBase}/api/rooms/${code}/ws?peer=${peer}&uid=user-${n}xx${query}`, { headers: { 'cf-connecting-ip': RUN_IP } });
   const c = { peer, ws, msgs: [], closed: null };
   ws.onmessage = e => { if (e.data !== 'pong') c.msgs.push(JSON.parse(e.data)); };
   ws.onclose = e => { c.closed = e.code; };
@@ -22,7 +28,7 @@ function client(code, n, query = '') {
   // the code, 4003 or 4009, about two seconds later.)
   c.shut = () => c.closed !== null || ws.readyState >= 2;
   // the guns on the ground, as the room lists them when asked
-  c.list = async () => { const from = c.msgs.length; c.send({ t: 'drops', d: {} }); for (let i = 0; i < 40; i++) { const m = c.msgs.slice(from).find(x => x.t === 'drops' && x.list); if (m) return m.list; await sleep(50); } return null; };
+  c.list = async () => { const from = c.msgs.length; c.send({ t: 'drops', d: {} }); for (let i = 0; i < 100; i++) { const m = c.msgs.slice(from).find(x => x.t === 'drops' && x.list); if (m) return m.list; await sleep(50); } return null; };
   return c;
 }
 const newRoom = async body => (await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })).json()).code;
@@ -274,17 +280,57 @@ await sleep(200);
   for (const c of [honest, x, ...crowd]) c.ws.close();
 }
 
+// requests per address: far above what friends behind one router ask for, and then refused (429). (Locally the
+// address is whatever the request says it is; at Cloudflare it is the real one.)
+{
+  const from = ip => ({ 'cf-connecting-ip': ip, 'content-type': 'application/json' });
+  const ip = '203.0.113.' + (1 + Math.floor(Math.random() * 250)); // a fresh address each run: the counts last a minute
+  // (Cloudflare counts in windows of a minute, so a run that starts late in one may get a few more before the refusals)
+  let made = 0, over = null;
+  for (let i = 0; i < 130 && !over; i++) { const r = await fetch(base + '/api/rooms', { method: 'POST', headers: from(ip), body: '{}' }); if (r.status === 201) made++; else over = r.status; }
+  const quickOver = await fetch(base + '/api/quick', { method: 'POST', headers: from(ip), body: '{}' });
+  const other = await fetch(base + '/api/rooms', { method: 'POST', headers: from('198.51.100.7'), body: '{}' });
+  ok(made >= 60 && over === 429 && quickOver.status === 429 && other.status === 201, `one address makes 60 rooms a minute (${made} here), then is refused (${over}, quick play ${quickOver.status}); another address is not (${other.status})`);
+  const room = (await other.json()).code;
+  let looks = 0, lookOver = null;
+  for (let i = 0; i < 650 && !lookOver; i++) { const r = await fetch(`${base}/api/rooms/${room}`, { headers: from(ip) }); if (r.ok) looks++; else lookOver = r.status; }
+  const ws = new WebSocket(`${wsBase}/api/rooms/${room}/ws?peer=peer0099&uid=user-99xx`, { headers: { 'cf-connecting-ip': ip } });
+  const opened = await new Promise(r => { ws.onopen = () => r(true); ws.onerror = () => r(false); setTimeout(() => r(null), 3000); });
+  ok(looks >= 300 && lookOver === 429 && opened !== true, `300 room lookups a minute (${looks} here), then lookups (${lookOver}) and connections (${opened === false ? 'refused' : opened}) are refused`);
+  try { ws.close(); } catch { /* fine */ }
+  const big = await (await fetch(base + '/api/rooms', { method: 'POST', headers: from('198.51.100.8'), body: JSON.stringify({ map: 'colosseum', pad: 'x'.repeat(2000) }) })).json();
+  ok(big.map === 'terminal', 'a body over a kilobyte is not read: the room gets the defaults');
+  // a body sent in pieces says no length (as one over HTTP/2 or 3 need not): a small one is still read, a big one is not
+  const pieces = s => new ReadableStream({ start(c) { for (let i = 0; i < s.length; i += 100) c.enqueue(new TextEncoder().encode(s.slice(i, i + 100))); c.close(); } });
+  const streamed = async s => (await (await fetch(base + '/api/rooms', { method: 'POST', headers: from('198.51.100.9'), body: pieces(s), duplex: 'half' })).json()).map;
+  const small = await streamed(JSON.stringify({ map: 'alpine', mode: 'tdm' })), long = await streamed(JSON.stringify({ map: 'alpine', pad: 'x'.repeat(2000) }));
+  ok(small === 'alpine' && long === 'terminal', `a body with no length is read up to a kilobyte (${small}, ${long})`);
+}
+
 // flooding: over the rate a socket's messages are dropped, and one that keeps it up is closed
 {
   const code = await newRoom();
   const f = client(code, 73), w = client(code, 74); await f.in(); await w.in();
   f.send({ t: 'p', d: { n: 'é'.repeat(8000) } }); await sleep(200); // 8000 letters, 16,000 bytes: over the size a message may be
   ok(!w.msgs.some(m => m.t === 'p'), 'a message is measured in bytes: 8000 accented letters are too many');
-  for (let k = 0; k < 400; k++) f.send({ t: 'p', d: { p: [k, 0, 0] } });
-  await sleep(600);
+  for (let k = 0; k < 200; k++) f.send({ t: 'p', d: { p: [k, 0, 0] } });
+  for (let i = 0; i < 60 && !w.msgs.some(m => m.t === 'p'); i++) await sleep(50);
+  await sleep(1200); // the burst read, and its second over
   const got = w.msgs.filter(m => m.t === 'p').length;
-  ok(f.closed === 4008 && got <= 60 && w.msgs.some(m => m.t === 'leave' && m.peer === f.peer), `400 messages in one burst: ${got} relayed, the socket closed (${f.closed}) and the others told it left`);
+  ok(got >= 1 && got <= 2 * 60 && !f.shut(), `200 messages in one burst: ${got} relayed, the rest over 60 a second dropped, and the socket stays`);
+  // one that keeps it up (150 a second) is closed after about five seconds; the others are told it left
+  const t0 = Date.now();
+  for (let i = 0; i < 70 && !f.shut(); i++) { for (let k = 0; k < 30; k++) f.send({ t: 'p', d: { p: [k, 1, 0] } }); await sleep(200); }
+  const took = (Date.now() - t0) / 1000;
+  await sleep(300);
+  ok(f.shut() && took > 3.5 && took < 12 && w.msgs.some(m => m.t === 'leave' && m.peer === f.peer), `a socket that keeps flooding is closed (4008) after ${took.toFixed(1)} s, and the others are told it left`);
   ok((await (await fetch(`${base}/api/rooms/${code}`)).json()).players === 1, 'and it no longer counts as a player');
+  // and one that sends hundreds inside one second is closed at once
+  const b = client(code, 79); await b.in();
+  for (let k = 0; k < 400; k++) b.send({ t: 'p', d: { p: [k, 2, 0] } });
+  for (let i = 0; i < 60 && !b.shut(); i++) await sleep(50);
+  await sleep(200);
+  ok(b.shut() && w.msgs.some(m => m.t === 'leave' && m.peer === b.peer), '400 messages inside one second: the socket is closed at once');
   w.ws.close();
 }
 await sleep(200);

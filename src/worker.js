@@ -156,10 +156,29 @@ function presenceOf(had, d, full) {
   return { next, d: keep };
 }
 
-// the map and mode a request asks for, from its JSON body
+// the map and mode a request asks for, from its JSON body. A page sends a few dozen bytes; a body over MAX_BODY is
+// not read past that, and the request gets the defaults. (Read piece by piece rather than trusting content-length,
+// which a request over HTTP/2 or 3 need not carry)
+const MAX_BODY = 1024;
+async function smallBody(request) {
+  if (+request.headers.get("content-length") > MAX_BODY || !request.body) return "";
+  const reader = request.body.getReader(), parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > MAX_BODY) { reader.cancel().catch(() => {}); return ""; }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.byteLength; }
+  return new TextDecoder().decode(all);
+}
 async function choiceOf(request) {
   let body = null;
-  try { body = await request.json(); } catch { /* no body: an older page, or a plain POST */ }
+  try { body = JSON.parse(await smallBody(request)); } catch { /* no body (an older page, a plain POST) or not JSON: the defaults */ }
   return { map: MAPS.includes(body && body.map) ? body.map : MAPS[0], mode: MODES.includes(body && body.mode) ? body.mode : MODES[0] };
 }
 
@@ -195,10 +214,26 @@ async function iceServers(env) {
   }
 }
 
+// Requests per address, so that one machine cannot make rooms without end, hold every place in quick play, look up
+// codes by the thousand or fill rooms with made-up players (the limits are Cloudflare's rate limiting, see
+// wrangler.jsonc). Friends behind one router share an address, so the limits are far above what a house full of
+// players asks for: NEW_LIMIT covers making rooms and quick play, ASK_LIMIT room lookups, voice servers and
+// connections (each reload or reconnect is one). Over a limit the answer is 429, which a page treats as a failed
+// request: it says so, or tries again later. A Worker without the bindings (or a request without an address) is
+// not limited.
+async function within(limiter, request) {
+  const ip = request.headers.get("cf-connecting-ip");
+  if (!limiter || !ip) return true;
+  try { return (await limiter.limit({ key: ip })).success; } catch { return true; }
+}
+const tooMany = () => json({ error: "too_many_requests" }, 429);
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if ((path === "/api/quick" || path === "/api/rooms") && request.method === "POST" && !(await within(env.NEW_LIMIT, request))) return tooMany();
+    if ((path === "/api/ice" || path.startsWith("/api/rooms/")) && !(await within(env.ASK_LIMIT, request))) return tooMany();
 
     if (path === "/api/quick") {
       if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
