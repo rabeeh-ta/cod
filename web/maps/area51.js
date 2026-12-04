@@ -39,8 +39,18 @@
      as it puts it on the card (a picture of the photographs and the ground; the models' are not) is turned here instead, since a
      resized one cannot be turned there. Anything that fails keeps the picture as it came. */
   const halfOn = G => ['low', 'medium'].includes(G.quality && G.quality.name) && typeof createImageBitmap === 'function';
+  /* Whether this browser turns a picture over as it resizes it (imageOrientation 'flipY'): a browser that ignored the option
+     without saying so would lay the ground and the hills upside down. Tried once on a 2 x 4 picture, red over blue, made 1 x 2:
+     turned over, its top comes back blue. Where it does not, those pictures stay at full size. */
+  let flipWorks = null;
+  const canFlip = () => flipWorks || (flipWorks = (async () => {
+    try { const c = document.createElement('canvas'); c.width = 2; c.height = 4; const g = c.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 2, 2); g.fillStyle = '#0000ff'; g.fillRect(0, 2, 2, 2);
+      const b = await createImageBitmap(c, { resizeWidth: 1, resizeHeight: 2, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'flipY' });
+      const d = document.createElement('canvas'); d.width = 1; d.height = 2; const h = d.getContext('2d'); h.drawImage(b, 0, 0); const p = h.getImageData(0, 0, 1, 1).data;
+      return p[2] > 200 && p[0] < 60; } catch (e) { return false; } })());
   async function halve(t, flip) {
     const im = t && t.image; if (!im || !(im.width > 256)) return t;
+    if (flip && !(await canFlip())) return t;
     try { t.image = await createImageBitmap(im, { resizeWidth: im.width >> 1, resizeHeight: im.height >> 1, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...(flip ? { imageOrientation: 'flipY' } : {}) }); if (flip) t.flipY = false; }
     catch (e) { /* kept at full size */ }
     return t;
@@ -2779,10 +2789,11 @@ void main(){
         { const qn = QN[(G.quality && G.quality.name) || 'high'] ?? 2; if (qn !== mats.q.value || !anisoSet) { mats.q.value = qn; anisoSet = true;
           const most = G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1;       // Ultra: every texture filtered at the card's most (16), sharp to the horizon; below Ultra each keeps what it was given
           // a texture whose filtering changes is put on the card again: one a frame (refilter), not some fifty in one frame (a second at 60 frames a second)
+          mats.tracksQ(qn);       // first, so the picture it may swap in is the one refiltered
           refilter.length = 0; const seen = new Set();
           for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture || seen.has(t)) continue; seen.add(t); if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
             const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) refilter.push([t, a]); }
-          clutter.set(qn); motes.set(qn); beams.set(qn); mats.tracksQ(qn); mats.yard.needsUpdate = mats.desert.needsUpdate = true; } }
+          clutter.set(qn); motes.set(qn); beams.set(qn); mats.yard.needsUpdate = mats.desert.needsUpdate = true; } }
         if (refilter.length) { const [t, a] = refilter.pop(); t.anisotropy = a; t.needsUpdate = true; }
         clutter.update(G.camera);
         hold(); if ((frame++ & 1) === 0) guard(); fall(); clock += dt; plants.update(clock); beams.update(clock); motes.update(clock); sock.update(clock, dt, mats.q.value); cloth.update(clock, dt, mats.q.value); if (water) water.update(); for (const sp of spinners) sp.g.rotation.y = clock * sp.speed; mats.wind.value = clock;
