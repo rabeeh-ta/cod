@@ -287,7 +287,10 @@
     const conns = new Map(); // peer -> {pc, sender, audio, cands, src, gain, track, idle, t0}
     const chains = new Map(); // peer -> promise, so each peer's signalling runs in order
     const offers = new Map(); // peer -> {sdp, cands}: an offer not answered yet, because this page does not want that connection (yet)
+    const latest = new Map(); // peer -> the last offer they sent: only that one is answered
     const calling = new Set(); // peers an offer is being made to
+    const noVm = new Map(); // peer -> when this page first saw their presence without vm (see want)
+    const log = []; const note = (...a) => { log.push([Math.round(performance.now()), ...a]); if (log.length > 40) log.shift(); }; // the last steps, for __net.voice()
     let room = null, pub = false, ice = null, iceUntil = 0, iceAsk = null, mic = null, micOn = false, upkeepT = 0;
     const LINGER_MS = 20000; // a connection no longer wanted is closed after this long (a mic switched off and on again keeps it)
     const blocked = new Set(); // audio elements waiting for a user gesture before they may play
@@ -341,6 +344,7 @@
         iceAsk = (async () => {
           let got = await r.askIce();
           if (!got) try { const res = await fetch('/api/ice?room=' + r.code); if (res.ok) got = await res.json(); } catch { /* STUN below */ }
+          note('ice', got ? (got.ttl ? 'turn' : 'stun') : 'none');
           if (got && Array.isArray(got.iceServers)) {
             ice = got.iceServers;
             iceUntil = performance.now() + (got.ttl > 0 ? got.ttl * 750 : 3600e3); // (STUN alone is asked for again hourly, in case TURN came on)
@@ -351,8 +355,10 @@
       return iceAsk;
     }
     const hasTurn = servers => servers.some(s => [].concat(s.urls || []).some(u => /^turns?:/i.test(u)));
+    // (a step that never ends, as one on a connection closed under it can, would hold up every later one: 30 s at most)
     function queue(peer, fn) {
-      const next = (chains.get(peer) || Promise.resolve()).then(fn).catch(e => console.warn('[voice]', peer, e && e.message || e));
+      const step = () => Promise.race([fn(), sleep(30000).then(() => { throw new Error('a step timed out'); })]);
+      const next = (chains.get(peer) || Promise.resolve()).then(step).catch(e => console.warn('[voice]', peer, e && e.message || e));
       chains.set(peer, next);
       return next;
     }
@@ -399,7 +405,8 @@
         c.sender = c.pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
         await attach(c, peer);
         await c.pc.setLocalDescription(await c.pc.createOffer());
-        room.sig(peer, { k: 'offer', sdp: c.pc.localDescription.sdp });
+        c.n = rnd(8); // the answer to this offer names it, so a late answer to an earlier offer is not taken for it
+        room.sig(peer, { k: 'offer', sdp: c.pc.localDescription.sdp, n: c.n }); note('offer out', peer);
       }).finally(() => calling.delete(peer));
     }
     // answer an offer kept for later (see onSig)
@@ -408,32 +415,37 @@
       offers.delete(from);
       calling.add(from);
       return queue(from, async () => {
-        const c = make(from, await iceServers()); // every offer comes from a fresh connection on the other side
+        const servers = await iceServers();
+        if (latest.get(from) !== o) return; // a newer offer came meanwhile: that one is answered instead
+        const c = make(from, servers); // every offer comes from a fresh connection on the other side
         c.cands.push(...o.cands);
         await c.pc.setRemoteDescription({ type: 'offer', sdp: o.sdp });
         const tr = c.pc.getTransceivers()[0];
         if (tr) { tr.direction = 'sendrecv'; c.sender = tr.sender; }
         await attach(c, from);
         await c.pc.setLocalDescription(await c.pc.createAnswer());
-        room.sig(from, { k: 'answer', sdp: c.pc.localDescription.sdp });
+        room.sig(from, { k: 'answer', sdp: c.pc.localDescription.sdp, ...(o.n ? { n: o.n } : {}) }); note('answer out', from);
         await flush(c);
       }).finally(() => calling.delete(from));
     }
     function onSig(from, d) {
       if (!supported || !room) return;
+      if (d.k !== 'cand') note(d.k + ' in', from, want(from));
       if (d.k === 'offer' && typeof d.sdp === 'string') {
         // kept, and answered at once if this page wants the connection; otherwise once it does (the other side may
-        // have seen a mic go on a moment before this page did). An offer nobody wants is never answered
-        close(from);
-        offers.set(from, { sdp: d.sdp, cands: [] });
+        // have seen a mic go on a moment before this page did). An offer nobody wants is never answered. (The connection
+        // it replaces is closed in turn, in answer: closed under a step still running, it would hold that step for ever)
+        const o = { sdp: d.sdp, cands: [], n: typeof d.n === 'string' ? d.n.slice(0, 16) : '' };
+        offers.set(from, o); latest.set(from, o);
         if (want(from)) answer(from);
         return;
       }
-      if (d.k === 'cand' && d.c && !conns.has(from) && offers.has(from)) { const o = offers.get(from); if (o.cands.length < 64) o.cands.push(d.c); return; }
+      if (d.k === 'cand' && d.c && offers.has(from)) { const o = offers.get(from); if (o.cands.length < 64) o.cands.push(d.c); return; }
       queue(from, async () => {
         if (d.k === 'answer' && typeof d.sdp === 'string') {
           const c = conns.get(from);
-          if (c && c.pc.signalingState === 'have-local-offer') { await c.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); await flush(c); }
+          // (a page from before offers were named sends none: its answer is taken as before)
+          if (c && c.pc.signalingState === 'have-local-offer' && (d.n === undefined || d.n === c.n)) { await c.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); await flush(c); }
         } else if (d.k === 'cand' && d.c) {
           const c = conns.get(from); if (!c) return;
           if (c.pc.remoteDescription) await c.pc.addIceCandidate(d.c).catch(() => {}); else c.cands.push(d.c);
@@ -454,14 +466,23 @@
       const p = room && room.get(peer); if (!p) return false;
       if (!pub) return true;
       const pr = p.presence || {};
-      if (!('vm' in pr)) return 'uid' in pr; // a page from before vm: as it always was (no presence yet: wait for it)
+      if (!('vm' in pr)) {
+        // a page from before vm: as it always was. A page of today sends vm a moment after its first presence, so a
+        // player is taken for an older page only after a few seconds without it (and with no presence yet: wait)
+        if (!('uid' in pr)) return false;
+        if (!noVm.has(peer)) noVm.set(peer, performance.now());
+        return performance.now() - noVm.get(peer) > 3000;
+      }
       return audible(peer) && (micOn || pr.vm === 1);
     }
     // a few times a second: make the connections that are wanted, close the ones that have not been for a while, and
     // send the mic where it may be heard
     function upkeep() {
       if (!room || !supported) return;
-      const now = performance.now();
+      const now = performance.now(), mine = room.mine() || {};
+      // the mic's state goes out with this page's presence once the game has sent its own (not before: a page that sends
+      // presence before the game does replaces, in the room, what it had sent before a reload)
+      if (room.connected() && 'uid' in mine && mine.vm !== (micOn ? 1 : 0)) room.presence({ vm: micOn ? 1 : 0 }).catch(() => {});
       for (const x of room.peers()) {
         if (x.sameTab) continue;
         const peer = x.peer, c = conns.get(peer);
@@ -469,7 +490,7 @@
           if (c) c.idle = 0;
           if (calling.has(peer)) continue;
           if (offers.has(peer)) { answer(peer); continue; }
-          if (offerer(peer) && (!c || c.pc.connectionState === 'closed' || (c.pc.signalingState === 'have-local-offer' && now - c.t0 > 10000))) { call(peer); continue; }
+          if (offerer(peer) && (!c || c.pc.connectionState === 'closed' || (c.pc.signalingState === 'have-local-offer' && now - c.t0 > 30000))) { call(peer); continue; }
         } else if (c) {
           if (!c.idle) c.idle = now;
           else if (now - c.idle > LINGER_MS && !calling.has(peer)) { close(peer); continue; }
@@ -483,7 +504,6 @@
       supported,
       bind(r, kind) {
         room = r; pub = kind === 'public';
-        r.presence({ vm: 0 }).catch(() => {}); // the mic is off; telling so marks this page as one that connects only for a mic
         clearInterval(upkeepT); upkeepT = setInterval(upkeep, 300);
       },
       onHello(list) {
@@ -495,18 +515,17 @@
         }
       },
       onJoin(peer) { if (supported && offerer(peer) && want(peer)) call(peer); },
-      onLeave(peer) { close(peer); chains.delete(peer); offers.delete(peer); },
+      onLeave(peer) { close(peer); chains.delete(peer); offers.delete(peer); latest.delete(peer); noVm.delete(peer); },
       onSig,
       async micOn() {
         if (!mic) mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
         micOn = true;
-        if (room) room.presence({ vm: 1 }).catch(() => {});
         for (const [peer, c] of conns) attach(c, peer);
         upkeep();
       },
       micOff() {
         micOn = false;
-        if (room) room.presence({ vm: 0 }).catch(() => {});
+        upkeep();
         for (const [peer, c] of conns) attach(c, peer);
         if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null; } // releases the mic, so the browser's mic light goes off
       },
@@ -519,9 +538,9 @@
         if (master) master.gain.value = vol;
         for (const c of conns.values()) if (!c.gain) c.audio.volume = Math.min(1, vol);
       },
-      debug: () => ({ mic: micOn, volume: vol, boosted: !!actx, open: pub, turn: !!ice && hasTurn(ice), waiting: [...offers.keys()],
+      debug: () => ({ log: log.slice(), mic: micOn, volume: vol, boosted: !!actx, open: pub, turn: !!ice && hasTurn(ice), waiting: [...offers.keys()],
         wanted: room ? room.peers().filter(x => !x.sameTab && want(x.peer)).map(x => x.peer) : [],
-        peers: [...conns].map(([peer, c]) => ({ peer, state: c.pc.connectionState, relay: c.pc.getConfiguration().iceTransportPolicy === 'relay', sending: !!c.track, muted: c.gain ? c.gain.gain.value === 0 : c.audio.muted, hearing: !!c.audio.srcObject })) }),
+        peers: [...conns].map(([peer, c]) => ({ peer, state: c.pc.connectionState, signal: c.pc.signalingState, relay: c.pc.getConfiguration().iceTransportPolicy === 'relay', sending: !!c.track, muted: c.gain ? c.gain.gain.value === 0 : c.audio.muted, hearing: !!c.audio.srcObject })) }),
       // runs a few times a second: mute who you shouldn't hear, report who is talking
       tick() {
         const talking = [];
