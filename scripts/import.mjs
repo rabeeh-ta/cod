@@ -26,6 +26,7 @@ import { applyPerfHooks } from './perf-hooks.mjs';
 import { applyScoreHooks } from './score-hooks.mjs';
 import { applyBagHooks } from './bag-hooks.mjs';
 import { applyHostHooks } from './host-hooks.mjs';
+import { applyStreakHooks } from './streak-hooks.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = resolve(process.cwd(), process.argv[2] || 'COD.html');
@@ -74,6 +75,7 @@ html = applyPerfHooks(html);
 html = applyScoreHooks(html);
 html = applyBagHooks(html);
 html = applyHostHooks(html);
+html = applyStreakHooks(html); // 15. the kill streak banner's hooks (scripts/streak-hooks.mjs, web/streak.js)
 
 const leftover = html.match(/blend-ed|felix|claude\.ai\/artifact/gi);
 if (leftover) throw new Error(`import: personal references left in the game: ${[...new Set(leftover)].join(', ')}`);

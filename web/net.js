@@ -26,7 +26,7 @@
     ['meta', { name: 'mobile-web-app-capable', content: 'yes' }],
   ]) { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); document.head.appendChild(e); }
 
-  for (const src of ['/touch.js', '/fullmap.js', '/fragpath.js', '/bag.js', '/news.js']) { const s = document.createElement('script'); s.src = src; s.async = true; document.head.appendChild(s); }
+  for (const src of ['/touch.js', '/fullmap.js', '/fragpath.js', '/bag.js', '/news.js', '/streak.js']) { const s = document.createElement('script'); s.src = src; s.async = true; document.head.appendChild(s); }
 
   const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
   const MAX = 10;
