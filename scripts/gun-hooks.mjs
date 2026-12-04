@@ -326,10 +326,23 @@ export function applyGunHooks(html) {
   //     Then, while a grenade is cooked, the path it would take is drawn (web/fragpath.js, loaded by web/net.js): the
   //     same throw releaseFrag makes, flown through the same steps as the grenades above
   swap(`    function stepFrags(dt) {\n      if (frag.cd > 0) frag.cd -= dt;`,
-    `    function stepFrags(dt) {
-      if (frag.cook) { const aim = !!G.input.ads; if (frag.cook.aimWas === undefined) frag.cook.aimWas = aim; else if (aim && !frag.cook.aimWas) { frag.cook = null; frag.left = Math.min(FRAG.count, frag.left + 1); if (frag.left >= FRAG.count) frag.next = 0; frag.rearm = .25; cookEl.classList.remove('on'); fragHud(); try { G.audio.play('pistol_slide', { gain: .6, pitch: 1.2 }); } catch { /* fine */ } } else frag.cook.aimWas = aim; }
+    `    // a cooked grenade put back: the pin goes in and it is yours again (aim pressed, a pause, the window losing focus)
+    function putBackFrag() {
+      if (!frag.cook) return;
+      frag.cook = null; frag.left = Math.min(FRAG.count, frag.left + 1); if (frag.left >= FRAG.count) frag.next = 0; frag.rearm = .25; cookEl.classList.remove('on'); fragHud(); try { G.audio.play('pistol_slide', { gain: .6, pitch: 1.2 }); } catch { /* fine */ }
+    }
+    function stepFrags(dt) {
+      if (frag.cook) { const aim = !!G.input.ads; if (frag.cook.aimWas === undefined) frag.cook.aimWas = aim; else if (aim && !frag.cook.aimWas) putBackFrag(); else frag.cook.aimWas = aim; }
       try { if (window.__SALTLINE_FRAGPATH) window.__SALTLINE_FRAGPATH.step(G, P, FRAG, frag.cook && game.state === 'playing' && P.alive && (!mp.live || mp.alive) ? frag.cook : null); } catch (e) { console.error('[fragpath] ' + e); }\n      if (frag.cd > 0) frag.cd -= dt;`, 'the path of a cooked grenade, and putting it back');
   swap(`cookEl.append(el('b', '', 'Let go to throw'), cookBar);`, `cookEl.append(el('b', '', 'Let go to throw · aim to cancel'), cookBar);`, 'the cook hint says how to cancel');
+  //     Pausing, or the window losing focus (another app, another tab), puts a cooked grenade back too. Losing focus
+  //     dropped it live at the player's feet; a pause froze it in the hand, and letting go of the key on the pause
+  //     screen threw it
+  swap(`    addEventListener('blur', () => releaseFrag(true));\n`, `    addEventListener('blur', () => putBackFrag());\n`, 'losing focus puts a cooked grenade back');
+  swap(`      if (e.state === 'title') for (const g of [...frag.live]) endFrag(g);\n`, `      if (e.state === 'title') for (const g of [...frag.live]) endFrag(g);\n      if (e.state === 'paused') putBackFrag();\n`, 'a pause puts a cooked grenade back');
+  //     In a match the world goes on while a player is on the pause screen, and so do the grenades: they fly and go off
+  //     on time (the thrower's game decides who they hurt). They stood still in the air and went off when play resumed
+  swap(`      if (game.state !== 'paused' && game.state !== 'title') stepFrags(dt);\n`, `      if (game.state !== 'title' && (game.state !== 'paused' || mp.live)) stepFrags(dt);\n`, 'grenades fly on through a pause in a match');
 
   // 24. grenades fly in fixed steps of 1/120 s, whatever the frame rate. They moved by each frame's own time, so the same
   //     throw landed in a different place at 30 and at 144 frames a second, and no drawn path could be right. Now the
