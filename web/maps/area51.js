@@ -33,6 +33,18 @@
   function hash(i, j = 0, k = 0) { let h = (Math.imul(i | 0, 374761393) + Math.imul(j | 0, 668265263) + Math.imul(k | 0, 2147483647)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
   function noise2(x, z) { const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz); return lerp(lerp(hash(xi, zi), hash(xi + 1, zi), u), lerp(hash(xi, zi + 1), hash(xi + 1, zi + 1), u), v); }
   const fbm2 = (x, z, o = 4) => { let s = 0, a = 0.5, n = 0; for (let i = 0; i < o; i++) { s += a * noise2(x, z); n += a; x *= 2.03; z *= 2.03; a *= 0.5; } return s / n; };
+  /* Low and Medium: every picture over 256 px is drawn at half its size, a quarter of the memory on the card, made so as it arrives
+     (60 frames a second first: those settings are for the cards that need it). The quality when the map loads decides it; a change
+     in the middle of a match leaves the pictures as they are until the next map. `flip`: a picture three.js would turn upside down
+     as it puts it on the card (a picture of the photographs and the ground; the models' are not) is turned here instead, since a
+     resized one cannot be turned there. Anything that fails keeps the picture as it came. */
+  const halfOn = G => ['low', 'medium'].includes(G.quality && G.quality.name) && typeof createImageBitmap === 'function';
+  async function halve(t, flip) {
+    const im = t && t.image; if (!im || !(im.width > 256)) return t;
+    try { t.image = await createImageBitmap(im, { resizeWidth: im.width >> 1, resizeHeight: im.height >> 1, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...(flip ? { imageOrientation: 'flipY' } : {}) }); if (flip) t.flipY = false; }
+    catch (e) { /* kept at full size */ }
+    return t;
+  }
   /* A line added to one of the game's shaders after its anchor. A new export of the game may move or rename the anchor: then the
      shader is left as the game's and the console says what is missing, once, instead of the line silently not being there. */
   const warned = new Set();
@@ -125,7 +137,7 @@
      hangars and the barracks, pass after pass. Each route is a soft dark band with a pair of ruts in it, drawn two or three
      times a little apart; under the parked lorries the ground is darker gravel. Painted once into one picture laid over
      the yard: nothing is drawn where concrete lies or outside the slanted corner. */
-  const TRACK_RECT = [FENCE.x0, FENCE.z0, FENCE.x1, FENCE.z1];
+  const TRACK_RECT = [FENCE.x0, FENCE.z0, FENCE.x1, FENCE.z1], TRACK_TILES = { n: 32, on: null };      // on: which squares of the picture have paint (makeMaterials); null draws them all
   const TRACKS = [
     [[-51, 13.2], [-44, 13], [-34, 10], [-22, 6.5], [-13, 9], [-6, 17]],
     [[-51, 13.2], [-45, 11], [-38, 2], [-30, -8], [-18, -13.5], [-4, -13.5], [8, -10], [16, -2], [18.5, 7]],
@@ -163,7 +175,7 @@
   }
   async function makeMaterials(G) {
     const T = G.THREE, loader = new T.TextureLoader(), aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), mats = {};
-    const one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); return t; };
+    const half = halfOn(G), one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); if (half) await halve(t, true); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); return t; };
     /* A set whose pictures do not load is drawn in one flat colour of its own, and said: one lost file used to stop the whole map
        from starting. The stand-ins are a colour, a flat relief and an even roughness. */
     const FLAT = { plaster: '#c9c0ac', yard: '#9a7f60', desert: '#b08e78' };
@@ -182,7 +194,11 @@
     };
     /* The quality the map's own shaders draw at (0 low, 1 medium, 2 high, 3 ultra), kept in step with the game's setting every frame (the
        level's update). High and Ultra must look it (he could see no difference, 24 Nov): what each adds is listed where it is drawn */
-    mats.q = { value: 2 };
+    mats.q = { value: { low: 0, medium: 1, high: 2, ultra: 3 }[(G.quality && G.quality.name) || 'high'] ?? 2 };
+    /* The two grounds cover most of the screen, and what each quality adds there samples their pictures again: written as a branch
+       on a uniform, a compiler for Direct3D may take every branch for every pixel. So for these two the quality is a constant
+       built into the shader (one program per quality, made again when it changes: the level's update). */
+    const qConst = src => src.replace('uniform float uA51Q;\n', '#define uA51Q ' + mats.q.value.toFixed(1) + '\n');
     /* Sunlight through cloth and leaves (High and Ultra): with the sun behind a sail, a canvas or a leaf, it glows with the light coming
        through, most when the sun is straight behind it, less where it is edge-on to the sun */
     mats.backlit = (m, k = 0.55) => { const ob = m.onBeforeCompile, own0 = ob && ob !== T.Material.prototype.onBeforeCompile, pk = m.customProgramCacheKey && m.customProgramCacheKey !== T.Material.prototype.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null;
@@ -210,12 +226,12 @@
     { const m = mats.yard, ob = m.onBeforeCompile, A = 'vec4 sampledDiffuseColor = texture2D(map, slUv);', B = 'slORM = texture2D(roughnessMap, slUv);';
       m.onBeforeCompile = (shader, r) => { ob(shader, r); const f = shader.fragmentShader; if (f.split(A).length !== 2 || f.split(B).length !== 2) { console.warn('[area51] the yard shader anchor moved; the yard keeps the picture\'s own colour'); return; }
         shader.uniforms.uA51Q = mats.q;
-        let g = 'uniform float uA51Q;\n' + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61); float slTb = uA51Q > 1.5 ? smoothstep(0.3, 0.7, slN3(vec3(vSlPos.xz * 0.07, 2.3))) : 0.0;
+        let g = qConst('uniform float uA51Q;\n') + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61); float slTb = uA51Q > 1.5 ? smoothstep(0.3, 0.7, slN3(vec3(vSlPos.xz * 0.07, 2.3))) : 0.0;
   vec4 sampledDiffuseColor = texture2D(map, slUv); if (slTb > 0.001) sampledDiffuseColor = mix(sampledDiffuseColor, texture2D(map, slQ2), slTb);
   ` + pale(LOOK.yard) + MICRO).replace(B, 'slORM = texture2D(roughnessMap, slUv); if (slTb > 0.001) slORM = mix(slORM, texture2D(roughnessMap, slQ2), slTb);');
         if (g.split(NRM).length === 2) g = g.replace(NRM, NRM2); else console.warn('[area51] the ground normal anchor moved; no fine relief up close');
         shader.fragmentShader = g; };
-      m.customProgramCacheKey = () => 'a51-yard'; }
+      m.customProgramCacheKey = () => 'a51-yard-q' + mats.q.value; }
     { // the desert picture repeats every 11 m, and from the roofs its pale patches line up into a grid: a second copy, turned
       // and shifted, is mixed in by a slow noise, and far off both fade towards the picture's average colour
       const m = mats.desert, ob = m.onBeforeCompile;
@@ -223,7 +239,7 @@
         const A = 'vec4 sampledDiffuseColor = texture2D(map, slUv);', B = 'slORM = texture2D(roughnessMap, slUv);', f = shader.fragmentShader;
         if (f.split(A).length !== 2 || f.split(B).length !== 2) { console.warn('[area51] the desert shader anchors moved; its picture repeats in a grid'); return; }
         shader.uniforms.uA51Q = mats.q;
-        let g = 'uniform float uA51Q;\n' + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61);
+        let g = qConst('uniform float uA51Q;\n') + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61);
   float slTb = smoothstep(0.3, 0.7, slN3(vec3(vSlPos.xz * 0.055, 4.1)));
   vec4 sampledDiffuseColor = mix(texture2D(map, slUv), texture2D(map, slQ2), slTb);
   sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, textureLod(map, slUv, 12.0).rgb, 0.8 * smoothstep(35.0, 200.0, length(vViewPosition)));
@@ -232,7 +248,7 @@
           .replace(B, 'slORM = mix(texture2D(roughnessMap, slUv), texture2D(roughnessMap, slQ2), slTb);');
         if (g.split(NRM).length === 2) g = g.replace(NRM, NRM2); else console.warn('[area51] the ground normal anchor moved; no fine relief up close');
         shader.fragmentShader = g; };
-      m.customProgramCacheKey = () => 'a51-desert'; }
+      m.customProgramCacheKey = () => 'a51-desert-q' + mats.q.value; }
     const game = { concrete: 'concrete', slab: 'concrete_dirty', corr: 'corrugated_roof', link: 'chainlink', galv: 'steel_galv', steel: 'steel_dark', worn: 'steel_worn', rust: 'steel_rust', paint: 'paint_white', tarp: 'tarp', tire: 'tire', wood: 'wood_pallet', hazard: 'hazard_stripes' };
     for (const [k, v] of Object.entries(game)) mats[k] = G.mats.get(v, { vertexColors: true });
     const plain = (name, color, rough, metal, extra = {}) => { const m = new T.MeshStandardMaterial({ color, roughness: rough, metalness: metal, vertexColors: true, ...extra }); m.name = 'a51_' + name; return (mats[name] = m); };
@@ -320,8 +336,18 @@
     plain('track', 0xffffff, 0.9, 0, { ...decal, polygonOffsetFactor: -3, polygonOffsetUnits: -6, map: canvasTex(64, 64, (g) => { const gr = g.createLinearGradient(0, 0, 64, 0);       // a band soft at both edges, the tread's bars faint along it
       gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.28, 'rgba(255,255,255,0.42)'); gr.addColorStop(0.72, 'rgba(255,255,255,0.42)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
       for (let y = 0; y < 64; y += 8) { g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(16, y, 32, 4); } }, true) });
-    const low = ((G.quality && G.quality.name) || 'high') === 'low';
-    plain('tracks', 0xffffff, 1, 0, { ...decal, polygonOffsetFactor: -2, polygonOffsetUnits: -4, map: canvasTex(low ? 1024 : 2048, low ? 856 : 1712, paintTracks) }); mats.tracks.vertexColors = false;
+    /* The tracks' picture: 2048 px across, 1024 on Low (a quarter of the memory), painted again when the quality crosses Low in the
+       middle of a match. Where it is empty the picture is not laid at all: the yard is cut into TRACK_TILES squares and only
+       those with paint in them or beside them are drawn (the build reads TRACK_TILES), so the yard is not shaded a second time
+       for nothing. A square's neighbours are kept so the picture is the same however far off its blur reaches. */
+    let tracksLow = ((G.quality && G.quality.name) || 'high') === 'low';
+    const tracksTex = low => canvasTex(low ? 1024 : 2048, low ? 856 : 1712, paintTracks);
+    plain('tracks', 0xffffff, 1, 0, { ...decal, polygonOffsetFactor: -2, polygonOffsetUnits: -4, map: tracksTex(tracksLow) }); mats.tracks.vertexColors = false;
+    { const c = mats.tracks.map.image, W = c.width, H = c.height, N = TRACK_TILES.n, px = c.getContext('2d').getImageData(0, 0, W, H).data, paint = new Uint8Array(N * N);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3]) paint[Math.min(N - 1, Math.floor((1 - (y + 0.5) / H) * N)) * N + Math.min(N - 1, Math.floor(x / W * N))] = 1;    // row j counts up the picture, as v does
+      const on = new Uint8Array(N * N); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (paint[j * N + i]) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && ii < N && jj >= 0 && jj < N) on[jj * N + ii] = 1; }
+      TRACK_TILES.on = on; }
+    mats.tracksQ = q => { if ((q === 0) === tracksLow) return; tracksLow = q === 0; const old = mats.tracks.map; mats.tracks.map = tracksTex(tracksLow); old.dispose(); };
     plain('line', 0xffffff, 0.8, 0, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
     /* The hangars' walls (114): upright boards weathered grey, some warmer, a dark gap between each, the grain running up them,
        rust run down from the nails. One picture 2.4 m square (twelve boards), a joint across its foot, so a wall has one at
@@ -451,14 +477,11 @@
     const T = G.THREE, out = {}, aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), loader = new T.TextureLoader();
     // a file that is not there is answered with the game's own page (the server's fallback for invite links), so a page is refused as well as an error
     const get = (file, how) => fetch(MDIR + file).then(r => { if (!r.ok || /text\/html/.test(r.headers.get('content-type') || '')) throw new Error(file + ' ' + (r.ok ? 'missing' : r.status)); return r[how](); });
-    /* A picture two materials share (scripts/area51-models.mjs keeps a repeated one once) is loaded and put on the card once. On Low
-       and Medium every picture over 256 px is drawn down to half its size as it arrives: the models' pictures take 68 MB on the
-       card instead of 240, for the cards those settings are for (60 frames a second first). The setting when the map loads
-       decides it; a change in the middle of a match leaves them as they are until the next map */
-    const half = ['low', 'medium'].includes(G.quality && G.quality.name) && typeof createImageBitmap === 'function', cache = new Map();
+    // a picture two materials share (scripts/area51-models.mjs keeps a repeated one once) is loaded and put on the card once; half size on Low and Medium (halve)
+    const half = halfOn(G), cache = new Map();
     const tex = (file, srgb) => { if (!file) return null; const key = file + (srgb ? '|srgb' : '');
       if (!cache.has(key)) cache.set(key, loader.loadAsync(MDIR + file).then(async t => {
-        if (half && t.image && t.image.width > 256) { try { t.image = await createImageBitmap(t.image, { resizeWidth: t.image.width >> 1, resizeHeight: t.image.height >> 1, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (e) { /* kept at full size */ } }
+        if (half) await halve(t, false);
         t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; }));
       return cache.get(key); };
     await Promise.all(MODELS.map(async id => {
@@ -1596,7 +1619,9 @@
           const nx = -(bz - az) / L * w / 2, nz = (bx - ax) / L * w / 2, yy = onApron(ax, az) ? 0.0262 : y, Q = [[ax - nx, yy, az - nz], [bx - nx, yy, bz - nz], [bx + nx, yy, bz + nz], [ax + nx, yy, az + nz]];
           bld.face(mat, Q, [0, 1, 0], [[0, acc * uvs], [0, (acc + L) * uvs], [1, (acc + L) * uvs], [1, acc * uvs]], col, 'r'); acc += L; } };
       // the yard's wheel tracks and its darker gravel: one picture over the whole yard (makeMaterials paints it from TRACKS), a few millimetres up
-      { const [X0, Z0, X1, Z1] = TRACK_RECT, y = 0.0085; bld.face('tracks', [[X0, y, Z0], [X1, y, Z0], [X1, y, Z1], [X0, y, Z1]], [0, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 1, 1], 'r'); }
+      { const [X0, Z0, X1, Z1] = TRACK_RECT, y = 0.0085, N = TRACK_TILES.n, on = TRACK_TILES.on;       // square by square, the empty ones left out (see makeMaterials)
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { if (on && !on[j * N + i]) continue; const u0 = i / N, u1 = (i + 1) / N, v0 = j / N, v1 = (j + 1) / N, x0 = lerp(X0, X1, u0), x1 = lerp(X0, X1, u1), z0 = lerp(Z0, Z1, v0), z1 = lerp(Z0, Z1, v1);
+          bld.face('tracks', [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], [0, 1, 0], [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], [1, 1, 1], 'r'); } }
       const blob = (x, z, sx, sz, rot, col) => { const c = Math.cos(rot), sn = Math.sin(rot), y = onApron(x, z) ? 0.0265 : 0.0095, P = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * sx * c - b * sz * sn, y, z + a * sx * sn + b * sz * c]); bld.face('stain', P, [0, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]], col, 'r'); };
       /* Standing water and wet mud: where the wash bay's hose runs off over the apron, round the water tank's tap and trough, and in
          the deepest of the yard's wheel ruts. Each is a patch of dark wet earth (it shines a little) with the water lying in its
@@ -2089,6 +2114,7 @@ void main(){
     try {
       const loader = new T.TextureLoader(), wide = G.renderer.capabilities.maxTextureSize >= 8192;
       const [pano, band] = await Promise.all([loader.loadAsync(PHOTO.dir + 'sky.jpg'), wide ? loader.loadAsync(PHOTO.dir + 'band.jpg') : null]);
+      if (halfOn(G)) await Promise.all([halve(pano, true), band && halve(band, true)]);       // the hills at 4096 px round on Low and Medium (halve)
       for (const t of [pano, band]) if (t) { t.colorSpace = T.SRGBColorSpace; t.wrapS = T.RepeatWrapping; t.wrapT = T.ClampToEdgeWrapping; t.anisotropy = Math.min(8, G.renderer.capabilities.getMaxAnisotropy()); }
       const sd = G.consts.sun.dir;
       Object.assign(mat.uniforms, { tPano: { value: pano }, tBand: { value: band || pano }, uBand: { value: band ? 1 : 0 }, uGain: { value: 2.1 }, uRot: { value: PHOTO.sunU - Math.atan2(sd.z, sd.x) / TAU } });
@@ -2280,10 +2306,16 @@ void main(){
       stoneGeo.setAttribute('normal', new T.BufferAttribute(nn, 3)); }
     const stoneTex = mats.desert.map.clone(); stoneTex.repeat.set(1, 1); stoneTex.needsUpdate = true;
     const stoneMat = new T.MeshStandardMaterial({ map: stoneTex, roughness: 0.92, metalness: 0 }); stoneMat.name = 'a51_pebbles';
-    const stones = new T.InstancedMesh(stoneGeo, stoneMat, S.length), M = new T.Matrix4(), Q = new T.Quaternion(), E = new T.Euler(), P = new T.Vector3(), SC = new T.Vector3(), C = new T.Color();
-    S.forEach(([x, z, sz], i) => { E.set((r() - 0.5) * 0.5, r() * TAU, (r() - 0.5) * 0.5); Q.setFromEuler(E); SC.set(sz * (0.8 + 0.4 * r()), sz * (0.4 + 0.3 * r()), sz * (0.75 + 0.4 * r())); P.set(x, SC.y * 0.35, z); M.compose(P, Q, SC); stones.setMatrixAt(i, M);
-      const c = PAL[Math.floor(r() * PAL.length)], g = 0.85 + 0.25 * r(); C.setRGB(c[0] * g, c[1] * g, c[2] * g); stones.setColorAt(i, C); });
-    stones.name = 'a51:pebbles'; stones.receiveShadow = true; stones.castShadow = true; stones.frustumCulled = false; root.add(stones);      // layer 0 only: layer 1 is drawn over everything (the gun's pass), and there the stones floated over what stood in front of them
+    /* The stones in squares of 32 m, one draw each with a bound round its own stones, so the squares out of view (and out of the
+       sun's shadow view) are not drawn: one draw of all 10,000 (800,000 triangles) was sent whole every frame, shadows too.
+       Each square keeps the stones in the order of the shuffled list, so the first so many of each (set(q)) are a fair share. */
+    const M = new T.Matrix4(), Q = new T.Quaternion(), E = new T.Euler(), P = new T.Vector3(), SC = new T.Vector3(), C = new T.Color(), SQ = 32, cellsOf = new Map();
+    S.forEach(([x, z, sz]) => { E.set((r() - 0.5) * 0.5, r() * TAU, (r() - 0.5) * 0.5); Q.setFromEuler(E); SC.set(sz * (0.8 + 0.4 * r()), sz * (0.4 + 0.3 * r()), sz * (0.75 + 0.4 * r())); P.set(x, SC.y * 0.35, z); M.compose(P, Q, SC);
+      const c = PAL[Math.floor(r() * PAL.length)], g = 0.85 + 0.25 * r(), k = Math.floor(x / SQ) + ',' + Math.floor(z / SQ);
+      (cellsOf.get(k) || cellsOf.set(k, []).get(k)).push([M.clone(), [c[0] * g, c[1] * g, c[2] * g]]); });
+    const stoneCells = [...cellsOf.values()].map(list => { const m = new T.InstancedMesh(stoneGeo, stoneMat, list.length);
+      list.forEach(([mx, col], i) => { m.setMatrixAt(i, mx); m.setColorAt(i, C.setRGB(col[0], col[1], col[2])); });
+      m.computeBoundingSphere(); m.name = 'a51:pebbles'; m.receiveShadow = true; m.castShadow = true; root.add(m); return m; });      // layer 0 only: layer 1 is drawn over everything (the gun's pass), and there the stones floated over what stood in front of them
     // dry grass: tufts along the walls' feet and the fence
     const U = [];
     for (const f of fps) for (const [ax, az, bx, bz, nx, nz] of edges(f)) { const L = Math.hypot(bx - ax, bz - az); for (let u = 0; u < L; u += 0.5) { if (r() > 0.7) continue; const t = u / L, d = 0.12 + r() * 0.55, px = ax + (bx - ax) * t + nx * d, pz = az + (bz - az) * t + nz * d; if (open(px, pz)) U.push([px, pz, 0.22 + r() * 0.26]); } }
@@ -2306,7 +2338,8 @@ void main(){
     U.forEach(([x, z, h], i) => { E.set(0, r() * TAU, 0); Q.setFromEuler(E); SC.set(h * (0.9 + 0.4 * r()), h, h * (0.9 + 0.4 * r())); P.set(x, 0, z); M.compose(P, Q, SC); tufts.setMatrixAt(i, M); const g = 0.8 + 0.3 * r(); C.setRGB(g, g * 0.97, g * 0.9); tufts.setColorAt(i, C); });
     tufts.name = 'a51:grass'; tufts.receiveShadow = true; tufts.castShadow = false; tufts.frustumCulled = false; root.add(tufts);
     const NS = S.length, NU = U.length;
-    return { stones: NS, tufts: NU, set(q) { stones.count = q >= 3 ? NS : q === 2 ? Math.floor(NS * 0.35) : 0; stones.visible = stones.count > 0; stones.castShadow = q >= 3;
+    return { stones: NS, tufts: NU, cells: stoneCells.length, set(q) { const f = q >= 3 ? 1 : q === 2 ? 0.35 : 0;
+      for (const m of stoneCells) { m.count = Math.floor(m.instanceMatrix.count * f); m.visible = m.count > 0; m.castShadow = q >= 3; }
       tufts.count = q >= 3 ? NU : q === 2 ? Math.floor(NU * 0.4) : 0; tufts.visible = tufts.count > 0; } };
   }
 
@@ -2743,7 +2776,7 @@ void main(){
           const most = G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1;       // Ultra: every texture filtered at the card's most (16), sharp to the horizon; below Ultra each keeps what it was given
           for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture) continue; if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
             const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } }
-          clutter.set(qn); motes.set(qn); beams.set(qn); } }
+          clutter.set(qn); motes.set(qn); beams.set(qn); mats.tracksQ(qn); mats.yard.needsUpdate = mats.desert.needsUpdate = true; } }
         hold(); if ((frame++ & 1) === 0) guard(); fall(); clock += dt; plants.update(clock); beams.update(clock); motes.update(clock); sock.update(clock, dt, mats.q.value); cloth.update(clock, dt, mats.q.value); if (water) water.update(); for (const sp of spinners) sp.g.rotation.y = clock * sp.speed; mats.wind.value = clock;
         if (G.render.interiorEnv) G.render.interiorEnv = null;          // the air box is not indoors (see makeAir)
         outdoorSound(G, air.box);                                        // nor to the ears
