@@ -121,14 +121,17 @@
 
   /* The second warm-up, when the multiplayer layer starts (the title screen is up): what only a fight makes. One figure
      of another player, with every gun it can carry and the glow it wears while protected; your own knife-hand (made
-     by makeFigure too); and one of each effect, made forty metres under the ground: muzzle flash, tracer, shell case,
-     bullet holes and splinters on every kind of surface, a grenade's blast. Everything is drawn once with the rest,
-     then the figure is taken away and the effects cleared. makeFigure returns a function that removes the figure. */
+     by makeFigure too); a thrown grenade; and one of each effect, made forty metres under the ground: muzzle flash,
+     tracer, shell case, bullet holes and splinters on every kind of surface, a grenade's blast. Everything is drawn
+     once with the rest, then the figure is taken away and the effects cleared. makeFigure returns a function that
+     removes the figure. */
   async function match(G, makeFigure) {
     const T = G.THREE, fx = G.fx, at = new T.Vector3(0, -40, 0), up = new T.Vector3(0, 1, 0), dir = new T.Vector3(0, 0, -1);
     let remove = null, alike = null;
     try { remove = makeFigure(); } catch (e) { console.error('[perf] figure: ' + e); }
     try { alike = lookAlikes(T, at); G.scene.add(alike.group); } catch (e) { alike = null; }
+    // a thrown grenade, as the game makes the first one (fragMesh): a ball in the game's own gunmetal
+    try { if (alike && G.mats) alike.group.add(new T.Mesh(alike.ball, G.mats.get('gunmetal', { triplanar: true }))); } catch (e) { /* drawn when first thrown */ }
     const tryFx = f => { try { f(); } catch (e) { /* this game has no such effect */ } };
     if (fx) {
       tryFx(() => fx.muzzleFlash(at, dir, { scale: 1 }));
@@ -158,7 +161,7 @@
     const c = document.createElement('canvas'); c.width = c.height = 4;
     const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
     const group = new T.Group(); group.position.copy(at);
-    const quad = new T.PlaneGeometry(0.1, 0.1), dot = new T.BufferGeometry(); dot.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0], 3));
+    const quad = new T.PlaneGeometry(0.1, 0.1), ball = new T.SphereGeometry(0.06, 10, 8), dot = new T.BufferGeometry(); dot.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0], 3));
     const mats = [
       new T.SpriteMaterial({ map: tex, color: 0xffffff, transparent: true, depthWrite: false, depthTest: true, blending: T.AdditiveBlending, opacity: 0.6 }),
       new T.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false }),
@@ -167,7 +170,7 @@
       new T.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false, toneMapped: false, fog: false }),
     ];
     group.add(new T.Sprite(mats[0]), new T.Mesh(quad, mats[1]), new T.Points(dot, mats[2]), new T.Mesh(quad, mats[3]), new T.Sprite(mats[4]));
-    return { group, dispose() { quad.dispose(); dot.dispose(); tex.dispose(); } };
+    return { group, ball, dispose() { quad.dispose(); ball.dispose(); dot.dispose(); tex.dispose(); } };
   }
 
   window.__SALTLINE_PERF = { warm, warmGun, gunPass, match };
