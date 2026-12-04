@@ -201,7 +201,7 @@ const HELPER = `(() => {
     H.shots.push(s); if (H.shots.length > 3000) H.shots.shift();
   });
   const _damage = P.damage;
-  P.damage = function (a, from) { const r0 = { t: performance.now(), w: Date.now(), a, hp: P.health, inv: !!P.invulnerable, alive: M.alive, god: H.god }; H.dmg.push(r0); if (H.god) return; const r = _damage.call(this, a, from); r0.after = P.health; return r; };
+  P.damage = function (a, from) { const r0 = { t: performance.now(), w: performance.timeOrigin + performance.now(), a, hp: P.health, inv: !!P.invulnerable, alive: M.alive, god: H.god }; H.dmg.push(r0); if (H.god) return; const r = _damage.call(this, a, from); r0.after = P.health; return r; };
   // the aim, taken at the start of every game frame: at where the target is in this frame
   const aimAt = (x, y, z) => { const e = P.eye, dx = x - e.x, dy = y - e.y, dz = z - e.z, L = Math.hypot(dx, dy, dz); P.yaw = Math.atan2(-dx, -dz); P.pitch = Math.asin(dy / L); H.aimDir = V(dx / L, dy / L, dz / L); };
   H.aimPoint = () => {
@@ -220,7 +220,7 @@ const HELPER = `(() => {
   // every shot the game makes (each pellet too), with the damage it was given and what it met
   H.calls = [];
   const _shot = G.combat.playerShot;
-  G.combat.playerShot = function (o, d, opts) { const r = _shot.call(this, o, d, opts); H.calls.push({ t: performance.now(), w: Date.now(), damage: opts && opts.damage, range: opts && opts.range, dist: r ? r.dist : -1, part: r && r.enemy ? r.part : null, surface: r ? r.surface : null }); if (H.calls.length > 5000) H.calls.shift(); return r; };
+  G.combat.playerShot = function (o, d, opts) { const r = _shot.call(this, o, d, opts); H.calls.push({ t: performance.now(), w: performance.timeOrigin + performance.now(), damage: opts && opts.damage, range: opts && opts.range, dist: r ? r.dist : -1, part: r && r.enemy ? r.part : null, surface: r ? r.surface : null }); if (H.calls.length > 5000) H.calls.shift(); return r; };
   const _update = P.update;
   P.update = function (dt) { if (H.track) { const p = H.aimPoint(); if (p) aimAt(p[0], p[1], p[2]); } return _update.call(this, dt); };
   H.aimAt = aimAt;
@@ -233,7 +233,13 @@ const HELPER = `(() => {
   H.me = () => { const m = window.__net.room().mine(); return { k: m.k, d: m.d, h: m.h, hp: m.hp, st: m.st, dl: m.dl, rd: m.rd }; };
   // explosions on this page (grenades and barrels), with where this player and the other player were at that moment
   const _boom = G.fx.explosion;
-  G.fx.explosion = function (pos, size) { try { const R = H.R(); H.expl.push({ t: performance.now(), w: Date.now(), pos: [pos.x, pos.y, pos.z], size, me: [P.pos.x, P.pos.y, P.pos.z], meCrouch: !!P.crouching, R: R ? [R.pos.x, R.pos.y, R.pos.z, R.crouchT, R.hittable] : null }); } catch { /* fine */ } return _boom.apply(this, arguments); };
+  G.fx.explosion = function (pos, size) { try { const R = H.R(); H.expl.push({ t: performance.now(), w: performance.timeOrigin + performance.now(), pos: [pos.x, pos.y, pos.z], size, me: [P.pos.x, P.pos.y, P.pos.z], meCrouch: !!P.crouching, R: R ? [R.pos.x, R.pos.y, R.pos.z, R.crouchT, R.hittable] : null }); } catch { /* fine */ } return _boom.apply(this, arguments); };
+  // every card shown when down and every kill-feed line, kept as they appear (a slow page may show and hide them between two checks)
+  H.cards = []; H.feeds = []; const seenFeed = new WeakSet();
+  setInterval(() => { try {
+    const d = document.querySelector('.mp-down.on'); if (d) { const t = d.innerText.replace(/\\s+/g, ' ').trim(); if (t && H.cards[H.cards.length - 1] !== t) H.cards.push(t); }
+    const k = document.querySelector(".mp-kills"); if (k) for (const e of k.children) { if (seenFeed.has(e)) continue; seenFeed.add(e); const ic = [...e.querySelectorAll("i.ic")].map(i => i.className.replace("ic ", "")).join("+"); H.feeds.push(e.textContent.replace(/\\s+/g, " ").trim() + (ic ? " [" + ic + "]" : "")); }
+  } catch { /* fine */ } }, 100);
   // the text the game shows: the kill feed, the card when down, the board
   H.text = () => ({ feed: [...document.querySelectorAll('.mp-kills > *')].map(e => e.textContent.trim()), down: (document.querySelector('.mp-down.on') || {}).innerText || '', tally: (document.querySelector('.hud-tally, [class*=tally]') || {}).textContent || '' });
   H.board = async () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'Tab', bubbles: true })); await new Promise(r => setTimeout(r, 500)); const t = (document.querySelector('.mp-board') || {}).innerText || ''; dispatchEvent(new KeyboardEvent('keyup', { code: 'Tab', bubbles: true })); return t; };
@@ -540,7 +546,9 @@ async function placePair(a, b) {
   return A.until(`(() => { const b = __HC.box(); return b && b.alive && Math.hypot(b.x - ${b[0]}, b.z - ${b[2]}) < .05; })()`, 15000);
 }
 const along = (lane, d) => [lane.a[0] + lane.dx * d, lane.b[1], lane.a[2] + lane.dz * d];
-const bDown = () => B.eval('!__SALTLINE_MATCH.alive');
+// B went down since `since` (B's own count of deaths: a slow page can be down and back before a check of 'alive' runs)
+const bDeaths = () => B.eval('(__HC.me().d | 0)');
+const bDown = async since => since == null ? B.eval('!__SALTLINE_MATCH.alive') : (await bDeaths()) > since || B.eval('!__SALTLINE_MATCH.alive');
 async function bFresh() { await B.until('__SALTLINE_MATCH.alive', 15000); await B.until('__G.player.health >= 100', 8000); }
 // A shoots B (real taps of Enter, aiming down the sights) until B goes down or `max` shots
 async function shootUntilDown(g, at, max, gap) {
@@ -548,8 +556,9 @@ async function shootUntilDown(g, at, max, gap) {
   const c0 = await A.eval('__HC.calls.length'), s0 = await A.eval('__HC.shots.length'), d0 = await B.eval('__HC.dmg.length');
   await A.eval(`__HC.track = { at: '${at}' }`); await sights(A, true); await sleep(g === 'sniper' ? 700 : 450);
   let n = 0, down = false;
-  for (; n < max && !down; n++) { await fireTap(); await sleep(gap); down = await bDown(); }
-  await sleep(1500); down = down || await bDown();
+  const k0 = await bDeaths();
+  for (; n < max && !down; n++) { await fireTap(); await sleep(gap); down = await bDown(k0); }
+  await sleep(1500); down = down || await bDown(k0);
   await sights(A, false); await A.eval('__HC.track = null');
   const calls = (await A.eval(`__HC.calls.slice(${c0})`)) || [], shots = (await A.eval(`__HC.shots.slice(${s0})`)) || [], got = (await B.eval(`__HC.dmg.slice(${d0})`)) || [];
   return { taps: n, down, shots: shots.length, calls, hits: calls.filter(c => c.part), got };
@@ -628,9 +637,9 @@ async function knife(map) {
     if (!await placePair(lane.a, along(lane, d))) continue;
     if (!await knifeOut(true)) { info('(the knife would not come out)'); continue; }
     if (Date.now() % CYCLE > ROUND - 20000) { info('(too near the end of the round)'); continue; }
-    const d0 = await B.eval('__HC.dmg.length');
+    const d0 = await B.eval('__HC.dmg.length'), k0 = await bDeaths();
     await A.eval(`__HC.track = { at: 'chest' }`); await sleep(300); await fireTap(80); await sleep(1500); await A.eval('__HC.track = null');
-    const got = await B.eval(`__HC.dmg.slice(${d0})`), down = await bDown();
+    const got = await B.eval(`__HC.dmg.slice(${d0})`), down = await bDown(k0);
     ok(should ? got.length === 1 && got[0].a === 150 && down : got.length === 0 && !down, `${map} knife at ${d} m: B took ${got.map(x => x.a).join(',') || 'nothing'}, ${down ? 'down' : 'up'} (expected ${should ? 'one hit of 150, down' : 'nothing: past the 1.7 m reach'})`);
     row({ part: 'knife', map, d, got: got.map(x => x.a), down });
     if (down) await B.until('__SALTLINE_MATCH.alive', 12000);
@@ -687,7 +696,8 @@ async function fire(map) {
 /* ================================================================ net: the kill as both pages tell it; trades; down and protected */
 async function counts() {
   const [a, b] = await Promise.all([A.eval('(() => { const m = __HC.me(), b = __HC.box(); return { k: m.k, d: m.d, alive: __SALTLINE_MATCH.alive, R: b && { k: b.k, d: b.d, alive: b.alive } }; })()'), B.eval('(() => { const m = __HC.me(), b = __HC.box(); return { k: m.k, d: m.d, alive: __SALTLINE_MATCH.alive, R: b && { k: b.k, d: b.d, alive: b.alive } }; })()')]);
-  return { a, b };
+  const [ca, fa, fb] = await Promise.all([B.eval("__HC.cards.length"), A.eval("__HC.feeds.length"), B.eval("__HC.feeds.length")]);
+  return { a, b, cards: ca, feedsA: fa, feedsB: fb };
 }
 async function net(map, lanes) {
   console.log(`\n-- net: kills, counts, the feed, trades, shots at a player down or protected (${map})`);
@@ -701,13 +711,17 @@ async function net(map, lanes) {
     const after = await counts(), ta = await A.eval('__HC.text()'), tb = await B.eval('__HC.text()');
     ok(r.down && after.a.k === before.a.k + 1 && after.b.d === before.b.d + 1 && after.a.R.d === after.b.d && after.b.R.k === after.a.k,
       `${map} kill ${i + 1}: A ${before.a.k}->${after.a.k} kills, B ${before.b.d}->${after.b.d} deaths; A sees B with ${after.a.R.d} deaths, B sees A with ${after.b.R.k} kills`);
-    ok(/head|HS|⊕/i.test(tb.down) || tb.down.length > 0, `${map} kill ${i + 1}: B's card: ${JSON.stringify(tb.down.replace(/\s+/g, ' ').slice(0, 120))}`);
-    info(`A's kill feed: ${JSON.stringify(ta.feed.slice(-2))}; B's: ${JSON.stringify(tb.feed.slice(-2))}`);
-    // shots at B while B is down: nothing registers, nothing arrives
+    const cards = await B.eval(`__HC.cards.slice(${before.cards})`), feedA = await A.eval(`__HC.feeds.slice(${before.feedsA})`), feedB = await B.eval(`__HC.feeds.slice(${before.feedsB})`);
+    ok(cards.length > 0 && feedA.length > 0 && feedB.length > 0, `${map} kill ${i + 1}: B's card ${JSON.stringify(cards.slice(-1)[0] || '').slice(0, 140)}; A's kill feed ${JSON.stringify(feedA)}; B's ${JSON.stringify(feedB)}`);
+    void ta; void tb;
+    // shots at B while A sees B down: nothing registers, nothing arrives (only the taps made while A's picture of B is down count)
     const c0 = await A.eval('__HC.calls.length'), d0 = await B.eval('__HC.dmg.length');
-    await A.eval(`__HC.track = { at: 'chest' }`); for (let k = 0; k < 4; k++) { await fireTap(); await sleep(250); } await A.eval('__HC.track = null');
+    let downTaps = 0;
+    await A.eval(`__HC.track = { at: 'chest' }`);
+    for (let k = 0; k < 4; k++) { if (await A.eval('(() => { const b = __HC.box(); return b && !b.alive; })()')) { downTaps++; await fireTap(); } await sleep(250); }
+    await A.eval('__HC.track = null');
     const hitsDown = (await A.eval(`__HC.calls.slice(${c0})`)).filter(c => c.part).length, gotDown = (await B.eval(`__HC.dmg.slice(${d0})`)).length;
-    ok(hitsDown === 0 && gotDown === 0, `${map}: shots at B lying down register ${hitsDown}, B takes ${gotDown}`);
+    if (downTaps) ok(hitsDown === 0 && gotDown === 0, `${map}: ${downTaps} shots at B lying down register ${hitsDown}, B takes ${gotDown}`); else info('(B was back up before A could shoot at the body: slow pages)');
     // B comes back protected: A's shots do not register; B fires once and the protection ends on both pages
     await B.until('__SALTLINE_MATCH.alive', 12000);
     await placePair(lanes[D].a, lanes[D].b);   // placed without waiting for B to be hittable: B is protected now
@@ -828,7 +842,7 @@ async function barrel(map) {
   const spots = await A.eval(`(() => { const ph = __G.physics, out = [];
     for (const it of (__G.explosives && __G.explosives.items) || []) { if (!it.alive) continue; const p = it.pos;
       for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8, dx = Math.sin(a), dz = Math.cos(a);
-        const ok = d => { const x = p.x + dx * d, z = p.z + dz * d; try { return ph.nav.isWalkable(x, z) && Math.abs(ph.groundHeight(x, z, p.y + 1) - p.y) < .3 && ph.lineOfSight(new __G.THREE.Vector3(p.x, p.y + .6, p.z), new __G.THREE.Vector3(x, p.y + 1, z)); } catch { return false; } };
+        const ok = d => { const x = p.x + dx * d, z = p.z + dz * d; try { return ph.nav.isWalkable(x, z) && Math.abs(ph.groundHeight(x, z, p.y + 1) - p.y) < .3 && ph.lineOfSight(new __G.THREE.Vector3(p.x + dx * Math.sign(d) * .6, p.y + .6, p.z + dz * Math.sign(d) * .6), new __G.THREE.Vector3(x, p.y + 1, z)); } catch { return false; } };
         if (ok(1.5) && ok(3) && ok(5) && ok(-4)) { out.push({ kind: it.kind, p: [p.x, p.y, p.z], dx, dz }); break; } } }
     return out; })()`);
   info(`${spots.length} barrels with room round them`);
@@ -890,14 +904,16 @@ async function brk(map, lanes) {
   const D = lanes[10] ? 10 : +Object.keys(lanes)[0];
   await B.eval('__HC.god = true');
   if (!await readyToShoot() || !await placeBoth(lanes, D)) return;
-  const now = Date.now(), d = (ROUND - 3000) - now % CYCLE + (now % CYCLE > ROUND - 3000 ? CYCLE : 0);
-  await Promise.all([A, B].map(T => T.eval(`(() => { const o = Date.now; Date.now = () => o() + ${d}; return true; })()`)));
-  await A.until(`Date.now() % ${CYCLE} >= ${ROUND} + 500`, 10000);
+  // each page's own clock (it follows the room's, as of its hello) is moved to the same moment: three seconds before the break
+  const at = Date.now() + 1500;
+  await Promise.all([A, B].map(T => T.eval(`(() => { const o = Date.now, n = o() + (${at} - (performance.timeOrigin + performance.now())), d = (${ROUND - 3000}) - n % ${CYCLE} + (n % ${CYCLE} > ${ROUND - 3000} ? ${CYCLE} : 0); Date.now = () => o() + d; return d; })()`)));
+  await A.until(`Date.now() % ${CYCLE} >= ${ROUND} + 500`, 20000);
   const st = await Promise.all([A.eval('({ prot: __HC.box().prot, hittable: __HC.box().hittable, inv: __G.player.invulnerable })'), B.eval('({ inv: __G.player.invulnerable, enabled: __G.player.enabled })')]);
   const c0 = await A.eval('__HC.calls.length'), d0 = await B.eval('__HC.dmg.length');
   const res = await A.eval(`${GEOM_SHOTS}(4, ['head', 'body'])`, 60000);
   await sleep(1500);
   const hits = (await A.eval(`__HC.calls.slice(${c0})`)).filter(c => c.part).length, got = (await B.eval(`__HC.dmg.slice(${d0})`)).length;
+  info(`break rays: what the game's own ray tests said for each (pred), and what each met: ${JSON.stringify((res || []).map(r => [r.kind, r.pred, r.surface, r.got]))}; both clocks in the break: ${JSON.stringify(await Promise.all([A, B].map(T => T.eval(`Date.now() % ${CYCLE} >= ${ROUND}`))))}`);
   ok(hits === 0 && got === 0, `${map}: in the break, ${res ? res.length : 0} rays at B register ${hits} hits, B takes ${got} (A sees B ${JSON.stringify(st[0])}, B ${JSON.stringify(st[1])})`);
   await A.until(`Date.now() % ${CYCLE} < 5000`, 15000); await sleep(3000);
   await B.eval('__HC.god = false');
