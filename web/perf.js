@@ -96,9 +96,21 @@
     if (!fe || !T || !Array.isArray(fe.materials) || !fe.quad || !fe.fsCam || typeof fe.applyQuality !== 'function' || !G.quality) return;
     const keep = G.quality, below = QUALITIES.slice(0, QUALITIES.indexOf(keep.name)).filter(k => chain.presets && chain.presets[k]);
     if (!below.length) return;
-    const quads = part(fe.materials.filter(m => m && m.isMaterial).map(m => new T.Mesh(fe.quad.geometry, m))), empty = new T.Scene(), jobs = [];
-    try { for (const k of below) { G.quality = { ...chain.presets[k] }; fe.applyQuality(); jobs.push(renderer.compileAsync(quads, fe.fsCam, empty).catch(() => null)); } }
-    finally { G.quality = keep; fe.applyQuality(); renderer.compile(quads, fe.fsCam, empty); }
+    // only the passes whose program changes with the quality (their defines), drawn into a picture of the chain's own kind
+    const mats = fe.materials.filter(m => m && m.isMaterial && m.defines), defs = () => mats.map(m => JSON.stringify(m.defines)), base = defs();
+    const empty = new T.Scene(), jobs = [], made = new Set(), keepTarget = renderer.getRenderTarget(), target = keepTarget ? null : new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType });
+    if (target) renderer.setRenderTarget(target);
+    try {
+      for (const k of below) {
+        G.quality = { ...chain.presets[k] }; fe.applyQuality();
+        const now = defs(), some = mats.filter((m, i) => now[i] !== base[i]); some.forEach(m => made.add(m));
+        if (some.length) jobs.push(renderer.compileAsync(part(some.map(m => new T.Mesh(fe.quad.geometry, m))), fe.fsCam, empty).catch(() => null));
+      }
+    } finally {
+      G.quality = keep; fe.applyQuality();
+      if (made.size) renderer.compile(part([...made].map(m => new T.Mesh(fe.quad.geometry, m))), fe.fsCam, empty);
+      renderer.setRenderTarget(keepTarget); if (target) target.dispose();
+    }
     await Promise.all(jobs);
   }
 
@@ -130,8 +142,13 @@
       const jobs = [renderer.compileAsync(part(all), camera, scene)];
       if (stand && onGun.length) jobs.push(renderer.compileAsync(part(onGun), gun, stand));
       try { await Promise.all(jobs); } catch (e) { renderer.compile(part(all), camera, scene); if (stand && onGun.length) renderer.compile(part(onGun), gun, stand); }
+      // the game may have drawn a frame while this waited, and a frame ends drawing to the screen: a program made for the
+      // screen is not the one used for the game's own picture
+      renderer.setRenderTarget(keepTarget || target);
       try { await qualities(renderer, all, camera, scene); } catch (e) { console.warn('[perf] quality variants: ' + e); }
+      renderer.setRenderTarget(keepTarget || target);
       try { await postBelow(renderer); } catch (e) { console.warn('[perf] post chain: ' + e); }
+      renderer.setRenderTarget(keepTarget || target);
       // Then one frame, drawn where nobody sees it, the way the game draws: the world, then the gun. Every hidden thing is
       // shown for it and nothing is left out for being off screen, so the pictures are copied to the card, the vertex
       // buffers made, and the shadow programs with them. The lights stay exactly as they are in play (a light that is
