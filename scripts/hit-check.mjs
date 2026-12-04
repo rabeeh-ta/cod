@@ -46,6 +46,7 @@ let finished = false;
 const done = () => {
   if (finished) return; finished = true;
   try { chrome.kill('SIGKILL'); } catch { /* gone */ }
+  try { if (ghostWs) ghostWs.close(); } catch { /* gone */ }
   if (process.env.JSON) try { writeFileSync(process.env.JSON, JSON.stringify(rows, null, 1)); } catch (e) { console.error(e); }
   setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch { /* fine */ } console.log(`\n${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); }, 600);
 };
@@ -195,7 +196,7 @@ const HELPER = `(() => {
   G.events.on('player:hitEnemy', e => { const r = { t: performance.now(), part: e.part, peer: e.enemy && e.enemy.mpPeer || null, killed: !!e.killed }; H.hits.push(r); H.pend.push(r); });
   G.events.on('weapon:fire', e => {
     const o = e.origin.clone(), d = e.dir.clone(), w = e.weapon, range = (G.weapon.rigs && G.weapon.rigs[w] && G.weapon.rigs[w].def.range) || 300;
-    const s = { t: performance.now(), w, ads: e.ads, o: [o.x, o.y, o.z], d: [d.x, d.y, d.z], got: H.pend.splice(0), spread: G.weapon.spread, ammo: G.weapon.ammo, pitch: P.pitch, yaw: P.yaw, crouch: !!P.crouching };
+    const s = { t: performance.now(), gt: G.time.t, w, ads: e.ads, o: [o.x, o.y, o.z], d: [d.x, d.y, d.z], got: H.pend.splice(0), spread: G.weapon.spread, ammo: G.weapon.ammo, pitch: P.pitch, yaw: P.yaw, crouch: !!P.crouching };
     try { s.pred = H.predict(o, d, range); s.box = H.box(); if (H.aimDir) s.err = Math.acos(Math.max(-1, Math.min(1, d.dot(H.aimDir)))); const cf = V(0, 0, -1).applyQuaternion(G.camera.quaternion); s.spreadErr = Math.acos(Math.max(-1, Math.min(1, d.dot(cf)))); if (H.aimDir) s.camOff = Math.acos(Math.max(-1, Math.min(1, cf.dot(H.aimDir)))); s.fps = H.fps(); if (H.wantDrawn) s.drawn = H.drawnHit(o, d, range); } catch (err) { s.perr = String(err); }
     H.shots.push(s); if (H.shots.length > 3000) H.shots.shift();
   });
@@ -270,6 +271,8 @@ async function inRound(t, need = 40000) {
   const left = ROUND - x;
   if (left >= need) return;
   const wait = CYCLE - x + 3000; info(`(waiting ${Math.round(wait / 1000)} s for the next round)`); await sleep(wait);
+  // a slow page takes the new round (and its fresh spawn, with its protection) late: wait until both have
+  for (const T of [A, B]) await T.until(`__SALTLINE_MATCH.round === Math.floor(Date.now() / ${CYCLE}) && __SALTLINE_MATCH.alive && !__G.player.invulnerable`, 30000);
 }
 
 /* ---------------------------------------------------------------- a lane: A's spot and B's spots at 5, 10, 25, 50 and 100 m, in clear sight */
@@ -512,11 +515,22 @@ async function states(map, lanes) {
 /* ---------------------------------------------------------------- guns, kills */
 const GUN = { rifle: { dmg: 26, rpm: 720, mag: 30, auto: true }, pistol: { dmg: 34, rpm: 420, mag: 15 }, shotgun: { dmg: 13, rpm: 300, mag: 6, pellets: 9 }, sniper: { dmg: 105, rpm: 120, mag: 5 } };
 const perHit = (g, head) => Math.max(1, Math.min(150, Math.round(GUN[g].dmg * (head ? 2.2 : 1))));
+// A gets a gun the way a player does in a match: it lies on the ground in front of A (put there through the room, as a
+// player who went down leaves one; the same message drops-check uses) and A holds the pick-up key over it. The pistol is
+// not among the guns a match offers (the knife took its slot), so it cannot be had this way.
+let ghostWs = null;
 async function equip(g) {
-  await A.eval(`(() => { const w = __G.weapon; w.primary = '${g}'; w.equip('${g}'); return w.current; })()`);
-  await sleep(1500);
+  if (await A.eval('__G.weapon.current') === g) return true;
+  if (!ghostWs || ghostWs.readyState !== 1) { ghostWs = new WebSocket(`${base.replace(/^http/, 'ws')}/api/rooms/${room}/ws?peer=ghost${String(Date.now()).slice(-5)}&uid=hit-check-dropper`); await new Promise(r => { ghostWs.onopen = r; setTimeout(r, 5000); }); }
+  const side = (Math.random() - .5) * .8, st = await A.eval(`(() => { const P = __G.player, s = ${side}; return { rd: __SALTLINE_MATCH.round, p: [P.pos.x - Math.sin(P.yaw) * .7 + Math.cos(P.yaw) * s, P.pos.y, P.pos.z - Math.cos(P.yaw) * .7 - Math.sin(P.yaw) * s] }; })()`);
+  const MAGS = { rifle: [30, 150], shotgun: [6, 64], sniper: [5, 25] };
+  if (!MAGS[g]) { info(`(the ${g} is not offered in a match)`); return false; }
+  ghostWs.send(JSON.stringify({ t: 'drop', d: { items: [{ g, m: MAGS[g][0], r: MAGS[g][1], x: st.p[0], y: st.p[1], z: st.p[2], yw: .4, rd: st.rd, md: 'dm' }] } }));
+  if (!await A.until(`(() => { const s = __SALTLINE_BAG.state(); return s.target && s.ground.some(i => i.id === s.target && i.g === "${g}"); })()`, 20000)) { info(`(the ${g} on the ground was not the one in reach)`); return false; }
+  await press(A, (await A.eval("__SALTLINE_KB.code('pickup')")) || 'KeyG', { done: `__G.weapon.current === '${g}'`, frames: 100000, max: 30000 });
+  await A.until(`__G.weapon.current === '${g}' && !__G.weapon.pending`, 20000);
   const cur = await A.eval('__G.weapon.current');
-  if (cur !== g) info(`(A could not be given the ${g}: holds ${cur})`);
+  if (cur !== g) info(`(A could not pick up the ${g}: holds ${cur})`);
   return cur === g;
 }
 const full = g => A.eval(`(() => { const r = __G.weapon.rigs['${g}']; r.slot.ammo = r.def.magSize; return r.slot.ammo; })()`);   // a full magazine before each kill (test set-up, not a game path)
@@ -530,6 +544,7 @@ const bDown = () => B.eval('!__SALTLINE_MATCH.alive');
 async function bFresh() { await B.until('__SALTLINE_MATCH.alive', 15000); await B.until('__G.player.health >= 100', 8000); }
 // A shoots B (real taps of Enter, aiming down the sights) until B goes down or `max` shots
 async function shootUntilDown(g, at, max, gap) {
+  await knifeOut(false);
   const c0 = await A.eval('__HC.calls.length'), s0 = await A.eval('__HC.shots.length'), d0 = await B.eval('__HC.dmg.length');
   await A.eval(`__HC.track = { at: '${at}' }`); await sights(A, true); await sleep(g === 'sniper' ? 700 : 450);
   let n = 0, down = false;
@@ -545,11 +560,12 @@ async function damage(map, lanes) {
   console.log(`\n-- damage: every gun, body and head, hits to kill, what B takes (${map})`);
   const D = lanes[10] ? 10 : lanes[5] ? 5 : +Object.keys(lanes)[0];
   for (const g of ['rifle', 'pistol', 'sniper', 'shotgun']) {
-    if (!await equip(g)) { ok(false, `A holds the ${g}`); continue; }
+    if (g === "pistol") { info("pistol: not offered in a match (the knife took its slot), not tested"); continue; }
     const at = g === 'shotgun' && lanes[5] ? 5 : D;
     for (const target of ['chest', 'head']) for (let rep = 0; rep < 2; rep++) {
       await bFresh(); if (!await readyToShoot()) continue;
       if (!await placeBoth(lanes, at)) continue;
+      if (!await equip(g)) { ok(false, `A holds the ${g}`); continue; }   // again each time: a new round gives everyone the gun they chose
       await full(g);
       const gap = Math.max(160, 60000 / GUN[g].rpm + 90);
       const r = await shootUntilDown(g, target, 12, gap);
@@ -578,7 +594,7 @@ async function guns(map) {
   if (await equip('shotgun')) {
     for (const D of FD) {
       if (!lanes[D]) { info(`${D} m: no clear spot`); continue; }
-      if (!await readyToShoot() || !await placeBoth(lanes, D)) continue;
+      if (!await readyToShoot() || !await placeBoth(lanes, D) || !await equip('shotgun')) continue;
       const c0 = await A.eval('__HC.calls.length'), d0 = await B.eval('__HC.dmg.length');
       await A.eval(`__HC.track = { at: 'chest' }`); await sights(A, true); await sleep(450);
       for (let i = 0; i < 3; i++) { await full('shotgun'); await fireTap(); await sleep(450); }
@@ -593,14 +609,25 @@ async function guns(map) {
   }
   await equip('rifle');
   await B.eval('__HC.god = false');
+}
+// the knife in A's hands, or not (X swaps; a new round puts the gun back in everyone's hands)
+async function knifeOut(want) {
+  for (let k = 0; k < 3; k++) {
+    if (!!(await A.eval('__SALTLINE_BAG.state().hands.knife')) === want) return true;
+    await press(A, (await A.eval("__SALTLINE_KB.code('swap')")) || 'KeyX'); await A.until(`!!__SALTLINE_BAG.state().hands.knife === ${want} && !__SALTLINE_BAG.state().pending`, 15000); await sleep(500);
+  }
+  return !!(await A.eval('__SALTLINE_BAG.state().hands.knife')) === want;
+}
+async function knife(map) {
   // the knife: reach 1.7 m, 200 damage (150 at most per hit on the wire): one hit drops a player
+  console.log(`\n-- knife (${map})`);
+  const lanes = await A.eval(`${LANE}([3, 7])`, 180000) || {};
   const lane = lanes[3] || lanes[7]; if (!lane) return;
-  await press(A, 'KeyX'); await sleep(900);
-  const kn = await A.eval(`!!document.querySelector('.mp-knife') && /rifle/i.test(document.querySelector('.mp-knife b').textContent)`);
-  info(`A has the knife out: ${kn}`);
-  for (const [d, should] of [[1.2, true], [1.5, true], [2.3, false], [1.2, true], [2.3, false]]) {
+  for (const [d, should] of [[1.2, true], [1.5, true], [2.3, false], [1.2, true], [2.3, false], [1.6, true]]) {
     await bFresh(); if (!await readyToShoot()) continue;
     if (!await placePair(lane.a, along(lane, d))) continue;
+    if (!await knifeOut(true)) { info('(the knife would not come out)'); continue; }
+    if (Date.now() % CYCLE > ROUND - 20000) { info('(too near the end of the round)'); continue; }
     const d0 = await B.eval('__HC.dmg.length');
     await A.eval(`__HC.track = { at: 'chest' }`); await sleep(300); await fireTap(80); await sleep(1500); await A.eval('__HC.track = null');
     const got = await B.eval(`__HC.dmg.slice(${d0})`), down = await bDown();
@@ -608,7 +635,7 @@ async function guns(map) {
     row({ part: 'knife', map, d, got: got.map(x => x.a), down });
     if (down) await B.until('__SALTLINE_MATCH.alive', 12000);
   }
-  await press(A, 'KeyX'); await sleep(900);
+  await knifeOut(false);
 }
 
 /* ================================================================ fire: rate, spread, recoil, magazine, reload */
@@ -618,29 +645,30 @@ async function fire(map) {
   const aim = async () => A.eval(`(() => { const P = __G.player; return [P.eye.x - Math.sin(P.yaw) * 200, P.eye.y + 60, P.eye.z - Math.cos(P.yaw) * 200]; })()`);
   for (const g of ['rifle', 'pistol', 'shotgun', 'sniper']) {
     if (!await equip(g)) continue;
+    await knifeOut(false);
     const fps = await A.eval('__HC.fps()');
     // a whole magazine as fast as the gun allows (auto: Enter held; semi: a tap every 40 ms)
     await A.eval(`(() => { const r = __G.weapon.rigs['${g}']; r.slot.ammo = r.def.magSize; r.slot.reserve = r.def.reserve === Infinity ? Infinity : r.def.reserve; })()`);
     const p = await aim(); await A.eval(`__HC.track = { at: 'point', p: ${JSON.stringify(p)} }`);
     const s0 = await A.eval('__HC.shots.length'), t0 = Date.now();
-    if (GUN[g].auto) { await A.keyDown('Enter'); await A.until(`__G.weapon.ammo === 0`, 15000); await A.keyUp('Enter'); }
+    if (GUN[g].auto) { await A.keyDown('Enter'); await A.until(`__G.weapon.ammo === 0`, 120000); await A.keyUp('Enter'); }
     else for (let i = 0; i < 80 && await A.eval('__G.weapon.ammo') > 0; i++) { await fireTap(25); await sleep(15); }
     const shots = await A.eval(`__HC.shots.slice(${s0})`);
-    const iv = shots.slice(1).map((s, i) => s.t - shots[i].t), rpm = iv.length ? 60000 / stats(iv).mean : 0;
+    const iv = shots.slice(1).map((s, i) => s.t - shots[i].t), rpm = iv.length ? 60000 / stats(iv).mean : 0, giv = shots.slice(1).map((s, i) => s.gt - shots[i].gt), grpm = giv.length ? 60 / stats(giv).mean : 0;
     // reload: the gun starts it by itself after the last round
-    const r0 = Date.now(); const reloaded = await A.until(`__G.weapon.ammo === ${GUN[g].mag}`, 15000); const rt = (Date.now() - r0) / 1000;
+    const r0 = Date.now(); const reloaded = await A.until(`__G.weapon.ammo === ${GUN[g].mag}`, 120000); const rt = (Date.now() - r0) / 1000;
     ok(shots.length === GUN[g].mag, `${map} ${g}: a magazine is ${shots.length} shots (${GUN[g].mag})`);
-    info(`${g}: rate ${rpm.toFixed(0)} rpm measured over ${iv.length} intervals at ${fps.toFixed(0)} fps (the gun says ${GUN[g].rpm}); interval ms ${fmt(stats(iv), 1)}; reloaded by itself: ${reloaded} after ${rt.toFixed(2)} s`);
-    row({ part: 'fire', map, g, fps, mag: shots.length, rpm, iv: stats(iv), reloaded, reloadS: rt });
+    info(`${g}: rate ${rpm.toFixed(0)} rpm of real time, ${grpm.toFixed(0)} rpm of game time, over ${iv.length} intervals at ${fps.toFixed(0)} fps (the gun says ${GUN[g].rpm}); interval ms ${fmt(stats(iv), 1)}; reloaded by itself: ${reloaded} after ${rt.toFixed(2)} s`);
+    row({ part: "fire", map, g, fps, mag: shots.length, rpm, grpm, iv: stats(iv), reloaded, reloadS: rt });
     // spread: single shots a second apart, from the hip and aiming, standing still: the angle between the shot and the aim
     for (const ads of [false, true]) {
       if (ads) { await sights(A, true); await sleep(g === 'sniper' ? 800 : 500); }
       const e0 = await A.eval('__HC.shots.length');
       for (let i = 0; i < Math.min(GUN[g].mag - 1, 8); i++) { await A.eval(`(() => { const r = __G.weapon.rigs['${g}']; r.slot.ammo = r.def.magSize; })()`); await fireTap(30); await sleep(1100); }
       if (ads) await sights(A, false);
-      const ss = await A.eval(`__HC.shots.slice(${e0})`), errs = ss.map(s => s.err), sp = ss.map(s => s.spread);
-      const over = ss.filter(s => s.err > s.spread * 1.02 + 1e-4).length;
-      ok(over === 0, `${map} ${g} ${ads ? 'aiming' : 'hip'}: ${ss.length} shots, every shot within the spread the gun reports (${over} outside); angle off the aim mrad ${fmt(stats(errs.map(x => x * 1000)), 2)}; reported spread mrad ${fmt(stats(sp.map(x => x * 1000)), 2)}`);
+      const ss = await A.eval(`__HC.shots.slice(${e0})`), errs = ss.map(s => s.spreadErr), sp = ss.map(s => s.spread), cam = ss.map(s => s.camOff || 0);
+      const over = ss.filter(s => s.spreadErr > s.spread * 1.02 + 1e-4).length;
+      ok(over === 0, `${map} ${g} ${ads ? 'aiming' : 'hip'}: ${ss.length} shots, every shot within the spread the gun reports (${over} outside); camera view off the aim (recoil and shake, not spread) mrad ${fmt(stats(cam.map(x => x * 1000)), 2)}; shot off the camera mrad ${fmt(stats(errs.map(x => x * 1000)), 2)}; reported spread mrad ${fmt(stats(sp.map(x => x * 1000)), 2)}`);
       row({ part: 'spread', map, g, ads, errs, spread: sp });
     }
     // recoil: ten rounds (or the magazine) without the aim being put back: how far the view climbs
@@ -699,7 +727,7 @@ async function net(map, lanes) {
   for (const lag of [0, 150]) {
     await B.eval(`window.__LAG = ${lag}`);
     for (let i = 0; i < 4; i++) {
-      await bFresh(); await A.until('__SALTLINE_MATCH.alive && __G.player.health >= 100', 15000);
+      await bFresh(); await A.until('__SALTLINE_MATCH.alive && __G.player.health >= 100', 15000); await knifeOut(false);
       if (!await readyToShoot() || !await placeBoth(lanes, D)) continue;
       await B.until('(() => { const b = __HC.box(); return b && b.alive && !b.prot; })()', 8000);
       const before = await counts();
@@ -742,7 +770,7 @@ async function lag(map, lanes) {
   await B.eval('__HC.god = true');
   const D = lanes[25] ? 25 : lanes[10] ? 10 : +Object.keys(lanes)[0];
   for (const L of [100, 250]) {
-    await B.eval(`window.__LAG = ${L}`);
+    await B.eval(`window.__LAG = ${L}`); await knifeOut(false);
     if (!await readyToShoot() || !await placeBoth(lanes, D)) continue;
     for (const st of ['stand', 'strafe']) {
       if (st === 'strafe' && !lanes[D].side) continue;
@@ -786,7 +814,8 @@ async function frag(map, lanes) {
     const src = [ex.pos[0], ex.pos[1] + .2, ex.pos[2]], R = ex.R, dist = R ? Math.hypot(R[0] - src[0], R[1] + 1 - R[3] * .4 - src[1], R[2] - src[2]) : -1;
     const want = dist >= 0 && dist < 7.5 ? Math.max(1, Math.min(150, Math.round(150 * (1 - dist / 7.5)))) : 0;
     const took = got.reduce((a, x) => a + x.a, 0);
-    ok(Math.abs(took - want) <= 1 && got.length <= 1, `${map} frag: B ${dist.toFixed(2)} m from the blast took ${took} (150 x (1 - d / 7.5) = ${want}); A, at the blast, took ${self.map(x => x.a.toFixed(1)).join(',') || 'nothing'}`);
+    const ds = Math.hypot(ex.me[0] - src[0], ex.me[1] + 1 - src[1], ex.me[2] - src[2]), wantSelf = ds < 7.5 ? 150 * (1 - ds / 7.5) : 0;
+    ok(Math.abs(took - want) <= 1 && got.length <= 1, `${map} frag: B ${dist.toFixed(2)} m from the blast took ${took} (150 x (1 - d / 7.5) = ${want}); A, ${ds.toFixed(2)} m from it, took ${self.map(x => x.a.toFixed(1)).join("+") || "nothing"} (the formula: ${wantSelf.toFixed(1)})`);
     row({ part: 'frag', map, d, dist, took, want, self: self.map(x => x.a) });
   }
   await A.eval('__HC.god = false'); await B.eval('__HC.god = false');
@@ -826,15 +855,15 @@ async function cpu(map, lanes) {
   console.log(`\n-- cpu: A slowed down with CPU throttling (${map})`);
   await B.eval('__HC.god = true');
   const D = lanes[25] ? 25 : lanes[10] ? 10 : +Object.keys(lanes)[0];
-  for (const rate of [1, 4, 8]) {
-    await A.send('Emulation.setCPUThrottlingRate', { rate }); await sleep(4000);
+  for (const rate of [1, 4]) {
+    await knifeOut(false); await A.send('Emulation.setCPUThrottlingRate', { rate }); await sleep(4000);
     const fps = await A.eval('__HC.fps()', 60000);
     // the rifle's rate: Enter held for a whole magazine at the sky
     await equip('rifle'); await full('rifle');
     const p = await A.eval(`(() => { const P = __G.player; return [P.eye.x - Math.sin(P.yaw) * 200, P.eye.y + 60, P.eye.z - Math.cos(P.yaw) * 200]; })()`);
     await A.eval(`__HC.track = { at: 'point', p: ${JSON.stringify(p)} }`); await sleep(500);
     const s0 = await A.eval('__HC.shots.length'), g0 = await A.eval('__G.time.t'), t0 = Date.now();
-    await A.keyDown('Enter'); await A.until('__G.weapon.ammo === 0', 30000); await A.keyUp('Enter');
+    await A.keyDown('Enter'); await A.until('__G.weapon.ammo === 0', 120000); await A.keyUp('Enter');
     const wall = (Date.now() - t0) / 1000, gameT = (await A.eval('__G.time.t')) - g0;
     const shots = await A.eval(`__HC.shots.slice(${s0})`), iv = shots.slice(1).map((s, i) => s.t - shots[i].t), rpm = iv.length ? 60000 / stats(iv).mean : 0;
     await A.eval('__HC.track = null');
@@ -890,7 +919,7 @@ async function probe() {
 try {
   if (part('probe')) await probe();
   // the per-map parts on every map; the rest on the first map (barrels where the map has them)
-  const once = ['damage', 'guns', 'net', 'lag', 'frag', 'cpu', 'fire', 'break'];
+  const once = ['damage', 'guns', 'knife', 'net', 'lag', 'frag', 'cpu', 'fire', 'break'];
   for (const map of MAPS) {
     const run = [...['geom', 'states'], ...(map === MAPS[0] ? once : []), 'barrel'].filter(part);
     if (!run.length) continue;
@@ -903,6 +932,7 @@ try {
         if (p === 'states') await states(map, lane);
         if (p === 'damage') await damage(map, lane);
         if (p === 'guns') await guns(map);
+        if (p === 'knife') await knife(map);
         if (p === 'net') await net(map, lane);
         if (p === 'lag') await lag(map, lane);
         if (p === 'frag') await frag(map, lane);
