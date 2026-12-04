@@ -353,10 +353,12 @@
   function remote(R_, dt) {
     const vt = R_.pr && R_.pr.vt;
     if (!Array.isArray(vt) || vt.length < 8) return null;
-    if (R_.vSeq === undefined) { R_.vSeq = vt[0]; R_.vT = 99; }   // a vault from before we saw this player is not shown
-    else if (vt[0] !== R_.vSeq) { R_.vSeq = vt[0]; R_.vT = 0; }
-    R_.vT += dt;
-    const dur = +vt[6] || 0.6, t = R_.vT / dur;
+    // vaultSeq and vaultT are this file's own: the game keeps a number of its own under vSeq (the radio lines it once
+    // read), set to 0 for every player it meets, so under that name the first vault seen was never "from before"
+    if (R_.vaultSeq === undefined) { R_.vaultSeq = vt[0]; R_.vaultT = 99; }   // a vault from before we saw this player is not shown
+    else if (vt[0] !== R_.vaultSeq) { R_.vaultSeq = vt[0]; R_.vaultT = 0; }
+    R_.vaultT += dt;
+    const dur = +vt[6] || 0.6, t = R_.vaultT / dur;
     if (!(t < 1.12)) return null;
     const climb = vt[7] === 1, o = { climb, hA: vt.length > 9 ? +vt[8] : null, hB: vt.length > 9 ? +vt[9] : null }, tc = Math.min(1, t), a0 = (o.hA != null ? o.hA : 0.2) * 0.7;
     if (!R_.vL) { const V = R_.pos.constructor; R_.vL = new V(); R_.vR = new V(); }
