@@ -1172,6 +1172,8 @@ void main(){
     const shadow = fitShadows(G), sky = await makeSky(G);
     G.mats.uniforms.wet.value = 0;                                 // a dry morning
     { const emit = G.events.emit; G.events.emit = function (name, data) { if (name === 'thunder') return; return emit.call(this, name, data); }; }      // and no thunder out of a clear sky
+    // volSigma and volFarHaze here change nothing: the game copies them into its haze when the renderer starts, before any map is
+    // built, so Alpine has always had the harbour's haze. They are left as they are (taking effect would change the look he has seen)
     if (G.render.tune) Object.assign(G.render.tune, { aoIntensity: 1.5, aoRadius: 1.0, volSunScale: 0.5, volSigma: 0.0008, volFarHaze: 0.1, flare: 0.07, bloom: 0.05, key: 0.25, maxExposure: 2.6 });
     // the light the meadows and pale walls throw back into the shade, and the same for the gun in the hands
     const hemi = new T.HemisphereLight(new T.Color(0.8, 0.86, 1.0), new T.Color(0.6, 0.52, 0.3), 0.9), back = new T.DirectionalLight(new T.Color(1.0, 0.95, 0.85), 0.5);
