@@ -202,11 +202,13 @@ float mn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); 
       uD: { value: new T.Vector4(metres, col, nrm, sand) }, uD2: { value: new T.Vector4(rough[0], rough[1], soft, occ) }, ...roofU,
       uFar: { value: new T.Vector4(0, 1e6, 2e6, 0) }, uFarCol: { value: new T.Color(0.3, 0.24, 0.16) } };
     mat.onBeforeCompile = sh => {
+      /* A new export of the game may move a line these hook onto: then the material keeps the game's own shader (the model's
+         pictures without the sharp second layer) and the console says which line, once. It used to throw on every frame. */
+      const missing = ['#include <project_vertex>'].filter(w => sh.vertexShader.split(w).length !== 2).concat(['#include <map_fragment>', '#include <roughnessmap_fragment>', '#include <normal_fragment_maps>', '#include <aomap_fragment>'].filter(w => sh.fragmentShader.split(w).length !== 2));
+      if (missing.length) { if (!detailed.warned) { detailed.warned = true; console.warn('[maram] the material shader lines ' + missing.join(', ') + ' moved; the town is drawn without its detail layer'); } return; }
       Object.assign(sh.uniforms, uniforms);
-      const need = (src, what) => { if (!src.includes(what)) throw new Error('[maram] the material shader has no ' + what); return src; };
-      sh.vertexShader = 'varying vec3 vMwPos, vMwNrm;\n' + need(sh.vertexShader, '#include <project_vertex>').replace('#include <project_vertex>', '#include <project_vertex>\n  vMwPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vMwNrm = normalize(mat3(modelMatrix) * objectNormal);');
+      sh.vertexShader = 'varying vec3 vMwPos, vMwNrm;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vMwPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vMwNrm = normalize(mat3(modelMatrix) * objectNormal);');
       let f = sh.fragmentShader;
-      for (const w of ['#include <map_fragment>', '#include <roughnessmap_fragment>', '#include <normal_fragment_maps>', '#include <aomap_fragment>']) need(f, w);
       f = f.replace('#include <map_fragment>', DETAIL_MAP).replace('#include <aomap_fragment>', DETAIL_AMBIENT)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(mix(uD2.x, uD2.y, mArh.g), 0.96, mSand);')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + DETAIL_NORMAL);
@@ -549,11 +551,12 @@ void main(){
      the light still does. The audio is made after the level, so this is put in place from the first frame's update. */
   function outdoorSound(G, box) {
     const au = G.audio; if (!au || !au.update || au._airHidden) return;
-    const up = au.update; au._airHidden = true;
+    const up = au.update; au._airHidden = true; let was = null, wasN = -1, rest = [];
     au.update = function (dt) {
       const lv = G.level, all = lv && lv.interiorBoxes;
       if (!Array.isArray(all) || !all.includes(box)) return up.call(this, dt);
-      const rest = all.filter(b => b !== box); lv.interiorBoxes = rest;
+      if (all !== was || all.length !== wasN) { was = all; wasN = all.length; rest = all.filter(b => b !== box); }      // made again only when the list changes, not every frame
+      lv.interiorBoxes = rest;
       if (!rest.length && au.setInterior) au.setInterior(0);      // an empty list leaves the sound's last answer standing
       try { return up.call(this, dt); } finally { lv.interiorBoxes = all; }
     };

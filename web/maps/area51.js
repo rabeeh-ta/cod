@@ -33,6 +33,14 @@
   function hash(i, j = 0, k = 0) { let h = (Math.imul(i | 0, 374761393) + Math.imul(j | 0, 668265263) + Math.imul(k | 0, 2147483647)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
   function noise2(x, z) { const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz); return lerp(lerp(hash(xi, zi), hash(xi + 1, zi), u), lerp(hash(xi, zi + 1), hash(xi + 1, zi + 1), u), v); }
   const fbm2 = (x, z, o = 4) => { let s = 0, a = 0.5, n = 0; for (let i = 0; i < o; i++) { s += a * noise2(x, z); n += a; x *= 2.03; z *= 2.03; a *= 0.5; } return s / n; };
+  /* A line added to one of the game's shaders after its anchor. A new export of the game may move or rename the anchor: then the
+     shader is left as the game's and the console says what is missing, once, instead of the line silently not being there. */
+  const warned = new Set();
+  function after(src, anchor, add, what) {
+    if (src.split(anchor).length === 2) return src.replace(anchor, anchor + add);
+    if (!warned.has(what)) { warned.add(what); console.warn('[area51] ' + what + ': the shader line "' + anchor + '" moved; drawn without it'); }
+    return src;
+  }
 
   /* ------------------------------------------------------------------ the plan, in metres
      x runs west to east, z north to south; the gate is on the west side. Measured from Irfan's picture from above
@@ -178,7 +186,7 @@
     /* Sunlight through cloth and leaves (High and Ultra): with the sun behind a sail, a canvas or a leaf, it glows with the light coming
        through, most when the sun is straight behind it, less where it is edge-on to the sun */
     mats.backlit = (m, k = 0.55) => { const ob = m.onBeforeCompile, own0 = ob && ob !== T.Material.prototype.onBeforeCompile, pk = m.customProgramCacheKey && m.customProgramCacheKey !== T.Material.prototype.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null;
-      m.onBeforeCompile = (sh, r) => { if (own0) ob.call(m, sh, r); const E = '#include <lights_fragment_end>'; if (sh.fragmentShader.split(E).length !== 2) return; sh.uniforms.uA51Q = mats.q;
+      m.onBeforeCompile = (sh, r) => { if (own0) ob.call(m, sh, r); const E = '#include <lights_fragment_end>'; if (sh.fragmentShader.split(E).length !== 2) { after(sh.fragmentShader, E, '', 'sunlight through cloth and leaves'); return; } sh.uniforms.uA51Q = mats.q;
         sh.fragmentShader = 'uniform float uA51Q;\n' + sh.fragmentShader.replace(E, E + `
   #if NUM_DIR_LIGHTS > 0
   if (uA51Q > 1.5) { vec3 blL = directionalLights[0].direction; float blB = pow(max(dot(-geometryViewDir, blL), 0.0), 3.0) * (0.55 + 0.45 * (1.0 - abs(dot(geometryNormal, blL))));
@@ -381,9 +389,9 @@
     // wind: cloth carries its sway in its uv (x how free, y a phase); the net works it out from where it is
     mats.wind = { value: 0 };
     plain('wcloth', 0xffffff, 0.95, 0, { side: T.DoubleSide });
-    mats.wcloth.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    mats.wcloth.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', `
   { float w = uv.x, ph = uv.y; transformed.y += w * (0.05 * sin(uTime * 2.1 + ph + position.x * 0.7) + 0.022 * sin(uTime * 4.7 + ph * 2.3 + position.z * 1.1));
-    transformed.xz += w * 0.02 * vec2(sin(uTime * 1.7 + ph), cos(uTime * 1.3 + ph * 1.7)); }`); };
+    transformed.xz += w * 0.02 * vec2(sin(uTime * 1.7 + ph), cos(uTime * 1.3 + ph * 1.7)); }`, 'the canvas moving in the wind'); };
     mats.wcloth.customProgramCacheKey = () => 'a51-wcloth';
 
     plain('acacia', 0xffffff, 0.8, 0, { side: T.DoubleSide, alphaTest: 0.5, map: canvasTex(256, 256, (g) => { const r = rng(808);
@@ -394,10 +402,10 @@
       for (const col of ['#a98a56', '#5a4c36', '#dcc691']) for (let k = 0; k < 34; k++) { const x = r() * 512, y = r() * 512, rad = [...Array(9)].map(() => 18 + r() * 40); g.fillStyle = col;
         for (const ox of [-512, 0, 512]) for (const oy of [-512, 0, 512]) { if (x + ox < -60 || x + ox > 572 || y + oy < -60 || y + oy > 572) continue; g.beginPath(); rad.forEach((d, j) => { const a = j / 9 * TAU; g.lineTo(x + ox + Math.cos(a) * d, y + oy + Math.sin(a) * d); }); g.fill(); } }
       g.globalCompositeOperation = 'destination-out'; for (let k = 0; k < 1500; k++) { const x = r() * 512, y = r() * 512, a = 3 + r() * 7, b = 2 + r() * 4, rot = r() * TAU; for (const ox of [-512, 0, 512]) for (const oy of [-512, 0, 512]) { if (x + ox < -12 || x + ox > 524 || y + oy < -12 || y + oy > 524) continue; g.beginPath(); g.ellipse(x + ox, y + oy, a, b, rot, 0, TAU); g.fill(); } } }, true) });
-    { const n0 = mats.net; n0.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    { const n0 = mats.net; n0.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', `
   { vec2 q = clamp((position.xz - vec2(32.4, -32.4)) / vec2(7.4, 7.2), 0.0, 1.0); float top = sin(3.14159 * q.x) * sin(3.14159 * q.y) * step(3.37, position.y), hang = clamp((3.42 - position.y) / 0.5, 0.0, 1.0);
     transformed.y += top * (0.06 * sin(uTime * 1.6 + position.x * 0.8 + position.z * 0.5) + 0.02 * sin(uTime * 3.9 + position.x * 2.0));
-    transformed.xz += hang * 0.09 * vec2(sin(uTime * 2.2 + position.x * 1.3 + position.z), cos(uTime * 1.9 + position.z * 1.1)); }`); }; n0.customProgramCacheKey = () => 'a51-net'; }
+    transformed.xz += hang * 0.09 * vec2(sin(uTime * 2.2 + position.x * 1.3 + position.z), cos(uTime * 1.9 + position.z * 1.1)); }`, 'the camo net moving in the wind'); }; n0.customProgramCacheKey = () => 'a51-net'; }
     if (mats.acacia) mats.backlit(mats.acacia, 0.5);            // the acacias' leaf sprays glow with the sun behind them (High, Ultra)
     return mats;
   }
@@ -1993,7 +2001,7 @@
   function sway(mat, key) {
     const time = { value: 0 };
     mat.onBeforeCompile = sh => { sh.uniforms.uTime = time;
-      sh.vertexShader = 'attribute float aSway; uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  { float ph = position.x * 0.9 + position.z * 1.3; transformed.x += aSway * (sin(uTime * 1.5 + ph) * 0.05 + sin(uTime * 3.3 + ph * 2.3) * 0.02); transformed.z += aSway * cos(uTime * 1.2 + ph * 1.7) * 0.04; }'); };
+      sh.vertexShader = 'attribute float aSway; uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', '\n  { float ph = position.x * 0.9 + position.z * 1.3; transformed.x += aSway * (sin(uTime * 1.5 + ph) * 0.05 + sin(uTime * 3.3 + ph * 2.3) * 0.02); transformed.z += aSway * cos(uTime * 1.2 + ph * 1.7) * 0.04; }', 'the scrub moving in the wind'); };
     mat.customProgramCacheKey = () => key;
     return time;
   }
@@ -2290,10 +2298,10 @@ void main(){
     for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI, dx = Math.cos(a) * 0.5, dz = Math.sin(a) * 0.5, b = tp.length / 3; tp.push(-dx, 0, -dz, dx, 0, dz, dx, 1, dz, -dx, 1, -dz); tu.push(0, 0, 1, 0, 1, 1, 0, 1); tn.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0); ti.push(b, b + 1, b + 2, b, b + 2, b + 3); }
     tg.setAttribute('position', new T.Float32BufferAttribute(tp, 3)); tg.setAttribute('uv', new T.Float32BufferAttribute(tu, 2)); tg.setAttribute('normal', new T.Float32BufferAttribute(tn, 3)); tg.setIndex(ti);
     const tm = mats.backlit(new T.MeshStandardMaterial({ map: gt, alphaTest: 0.5, side: T.DoubleSide, roughness: 0.95, metalness: 0 }), 0.5); tm.name = 'a51_grass';
-    { const ob = tm.onBeforeCompile; tm.onBeforeCompile = (sh, rr) => { ob(sh, rr); sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    { const ob = tm.onBeforeCompile; tm.onBeforeCompile = (sh, rr) => { ob(sh, rr); sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', `
   #ifdef USE_INSTANCING
   { vec2 gp = instanceMatrix[3].xz; float gw = uv.y * uv.y; transformed.x += sin(uTime * 1.8 + gp.x * 0.7 + gp.y * 0.4) * 0.07 * gw; transformed.z += cos(uTime * 1.3 + gp.y * 0.6) * 0.05 * gw; }
-  #endif`); }; }
+  #endif`, 'the dry grass moving in the wind'); }; }
     const tufts = new T.InstancedMesh(tg, tm, U.length);
     U.forEach(([x, z, h], i) => { E.set(0, r() * TAU, 0); Q.setFromEuler(E); SC.set(h * (0.9 + 0.4 * r()), h, h * (0.9 + 0.4 * r())); P.set(x, 0, z); M.compose(P, Q, SC); tufts.setMatrixAt(i, M); const g = 0.8 + 0.3 * r(); C.setRGB(g, g * 0.97, g * 0.9); tufts.setColorAt(i, C); });
     tufts.name = 'a51:grass'; tufts.receiveShadow = true; tufts.castShadow = false; tufts.frustumCulled = false; root.add(tufts);
@@ -2308,16 +2316,18 @@ void main(){
      The audio is made after the level, so this is put in place from the first frame's update. */
   function outdoorSound(G, box) {
     const au = G.audio; if (!au || !au.update || au._airHidden) return;
-    const up = au.update; au._airHidden = true;
+    const up = au.update; au._airHidden = true; let was = null, wasN = -1, rest = [];
     au.update = function (dt) {
       const lv = G.level, all = lv && lv.interiorBoxes;
       if (!Array.isArray(all) || !all.includes(box)) return up.call(this, dt);
-      const rest = all.filter(b => b !== box); lv.interiorBoxes = rest;
+      if (all !== was || all.length !== wasN) { was = all; wasN = all.length; rest = all.filter(b => b !== box); }      // made again only when the list changes, not every frame
+      lv.interiorBoxes = rest;
       if (!rest.length && au.setInterior) au.setInterior(0);      // an empty list leaves the sound's last answer standing
       try { return up.call(this, dt); } finally { lv.interiorBoxes = all; }
     };
   }
 
+  const cellKey = (i, j) => (i + 512) * 1024 + (j + 512);      // a 2 m square of the covered places as one number (a string made 81 of them a frame)
   function makeAir(G) {
     const T = G.THREE, tune = G.render.tune, thick = tune && Object.keys(tune).find(k => k.startsWith('volInterior'));
     const box = { min: new T.Vector3(WORLD.x0 - 6, -1, WORLD.z0 - 6), max: new T.Vector3(WORLD.x1 + 6, 40, WORLD.z1 + 6) };
@@ -2325,7 +2335,7 @@ void main(){
     return { box, near: 0, cells: null, update(eye) {        // how close the eye is to a covered place: the motes thicken there
       const c = this.cells; if (!c) return 0; let bd = 9;
       const gx = Math.floor(eye.x / 2), gz = Math.floor(eye.z / 2);
-      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) if (c.has((gx + i) + ',' + (gz + j))) bd = Math.min(bd, Math.max(0, Math.hypot(i, j) * 2 - 1.4));
+      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) if (c.has(cellKey(gx + i, gz + j))) bd = Math.min(bd, Math.max(0, Math.hypot(i, j) * 2 - 1.4));
       return (this.near = bd === 0 ? 1 : Math.max(0.3, 1 - bd / 8)); } };
   }
   /* Motes: grains in the air round the eye, drawn only where the sun reaches them (each looks up the sun's shadow map, as
@@ -2407,9 +2417,9 @@ void main(){
     for (let x = WORLD.x0 + C / 2; x < WORLD.x1; x += C) for (let z = WORLD.z0 + C / 2; z < WORLD.z1; z += C) {
       if (!ph.nav.isWalkable(x, z)) continue;
       const y = ph.groundHeight(x, z, 2.5);
-      if (underNet(x, z)) { cells.add(Math.floor(x / 2) + ',' + Math.floor(z / 2)); if ((Math.round(x / C) + Math.round(z / C)) % 2 === 0 && lit(x, y + 0.05, z)) rays.push([x, y, z, Math.max(0.5, 3.4 - y) / Math.max(sd.y, 0.2), 0.45]); continue; }
+      if (underNet(x, z)) { cells.add(cellKey(Math.floor(x / 2), Math.floor(z / 2))); if ((Math.round(x / C) + Math.round(z / C)) % 2 === 0 && lit(x, y + 0.05, z)) rays.push([x, y, z, Math.max(0.5, 3.4 - y) / Math.max(sd.y, 0.2), 0.45]); continue; }
       o.set(x, y + 0.2, z); const h = ph.raycast(o, up, 7);
-      if (h && h.dist > 1.7 && h.dist < 6.8) cells.add(Math.floor(x / 2) + ',' + Math.floor(z / 2));       // under a roof: the motes thicken there, but no beam is drawn (an open-sided roof at noon throws none: they stood out as white plumes)
+      if (h && h.dist > 1.7 && h.dist < 6.8) cells.add(cellKey(Math.floor(x / 2), Math.floor(z / 2)));       // under a roof: the motes thicken there, but no beam is drawn (an open-sided roof at noon throws none: they stood out as white plumes)
     }
     air.cells = cells;
     const n = rays.length, P = new Float32Array(n * 12), side = new Float32Array(n * 4), along = new Float32Array(n * 4), seed = new Float32Array(n * 4), kk = new Float32Array(n * 4), idx = [], r = rng(31);
@@ -2566,7 +2576,7 @@ void main(){
     m.name = 'a51_puddle'; const fade = { value: 0 }, nearU = { value: 16 }, fr = new T.Frustum(), pm = new T.Matrix4(), sph = new T.Sphere(); let last = performance.now(); const black = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true;
     m.onBeforeCompile = sh => { const gu = (G.ground && G.ground.uniforms) || {};
       sh.uniforms.uRefl = gu.uRefl || { value: black }; sh.uniforms.uReflOn = gu.uReflOn || { value: 0 }; sh.uniforms.uReflMatrix = gu.uReflMatrix || { value: new T.Matrix4() }; sh.uniforms.uReflLod = gu.uReflLod || { value: 0 }; sh.uniforms.uPT = mats.wind; sh.uniforms.uPM = fade; sh.uniforms.uPN = nearU;
-      sh.vertexShader = 'varying vec3 vPW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.vertexShader = 'varying vec3 vPW;\n' + after(sh.vertexShader, '#include <begin_vertex>', '\n  vPW = (modelMatrix * vec4(transformed, 1.0)).xyz;', 'the puddles\' place in the world');
       const f = sh.fragmentShader, A = '#include <lights_fragment_maps>', B = '#include <lights_fragment_end>';
       const CF = '#include <color_fragment>';
       if (f.split(A).length !== 2 || f.split(B).length !== 2 || f.split(CF).length !== 2) { console.warn('[area51] the puddle shader anchors moved; the puddles mirror the sky only'); return; }
@@ -2696,12 +2706,20 @@ void main(){
     const spawns = built.spawns.filter(([x, z]) => { const ok = G.physics.nav.isWalkable(x, z); if (!ok) console.warn('[area51] spawn dropped, not on open ground:', x, z); return ok; });
     // in a tight corner the game's push out of walls can fail; a player whose middle is inside a box goes back to where they last stood
     const safe = new T.Vector3(); safe.ok = false; let rescues = 0;
+    /* The boxes by 4 m square, so the check looks at the few round the player instead of all 3,400 every other frame. Made again
+       whenever the list changes length (the game adds the drums' boxes after the level, and takes one away when a drum goes off). */
+    let gridOf = -1; const GC = 4, grid = new Map(), gkey = (i, j) => (i + 512) * 1024 + (j + 512);
+    const regrid = () => { grid.clear(); gridOf = G.physics.boxes.length;
+      for (const b of G.physics.boxes) { if (b.bulletOnly) continue;
+        for (let i = Math.floor(b.min.x / GC); i <= Math.floor(b.max.x / GC); i++) for (let j = Math.floor(b.min.z / GC); j <= Math.floor(b.max.z / GC); j++) { const k = gkey(i, j); const l = grid.get(k); if (l) l.push(b); else grid.set(k, [b]); } } };
     const guard = () => { const P = G.player; if (!P || !P.alive || !P.pos) return; const p = P.pos, y = p.y + 0.5;
-      if (G.physics.boxes.some(b => !b.bulletOnly && p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z && y > b.min.y && y < b.max.y)) { if (safe.ok) { p.copy(safe); P.vel.set(0, 0, 0); rescues++; } }
+      if (G.physics.boxes.length !== gridOf) regrid();
+      const near = grid.get(gkey(Math.floor(p.x / GC), Math.floor(p.z / GC)));
+      if (near && near.some(b => p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z && y > b.min.y && y < b.max.y)) { if (safe.ok) { p.copy(safe); P.vel.set(0, 0, 0); rescues++; } }
       else if (P.onGround) { safe.copy(p); safe.ok = true; } };
     const ENV = 0.45, hold = () => { if (G.scene.environmentIntensity !== ENV) G.scene.environmentIntensity = ENV; };
     hold(); { let n = 0; const tick = () => { hold(); if (++n < 600) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
-    let fill = 1.1, frame = 0, clock = 0, anisoSet = false; const fwd = new T.Vector3();
+    let fill = 1.1, frame = 0, clock = 0, anisoSet = false; const fwd = new T.Vector3(), QN = { low: 0, medium: 1, high: 2, ultra: 3 };
     return {
       root, name: 'Area 51',
       playerStart: { pos: new T.Vector3(-57, 0, 12), yaw: -Math.PI / 2 },
@@ -2721,7 +2739,7 @@ void main(){
       stats: { ...meshes, scrub: plants.tris, models: vehicles, shadow, sky, walkable, spawns: spawns.length, puddles: built.puddles.length, clutter: [clutter.stones, clutter.tufts], boxes: G.physics.boxes.length, beams: beams.count, get motes() { return motes.count; }, get rescues() { return rescues; } },
       groundSurfaceAt: () => 'dirt',
       update(dt) {
-        { const qn = { low: 0, medium: 1, high: 2, ultra: 3 }[(G.quality && G.quality.name) || 'high'] ?? 2; if (qn !== mats.q.value || !anisoSet) { mats.q.value = qn; anisoSet = true;
+        { const qn = QN[(G.quality && G.quality.name) || 'high'] ?? 2; if (qn !== mats.q.value || !anisoSet) { mats.q.value = qn; anisoSet = true;
           const most = G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1;       // Ultra: every texture filtered at the card's most (16), sharp to the horizon; below Ultra each keeps what it was given
           for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture) continue; if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
             const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } }
