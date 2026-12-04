@@ -239,7 +239,11 @@
       },
       peers: list,
       connected: () => open && joined,
-      leave() { dead = true; clearInterval(pingT); try { ws && ws.close(1000, 'leave'); } catch { /* fine */ } return Promise.resolve(); },
+      leave() {
+        dead = true; clearInterval(pingT); try { ws && ws.close(1000, 'leave'); } catch { /* fine */ }
+        for (const p of peers.keys()) hooks.onLeave(p); // the voice connections go with it
+        return Promise.resolve();
+      },
       // for voice
       sig(to, d) { sendRaw({ t: 'sig', to, d }); },
       // a private room's map: everyone in the room moves to it (the server answers everyone with {t:'map'})
@@ -1451,7 +1455,7 @@
     async function solo() {
       if (busy) return;
       if (mapId() !== 'terminal') { setBusy(true); status('Loading Saltline Terminal…', 'busy'); visit('terminal', '/?play=solo'); return; } // the mission is set in the harbour
-      if (session.kind === 'public' || session.kind === 'private') { location.assign('/?play=solo'); return; }
+      if (session.kind === 'public' || session.kind === 'private' || session.kind === 'dead') { location.assign('/?play=solo'); return; } // (a room this page left: start clean)
       if (!session.kind) { session.kind = 'solo'; resolveRoom(null); }
       setBusy(true);
       await press('.mp-lobby [data-mp="solo"]', 30000); // the game's solo title: difficulty, settings, Deploy
@@ -1514,6 +1518,27 @@
       if (!g || !g.events || typeof g.events.on !== 'function') { setTimeout(hook, 200); return; }
       g.events.on('game:state', e => { if (e && e.state === 'title' && (session.kind === 'public' || session.kind === 'private') && !joining && !inSettings) { resume.clear(); showGate(); } });
       setInterval(() => { if (gameState() === 'playing' || gameState() === 'paused') resume.touch(); }, 5000);   // still in the match: keep the way back fresh
+    })();
+
+    // A tab of an open match that sits on the menus holds a place in that match for as long as it stays open, and quick
+    // play sends nobody else there. After three minutes on the menus without a key or a tap, or one minute there with the
+    // tab out of sight, it leaves the room; the next Find match starts over (the game connects once per page). A
+    // private room is never left this way: its lobby is where friends wait for each other.
+    (() => {
+      const IDLE_MS = 180000, HIDDEN_MS = 60000;
+      let input = Date.now(), hiddenAt = document.hidden ? Date.now() : 0;
+      for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { input = Date.now(); }, true);
+      document.addEventListener('visibilitychange', () => { hiddenAt = document.hidden ? Date.now() : 0; if (!document.hidden) input = Date.now(); });
+      setInterval(() => {
+        const now = Date.now();
+        if (session.kind !== 'public' || !room || joining || inSettings || gameState() !== 'title') { input = Math.max(input, now - 1000); return; } // (time in a match does not count)
+        if (!(now - input > IDLE_MS || (hiddenAt && now - hiddenAt > HIDDEN_MS))) return;
+        try { voiceMic.stop(); } catch { /* fine */ }
+        room.leave();
+        session.kind = 'dead'; session.code = ''; resume.clear();
+        document.documentElement.classList.remove('net-public');
+        if (screen === 'team') show('quick');
+      }, 1000);
     })();
 
     // /api/online -> { online, dm: {players, matches}, rooms: {players, rooms} }, or null when the server can't be reached
