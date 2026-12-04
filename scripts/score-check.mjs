@@ -93,6 +93,52 @@ function ghost(code, peer, uid) {
 }
 const seq = () => Date.now() + Math.floor(Math.random() * 100);
 
+/* ================================================================ a new round forgets the players who left
+   Team deathmatch keeps the kills of a player who left as a row of their own, and every page passes that list on (bk)
+   so a player who joins later sees it too. At the turn of a round each page empties its list, but a page used to say it
+   was in the new round (its lobby line) a frame before it sent its emptied list, and a page already in the new round
+   took last round's list from it in between: the player who had left kept their kills all round (Irfan, 4 Dec 2026).
+   The scripted player P is such a page: in the new round by its lobby line, last round's list still in its state. */
+async function leftPlayers(pub) {
+  console.log(`\nA new round forgets the players who left (${pub ? 'public' : 'private'} Team deathmatch)`);
+  const code = (await (await fetch(base + (pub ? '/api/quick' : '/api/rooms'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'tdm' }) })).json()).code;
+  ok(await open(code), `the game loads in room ${code}`);
+  ok(await joinTeam(0), 'the tab joins Red');
+  await sleep(1500);
+  const round = () => tab('window.__SALTLINE_MATCH.round'), teams = () => tab('JSON.stringify(window.__net.room().mine().ts)');
+  const rows = () => tab(`(async () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'Tab', bubbles: true })); await new Promise(r => setTimeout(r, 700)); const t = document.querySelector('.mp-board').innerText; dispatchEvent(new KeyboardEvent('keyup', { code: 'Tab', bubbles: true })); return t; })()`);
+  const r0 = await round(), tag = pub ? 'p' : 'q';
+  const base0 = { m: 'tdm', tm: 1, p: [20, 0, 4], r: [0, 0], st: 1, hp: 100, w: 0, d: 0, sh: null, h: [], dl: [], bx: [], g: [] };
+  // L makes three kills for Blue and goes back to the menus
+  const L = ghost(code, 'ghost' + tag + 'l001', 'ghost-uid-L' + tag); await L.ready; await L.hello();
+  L.send({ ...base0, n: 'Leaver', k: 3, d: 1, rd: r0, uid: 'ghost-uid-L' + tag, ld: 'lL' + tag, kt: [[0, 0], [3, 1]] }, true);
+  await until(`[...window.__SALTLINE_MATCH.players()].some(R => R.peer === ${JSON.stringify(L.peer)})`, 45000);   // the tab may be busy preparing graphics for a while
+  await until(`(JSON.parse(JSON.stringify(window.__net.room().mine().ts || [0, 0]))[1]) === 3`, 25000);
+  L.send({ p: null, r: null, st: null, hp: null, w: null, sh: null, h: null, dl: null, bx: null, bk: null, g: null }); L.send({ m: '', tm: -1, k: 0, d: 0, ts: null });
+  await sleep(2500);
+  const b0 = await rows();
+  ok((await teams()) === '[0,3]' && /Leaver \(left\)/i.test(b0), `in the round they were made, the leaver's kills stay with Blue as "Leaver (left)" (${await teams()})` + (/Leaver \(left\)/i.test(b0) ? '' : ': ' + String(b0).replace(/\s+/g, ' ')));
+  // P, still in this round, passes the list on (as every page does)
+  const P = ghost(code, 'ghost' + tag + 'p001', 'ghost-uid-P' + tag); await P.ready; await P.hello();
+  const row = [L.peer, 1, 3, 'ghost-uid-L' + tag, 'Leaver', 1];
+  P.send({ ...base0, n: 'Late', k: 0, rd: r0, uid: 'ghost-uid-P' + tag, ld: 'lP' + tag, kt: [[0, 0], [0, 0]], bk: [[...row, r0]] }, true);
+  await sleep(1500);
+  // the round turns for the tab; P's lobby line says the new round before its emptied list arrives
+  const r1 = await nextRound();
+  await until(`window.__SALTLINE_MATCH.round === ${r1}`, 8000); await sleep(9000);   // past the result of the last round on the board
+  ok((await teams()) === '[0,0]', `the new round starts at zero (${await teams()})`);
+  P.send({ rd: r1 }); await sleep(2500);
+  const t1 = await teams(), b1 = await rows();
+  ok(t1 === '[0,0]' && !/Leaver/i.test(b1), `last round's list, from a page a moment behind, does not bring the leaver back (${t1}${/Leaver/i.test(b1) ? ', "Leaver" on the board' : ''})`);
+  P.send({ bk: [row] }); await sleep(2500);
+  const t2 = await teams();
+  ok(t2 === '[0,0]' && !/Leaver/i.test(await rows()), `nor does a list without rounds, from an older page (${t2})`);
+  P.send({ bk: [] }); await sleep(1000);
+  for (const g of [L, P]) g.ws.close();
+}
+if (!process.env.ONLY_TDM) { await leftPlayers(false); await leftPlayers(true); }
+if (process.env.ONLY_LEFT) { ok(!errors.length, 'the page threw nothing' + (errors.length ? ':\n  ' + [...new Set(errors)].slice(0, 8).join('\n  ') : '')); console.log(failed ? `\n${failed} failed` : '\nall passed'); try { cdp.close(); } catch { /* fine */ } done(failed ? 1 : 0); await sleep(5000); }
+
 /* ================================================================ Deathmatch */
 let G = null, dl = [], deaths = 0;
 const rd = () => G.tabP.rd;

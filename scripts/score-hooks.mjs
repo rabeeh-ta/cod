@@ -21,6 +21,17 @@
 //    are still the sum of the rows under them.
 // 5. The kill feed says when a player is back: "is back" after a dropped connection, "reloaded and is back", or
 //    "joined Blue" after a change of side. Each page sends an id of its own load (ld) so a reload can be told apart.
+// 6. A new round starts at zero for the players who left, too. Every page keeps the kills of players who left (Team
+//    deathmatch, mp.bank) and sends them on (bk), so a player who joins later still sees them. A page took another
+//    page's list whenever that page's presence said it was in the same round (rd). But a presence is put together from
+//    two messages, the match state (send: the list, the counts) and the lobby line (lobbyPresence: the counts again
+//    and rd, then taken from the wall clock). At the turn of a round a page sent the lobby line first, with the new
+//    round, and its emptied list only a frame later; a page that had already started the new round took last round's
+//    list in between, and from then on sent it on to everyone else: the players who had left kept their kills on the
+//    board for the whole round. Now each kept score carries the round it was made in, a page takes and sends only
+//    those of its own round (a list without rounds, from an older page, is not taken at all), the board counts only
+//    those, the lobby line gives the round the counts belong to, and the new round's state goes out before the lobby
+//    line does.
 //
 //   import { applyScoreHooks } from './score-hooks.mjs'   (scripts/import.mjs runs it on every import)
 //   node scripts/score-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
@@ -165,6 +176,29 @@ export function applyScoreHooks(html) {
   swap(`else rows.push({ me: false, left: true, peer, id, name: (name || 'Someone') + ' (left)', k, d: d || 0, tm, alive: false, css: '#e8e4da' });`,
     `else rows.push({ me: false, left: true, peer, id, name: (name || 'Someone') + (there && (there.tm === 0 || there.tm === 1) ? ' (moved to ' + TEAMS[there.tm].name + ')' : ' (left)'), k, d: d || 0, tm, alive: false, css: '#e8e4da' });`,
     'the row of a kept score');
+
+  /* ---------------------------------------------------------------- kept scores belong to their round (6) */
+
+  // each kept score is stamped with the round it was made in (the last of its fields)
+  swap(`mp.bank[peer] = [tm, k, typeof id === 'string' ? id.slice(0, 40) : (cur && cur[2]) || '', typeof name === 'string' && name ? name.slice(0, 16) : (cur && cur[3]) || '', int(d)];`,
+    `mp.bank[peer] = [tm, k, typeof id === 'string' ? id.slice(0, 40) : (cur && cur[2]) || '', typeof name === 'string' && name ? name.slice(0, 16) : (cur && cur[3]) || '', int(d), mp.round];`, 'a kept score remembers its round');
+  // only this round's go out ([key, team, kills, id, name, deaths, round]) ...
+  swap(`bk: mp.mode === 'tdm' ? Object.keys(mp.bank).map(k => [k, ...mp.bank[k]]) : null,`,
+    `bk: mp.mode === 'tdm' ? Object.keys(mp.bank).filter(k => mp.bank[k][5] === mp.round).map(k => [k, ...mp.bank[k]]) : null,`, 'kept scores sent are this round\'s');
+  // ... only this round's come in, whatever round the sender's presence says it is in (an older page's list has no rounds) ...
+  swap(`if (Array.isArray(b) && typeof b[0] === 'string' && (b[1] === 0 || b[1] === 1)) bankPut(`,
+    `if (Array.isArray(b) && b[6] === mp.round && typeof b[0] === 'string' && (b[1] === 0 || b[1] === 1)) bankPut(`, 'kept scores taken are this round\'s');
+  // ... and only this round's are on the board and in the team scores
+  swap(`        const [tm, k, id, name, d] = mp.bank[peer];
+`, `        const [tm, k, id, name, d, rd] = mp.bank[peer];
+        if (rd !== mp.round) continue;
+`, 'kept scores counted are this round\'s');
+  // the lobby line says which round its counts are from: the match's own while in a match (it was the wall clock's,
+  // which turns before the match does)
+  swap(`n: my.name || null, rd: roundNow(), uid: net.myId };`, `n: my.name || null, rd: mp.live ? mp.round : roundNow(), uid: net.myId };`, 'the round of the lobby line');
+  // at the turn of the round the new state (zero counts, an empty list) goes out before the lobby line with the new round
+  swap(`      try { G.audio.play('objective', { gain: .8 }); } catch { /* fine */ }\n      mp.dirty = true; hudText(); lobbyPresence();\n`,
+    `      try { G.audio.play('objective', { gain: .8 }); } catch { /* fine */ }\n      mp.dirty = false; mp.sendT = SEND_DT; send(); hudText(); lobbyPresence();\n`, 'the new round goes out first');
 
   /* ---------------------------------------------------------------- Ctrl+R */
 

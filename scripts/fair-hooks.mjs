@@ -104,7 +104,7 @@ export function applyFairHooks(html) {
   swap(`if (h[1] === net.myPeer) takeHit(R, h[2], h[3], h[4]); }`, `if (h[1] === net.myPeer && fairHit(R, pr, h)) takeHit(R, h[2], h[3], h[4]); }`, 'a hit on this player');
   swap(`      const c = CAUSES[cause] ? cause : killer ? 'rifle' : 'down', mine = !!killer && killer === net.myPeer;`,
     `      const c = CAUSES[cause] ? cause : killer ? 'rifle' : 'down', mine = !!killer && killer === net.myPeer && fairKill(R, c);`, 'a kill credited to this player');
-  swap(`if (Array.isArray(b) && typeof b[0] === 'string' && (b[1] === 0 || b[1] === 1)) bankPut(`, `if (Array.isArray(b) && typeof b[0] === 'string' && (b[1] === 0 || b[1] === 1) && fairBank(R, b[0])) bankPut(`, 'a kept score from another page');
+  swap(`if (Array.isArray(b) && b[6] === mp.round && typeof b[0] === 'string' && (b[1] === 0 || b[1] === 1)) bankPut(`, `if (Array.isArray(b) && b[6] === mp.round && typeof b[0] === 'string' && (b[1] === 0 || b[1] === 1) && fairBank(R, b[0])) bankPut(`, 'a kept score from another page');
 
   /* ---------------------------------------------------------------- away */
 
