@@ -473,12 +473,13 @@
         if (!noVm.has(peer)) noVm.set(peer, performance.now());
         return performance.now() - noVm.get(peer) > 3000;
       }
+      noVm.delete(peer); // (the wait starts over if a full state without vm comes later: a reload of a page of today)
       return audible(peer) && (micOn || pr.vm === 1);
     }
     // a few times a second: make the connections that are wanted, close the ones that have not been for a while, and
     // send the mic where it may be heard
     function upkeep() {
-      if (!room || !supported) return;
+      if (!room || !supported || !room.connected()) return; // (nothing to do without the socket; after a leave the old list stays)
       const now = performance.now(), mine = room.mine() || {};
       // the mic's state goes out with this page's presence once the game has sent its own (not before: a page that sends
       // presence before the game does replaces, in the room, what it had sent before a reload)
@@ -1545,11 +1546,12 @@
     // private room is never left this way: its lobby is where friends wait for each other.
     (() => {
       const IDLE_MS = 180000, HIDDEN_MS = 60000;
-      let input = Date.now(), hiddenAt = document.hidden ? Date.now() : 0;
-      for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { input = Date.now(); }, true);
-      document.addEventListener('visibilitychange', () => { hiddenAt = document.hidden ? Date.now() : 0; if (!document.hidden) input = Date.now(); });
+      // (performance.now: Date.now follows the room's clock, and a page whose own clock is off would jump on its hello)
+      let input = performance.now(), hiddenAt = document.hidden ? performance.now() : 0;
+      for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { input = performance.now(); }, true);
+      document.addEventListener('visibilitychange', () => { hiddenAt = document.hidden ? performance.now() : 0; if (!document.hidden) input = performance.now(); });
       setInterval(() => {
-        const now = Date.now();
+        const now = performance.now();
         if (session.kind !== 'public' || !room || joining || inSettings || gameState() !== 'title') { input = Math.max(input, now - 1000); return; } // (time in a match does not count)
         if (!(now - input > IDLE_MS || (hiddenAt && now - hiddenAt > HIDDEN_MS))) return;
         try { voiceMic.stop(); } catch { /* fine */ }
