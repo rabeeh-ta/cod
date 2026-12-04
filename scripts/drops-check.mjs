@@ -184,11 +184,11 @@ async function roomRules() {
   a.raw({ t: 'drop', d: { items: [{ ...item, g: 'knife', m: 30, r: 99 }] } });
   const kn = await a.next(m => m.t === 'drops' && m.add && m.add[0].g === 'knife');
   ok(kn && kn.add[0].m === 0 && kn.add[0].r === 0, 'a knife on the ground carries no rounds');
-  // the cap
+  // the cap: one player's share of the ground is 10, their own oldest go first (the 48 for everyone together is in scripts/smoke.mjs)
   for (let k = 0; k < 20; k++) a.raw({ t: 'drop', d: { items: [item, item, item] } });
   await sleep(1500);
-  const capped = await a.list();
-  ok(capped && capped.length === 48, `at most 48 on the ground, the oldest go first (${capped && capped.length})`);
+  const capped = await a.list(), mine = capped ? capped.filter(d => d.by === a.peer).length : -1;
+  ok(capped && mine > 0 && mine <= 10 && capped.length < 48, `one player cannot fill the ground: at most 10 of theirs lie there (${mine} of ${capped && capped.length})`);
   for (const g of [a, b, late]) g.ws.close();
   // a private room's map change clears the ground
   const code2 = await newRoom('dm'); const c = ghost(code2); await c.ready; await c.hello();

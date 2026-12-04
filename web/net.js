@@ -61,12 +61,20 @@
      reloads a page in the background brings back the same player: the others carry on counting what they had seen
      from them, and the game gives back this round's kills (scripts/score-hooks.mjs). A duplicated tab copies
      sessionStorage, so before using a kept id the page asks the other tabs (BroadcastChannel) whether one already
-     has it, and takes a new id if so. Every tab answers for its own id. */
-  let peerId = null;
-  try { const kept = sessionStorage.getItem('saltline.peer'); if (kept && /^[a-z0-9]{10}$/.test(kept)) peerId = kept; } catch { /* private mode */ }
+     has it, and takes a new id if so. Every tab answers for its own id.
+     Beside the id the tab keeps a key that only it and the room know (saltline.key). Player ids are seen by everyone
+     in a room; the key is what makes the room give this id's place to this tab only (src/worker.js), so nobody else
+     can throw the player out by connecting under their id. A new id always comes with a new key. */
+  let peerId = null, peerKey = null;
+  try {
+    const kept = sessionStorage.getItem('saltline.peer'), key = sessionStorage.getItem('saltline.key');
+    if (kept && /^[a-z0-9]{10}$/.test(kept)) { peerId = kept; if (key && /^[a-z0-9]{24}$/.test(key)) peerKey = key; }
+  } catch { /* private mode */ }
   const keptPeer = !!peerId;
   if (!peerId) peerId = rnd(10);
-  const keepPeer = () => { try { sessionStorage.setItem('saltline.peer', peerId); } catch { /* this load only */ } };
+  if (!peerKey) peerKey = rnd(24);
+  const keepPeer = () => { try { sessionStorage.setItem('saltline.peer', peerId); sessionStorage.setItem('saltline.key', peerKey); } catch { /* this load only */ } };
+  const newPeer = () => { peerId = rnd(10); peerKey = rnd(24); keepPeer(); };
   keepPeer();
   const peerReady = new Promise(done => {
     let bc = null;
@@ -75,7 +83,7 @@
     bc.onmessage = e => {
       const m = e.data || {};
       if (m.q && m.q === peerId) bc.postMessage({ taken: m.q });
-      else if (t && m.taken && m.taken === peerId) { peerId = rnd(10); keepPeer(); clearTimeout(t); t = 0; done(); }
+      else if (t && m.taken && m.taken === peerId) { newPeer(); clearTimeout(t); t = 0; done(); }
     };
     if (!keptPeer) { done(); return; }
     bc.postMessage({ q: peerId });
@@ -89,6 +97,12 @@
     let me = { peer: peerId, by: uid, kind: 'viewer', presence: {}, sameTab: true };
     let ws = null, open = false, joined = false, dead = false, tries = 0, notifyT = 0, pingT = 0;
     const before = new Set(); let helloSeen = false; // the players already in the room when this page first joined it: they came first
+    // ... as this page saw it. The room says it better: it numbers the players in the order they came in (j in its hello
+    // and in every join), the same for every page, where this page's own list changed whenever it reloaded
+    const joinNo = new Map(); let myNo = 0, numbered = false;
+    let helloAt = 0; // when the room last said hello on the socket that is open now
+    let taken = false; // the room said this player id is another tab's (its close code may not reach every browser)
+    const iceWait = new Set(); // asks for voice servers waiting for the room's answer
     const sent = {}; // key -> JSON of the value last sent, so only changed keys go on the wire
     const listeners = new Set();
     // the guns on the ground (web/bag.js): the room's list and its changes, as they come. The list is also kept here, so
@@ -124,8 +138,8 @@
     function connect() {
       if (dead) return;
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const sock = new WebSocket(`${proto}//${location.host}/api/rooms/${code}/ws?peer=${peerId}&uid=${encodeURIComponent(uid)}`);
-      ws = sock;
+      const sock = new WebSocket(`${proto}//${location.host}/api/rooms/${code}/ws?peer=${peerId}&uid=${encodeURIComponent(uid)}&k=${peerKey}`);
+      ws = sock; helloAt = 0; taken = false;
       sock.onopen = () => { open = true; };
       sock.onmessage = ev => {
         if (ev.data === 'pong') return;
@@ -139,6 +153,16 @@
         if (ev.code === 4001) return fatal('full');
         if (ev.code === 4000) return fatal('bad_request');
         if (dead) return;
+        // This player id is another page's now: one that connected after this one with the same id and key (a copy of
+        // this tab that the other tabs' answer did not reach in time: 4009), or one whose key this page does not have
+        // (4003). Coming back under the same id would only throw the other out in turn, for ever. This page carries on
+        // as a new player; the voice connections, made under the old id, are made again.
+        if (ev.code === 4009 || ev.code === 4003 || taken) {
+          newPeer(); me = { ...me, peer: peerId };
+          for (const p of peers.keys()) hooks.onLeave(p);
+        }
+        // a connection that held (ten seconds past its hello) starts the waits over; one that keeps falling waits longer each time
+        if (helloAt && realNow() - helloAt > 10000) tries = 0;
         // transient drop: keep the roster, reconnect with backoff; the game shows "Reconnecting"
         setTimeout(connect, Math.min(8000, 400 * 2 ** tries++) + Math.random() * 300);
       };
@@ -147,13 +171,15 @@
     function handle(m) {
       if (m.t === 'error') { // sent right before a refusal close; act on it here rather than wait for the close
         if (m.code === 'not_found' || m.code === 'full' || m.code === 'bad_request') { fatal(m.code); try { ws.close(); } catch { /* fine */ } }
+        else if (m.code === 'taken') { taken = true; try { ws.close(); } catch { /* fine */ } } // this page carries on under a new id (onclose), without waiting for the room's close
         return;
       }
       if (m.t === 'hello') {
-        tries = 0;
+        helloAt = realNow();
         if (typeof m.now === 'number') skew = m.now - realNow(); // one-way delay (tens of ms) is close enough for round ends
-        peers.clear();
-        for (const p of m.peers || []) { peers.set(p.peer, peerOf(p.peer, p.by, p.p)); if (!helloSeen) before.add(p.peer); }
+        peers.clear(); joinNo.clear();
+        numbered = typeof m.j === 'number'; myNo = numbered ? m.j : 0;
+        for (const p of m.peers || []) { peers.set(p.peer, peerOf(p.peer, p.by, p.p)); joinNo.set(p.peer, +p.j || 0); if (!helloSeen) before.add(p.peer); }
         helloSeen = true; joined = true;
         if (Object.keys(me.presence).length) sendRaw({ t: 'p', full: true, d: me.presence }); // after a reconnect
         clearInterval(pingT); pingT = setInterval(() => { if (ws && ws.readyState === 1) ws.send('ping'); }, 20000);
@@ -164,6 +190,7 @@
       } else if (m.t === 'join') {
         // a player already on the list keeps what we know of them (an older server announced every reconnect as a join)
         peers.set(m.peer, peerOf(m.peer, m.by, peers.has(m.peer) ? peers.get(m.peer).presence : {}));
+        joinNo.set(m.peer, +m.j || 0);
         hooks.onJoin(m.peer);
         notify();
       } else if (m.t === 'leave') {
@@ -182,6 +209,8 @@
         hooks.onMap(m.map, m.peer || '', false);
       } else if (m.t === 'drops') {
         toDrops(m);
+      } else if (m.t === 'ice' && Array.isArray(m.iceServers)) {
+        for (const f of [...iceWait]) f(m);
       }
     }
 
@@ -210,7 +239,11 @@
       },
       peers: list,
       connected: () => open && joined,
-      leave() { dead = true; clearInterval(pingT); try { ws && ws.close(1000, 'leave'); } catch { /* fine */ } return Promise.resolve(); },
+      leave() {
+        dead = true; clearInterval(pingT); try { ws && ws.close(1000, 'leave'); } catch { /* fine */ }
+        for (const p of peers.keys()) hooks.onLeave(p); // the voice connections go with it
+        return Promise.resolve();
+      },
       // for voice
       sig(to, d) { sendRaw({ t: 'sig', to, d }); },
       // a private room's map: everyone in the room moves to it (the server answers everyone with {t:'map'})
@@ -220,10 +253,22 @@
       drop(items) { if (!joined) return false; sendRaw({ t: 'drop', d: { items } }); return true; },
       take(id, put) { if (!joined) return false; sendRaw({ t: 'take', d: put ? { id, put } : { id } }); return true; },
       askDrops() { if (!joined) return false; sendRaw({ t: 'drops', d: {} }); return true; },
+      // voice servers from the room ({iceServers, ttl?}); null if it does not answer (an older server: ask /api/ice)
+      askIce() {
+        if (!joined || dead) return Promise.resolve(null);
+        return new Promise(done => {
+          const f = m => { iceWait.delete(f); clearTimeout(t); done(m); };
+          const t = setTimeout(() => f(null), 4000);
+          iceWait.add(f);
+          if (iceWait.size === 1) sendRaw({ t: 'ice', d: {} });
+        });
+      },
       onDrops(fn) { dropFns.add(fn); if (joined) { const list = dropList.slice(); setTimeout(() => { if (dropFns.has(fn)) try { fn({ list, now: realNow() + skew }); } catch (e) { console.error('[net] drops', e); } }, 0); } return () => dropFns.delete(fn); },
       serverNow: () => realNow() + skew, // the room's clock, untouched by anything that moves Date.now
       get: peer => peers.get(peer),
-      earlier: peer => before.has(peer), // in the room before this page joined it (everyone agrees on who came first)
+      // in the room before this player, by the room's own numbering (everyone agrees on who came first); an older
+      // server sent no numbers, and then it is whoever was there when this page first joined
+      earlier: peer => { if (!numbered) return before.has(peer); const no = joinNo.get(peer) || 0; return no < myNo || (no === myNo && peer < peerId); },
     };
   }
 
@@ -231,11 +276,23 @@
      Every pair of players gets one RTCPeerConnection; the player with the smaller peer id makes the offer, so the two
      sides never collide. Each connection is created with an audio transceiver from the start and the mic is attached or
      detached with replaceTrack, so switching the mic on or off never needs a new offer. 10 players = 9 connections
-     each, ~30 kbps per voice: fine for audio. */
+     each, ~30 kbps per voice: fine for audio.
+     A connection shows each side the other's network address. In a private room (friends, by invite) every pair
+     connects at once, as before. In an open match (strangers) a pair connects only while one of the two has the mic on
+     (vm in the presence) and they may hear each other, and only through Cloudflare's relay when the room hands out TURN
+     credentials, so nobody's address goes to the other players. A page from before this (no vm in its presence) is
+     connected to as it always was, so voice with it keeps working. Either way the mic goes only to the players who may
+     hear it (the other side in Team play gets nothing). */
   const voice = (() => {
-    const conns = new Map(); // peer -> {pc, sender, audio, cands}
+    const conns = new Map(); // peer -> {pc, sender, audio, cands, src, gain, track, idle, t0}
     const chains = new Map(); // peer -> promise, so each peer's signalling runs in order
-    let room = null, ice = null, mic = null, micOn = false;
+    const offers = new Map(); // peer -> {sdp, cands}: an offer not answered yet, because this page does not want that connection (yet)
+    const latest = new Map(); // peer -> the last offer they sent: only that one is answered
+    const calling = new Set(); // peers an offer is being made to
+    const noVm = new Map(); // peer -> when this page first saw their presence without vm (see want)
+    const log = []; const note = (...a) => { log.push([Math.round(performance.now()), ...a]); if (log.length > 40) log.shift(); }; // the last steps, for __net.voice()
+    let room = null, pub = false, ice = null, iceUntil = 0, iceAsk = null, mic = null, micOn = false, upkeepT = 0;
+    const LINGER_MS = 20000; // a connection no longer wanted is closed after this long (a mic switched off and on again keeps it)
     const blocked = new Set(); // audio elements waiting for a user gesture before they may play
     const STUN = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
     const offerer = peer => peerId < peer;
@@ -278,13 +335,30 @@
     const unblock = () => { for (const a of blocked) { blocked.delete(a); play(a); } if (actx && actx.state === 'suspended') actx.resume().catch(() => {}); };
     addEventListener('pointerdown', unblock, true); addEventListener('keydown', unblock, true);
 
-    async function iceServers() {
-      if (ice) return ice;
-      try { const r = await fetch('/api/ice?room=' + room.code); if (r.ok) ice = (await r.json()).iceServers; } catch { /* STUN below */ }
-      return ice || STUN;
+    // the voice servers: from the room over its socket (TURN credentials come only that way), or from /api/ice (an
+    // older server). TURN credentials run out (ttl, seconds), so they are asked for again well before that
+    function iceServers() {
+      if (ice && performance.now() < iceUntil) return Promise.resolve(ice);
+      if (!iceAsk) {
+        const r = room;
+        iceAsk = (async () => {
+          let got = await r.askIce();
+          if (!got) try { const res = await fetch('/api/ice?room=' + r.code); if (res.ok) got = await res.json(); } catch { /* STUN below */ }
+          note('ice', got ? (got.ttl ? 'turn' : 'stun') : 'none');
+          if (got && Array.isArray(got.iceServers)) {
+            ice = got.iceServers;
+            iceUntil = performance.now() + (got.ttl > 0 ? got.ttl * 750 : 3600e3); // (STUN alone is asked for again hourly, in case TURN came on)
+          }
+          return ice || STUN;
+        })().finally(() => { iceAsk = null; });
+      }
+      return iceAsk;
     }
+    const hasTurn = servers => servers.some(s => [].concat(s.urls || []).some(u => /^turns?:/i.test(u)));
+    // (a step that never ends, as one on a connection closed under it can, would hold up every later one: 30 s at most)
     function queue(peer, fn) {
-      const next = (chains.get(peer) || Promise.resolve()).then(fn).catch(e => console.warn('[voice]', peer, e && e.message || e));
+      const step = () => Promise.race([fn(), sleep(30000).then(() => { throw new Error('a step timed out'); })]);
+      const next = (chains.get(peer) || Promise.resolve()).then(step).catch(e => console.warn('[voice]', peer, e && e.message || e));
       chains.set(peer, next);
       return next;
     }
@@ -297,11 +371,12 @@
     }
     function make(peer, servers) {
       close(peer);
-      const pc = new RTCPeerConnection({ iceServers: servers });
+      // open match: through the relay only, when there is one, so this page's address is never sent to the other player
+      const pc = new RTCPeerConnection({ iceServers: servers, ...(pub && hasTurn(servers) ? { iceTransportPolicy: 'relay' } : {}) });
       const audio = document.createElement('audio');
       audio.autoplay = true; audio.setAttribute('playsinline', ''); audio.hidden = true;
       document.body.appendChild(audio);
-      const c = { pc, sender: null, audio, cands: [], src: null, gain: null };
+      const c = { pc, sender: null, audio, cands: [], src: null, gain: null, track: null, idle: 0, t0: performance.now() };
       pc.onicecandidate = e => { if (e.candidate && conns.get(peer) === c) room.sig(peer, { k: 'cand', c: e.candidate.toJSON() }); };
       pc.ontrack = e => { const s = (e.streams && e.streams[0]) || new MediaStream([e.track]); audio.srcObject = s; wire(c, s); play(audio); };
       pc.onconnectionstatechange = () => {
@@ -312,36 +387,65 @@
       conns.set(peer, c);
       return c;
     }
-    async function attach(c) {
-      c.sender && await c.sender.replaceTrack(micOn && mic ? mic.getAudioTracks()[0] : null).catch(() => {});
+    // the mic goes to this connection only while the other player may hear it
+    async function attach(c, peer) {
+      if (!c.sender) return;
+      const track = micOn && mic && audible(peer) ? mic.getAudioTracks()[0] || null : null;
+      if (track === c.track) return;
+      c.track = track;
+      await c.sender.replaceTrack(track).catch(() => { c.track = undefined; }); // (tried again on the next upkeep)
     }
     async function flush(c) {
       for (const cand of c.cands.splice(0)) await c.pc.addIceCandidate(cand).catch(() => {});
     }
     function call(peer) {
+      calling.add(peer);
       return queue(peer, async () => {
         const c = make(peer, await iceServers());
         c.sender = c.pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
-        await attach(c);
+        await attach(c, peer);
         await c.pc.setLocalDescription(await c.pc.createOffer());
-        room.sig(peer, { k: 'offer', sdp: c.pc.localDescription.sdp });
-      });
+        c.n = rnd(8); // the answer to this offer names it, so a late answer to an earlier offer is not taken for it
+        room.sig(peer, { k: 'offer', sdp: c.pc.localDescription.sdp, n: c.n }); note('offer out', peer);
+      }).finally(() => calling.delete(peer));
+    }
+    // answer an offer kept for later (see onSig)
+    function answer(from) {
+      const o = offers.get(from); if (!o) return;
+      offers.delete(from);
+      calling.add(from);
+      return queue(from, async () => {
+        const servers = await iceServers();
+        if (latest.get(from) !== o) return; // a newer offer came meanwhile: that one is answered instead
+        const c = make(from, servers); // every offer comes from a fresh connection on the other side
+        c.cands.push(...o.cands);
+        await c.pc.setRemoteDescription({ type: 'offer', sdp: o.sdp });
+        const tr = c.pc.getTransceivers()[0];
+        if (tr) { tr.direction = 'sendrecv'; c.sender = tr.sender; }
+        await attach(c, from);
+        await c.pc.setLocalDescription(await c.pc.createAnswer());
+        room.sig(from, { k: 'answer', sdp: c.pc.localDescription.sdp, ...(o.n ? { n: o.n } : {}) }); note('answer out', from);
+        await flush(c);
+      }).finally(() => calling.delete(from));
     }
     function onSig(from, d) {
       if (!supported || !room) return;
+      if (d.k !== 'cand') note(d.k + ' in', from, want(from));
+      if (d.k === 'offer' && typeof d.sdp === 'string') {
+        // kept, and answered at once if this page wants the connection; otherwise once it does (the other side may
+        // have seen a mic go on a moment before this page did). An offer nobody wants is never answered. (The connection
+        // it replaces is closed in turn, in answer: closed under a step still running, it would hold that step for ever)
+        const o = { sdp: d.sdp, cands: [], n: typeof d.n === 'string' ? d.n.slice(0, 16) : '' };
+        offers.set(from, o); latest.set(from, o);
+        if (want(from)) answer(from);
+        return;
+      }
+      if (d.k === 'cand' && d.c && offers.has(from)) { const o = offers.get(from); if (o.cands.length < 64) o.cands.push(d.c); return; }
       queue(from, async () => {
-        if (d.k === 'offer' && typeof d.sdp === 'string') {
-          const c = make(from, await iceServers()); // every offer comes from a fresh connection on the other side
-          await c.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
-          const tr = c.pc.getTransceivers()[0];
-          if (tr) { tr.direction = 'sendrecv'; c.sender = tr.sender; }
-          await attach(c);
-          await c.pc.setLocalDescription(await c.pc.createAnswer());
-          room.sig(from, { k: 'answer', sdp: c.pc.localDescription.sdp });
-          await flush(c);
-        } else if (d.k === 'answer' && typeof d.sdp === 'string') {
+        if (d.k === 'answer' && typeof d.sdp === 'string') {
           const c = conns.get(from);
-          if (c && c.pc.signalingState === 'have-local-offer') { await c.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); await flush(c); }
+          // (a page from before offers were named sends none: its answer is taken as before)
+          if (c && c.pc.signalingState === 'have-local-offer' && (d.n === undefined || d.n === c.n)) { await c.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); await flush(c); }
         } else if (d.k === 'cand' && d.c) {
           const c = conns.get(from); if (!c) return;
           if (c.pc.remoteDescription) await c.pc.addIceCandidate(d.c).catch(() => {}); else c.cands.push(d.c);
@@ -357,30 +461,73 @@
       if (!live(mine)) return !live(p);
       return live(p) && p.m === mine.m && (mine.m !== 'tdm' || p.tm === mine.tm);
     }
+    // whether this page holds a voice connection with that player (see the note at the top)
+    function want(peer) {
+      const p = room && room.get(peer); if (!p) return false;
+      if (!pub) return true;
+      const pr = p.presence || {};
+      if (!('vm' in pr)) {
+        // a page from before vm: as it always was. A page of today sends vm a moment after its first presence, so a
+        // player is taken for an older page only after a few seconds without it (and with no presence yet: wait)
+        if (!('uid' in pr)) return false;
+        if (!noVm.has(peer)) noVm.set(peer, performance.now());
+        return performance.now() - noVm.get(peer) > 3000;
+      }
+      noVm.delete(peer); // (the wait starts over if a full state without vm comes later: a reload of a page of today)
+      return audible(peer) && (micOn || pr.vm === 1);
+    }
+    // a few times a second: make the connections that are wanted, close the ones that have not been for a while, and
+    // send the mic where it may be heard
+    function upkeep() {
+      if (!room || !supported || !room.connected()) return; // (nothing to do without the socket; after a leave the old list stays)
+      const now = performance.now(), mine = room.mine() || {};
+      // the mic's state goes out with this page's presence once the game has sent its own (not before: a page that sends
+      // presence before the game does replaces, in the room, what it had sent before a reload)
+      if (room.connected() && 'uid' in mine && mine.vm !== (micOn ? 1 : 0)) room.presence({ vm: micOn ? 1 : 0 }).catch(() => {});
+      for (const x of room.peers()) {
+        if (x.sameTab) continue;
+        const peer = x.peer, c = conns.get(peer);
+        if (want(peer)) {
+          if (c) c.idle = 0;
+          if (calling.has(peer)) continue;
+          if (offers.has(peer)) { answer(peer); continue; }
+          if (offerer(peer) && (!c || c.pc.connectionState === 'closed' || (c.pc.signalingState === 'have-local-offer' && now - c.t0 > 30000))) { call(peer); continue; }
+        } else if (c) {
+          if (!c.idle) c.idle = now;
+          else if (now - c.idle > LINGER_MS && !calling.has(peer)) { close(peer); continue; }
+        }
+        if (c) attach(c, peer);
+      }
+    }
     const nameOf = peer => { const p = (room.get(peer) || {}).presence || {}; return (typeof p.n === 'string' && p.n.trim()) || 'Breacher ' + peer.slice(-3).toUpperCase(); };
 
     return {
       supported,
-      bind(r) { room = r; },
+      bind(r, kind) {
+        room = r; pub = kind === 'public';
+        clearInterval(upkeepT); upkeepT = setInterval(upkeep, 300);
+      },
       onHello(list) {
         if (!supported) return;
         for (const peer of [...conns.keys()]) if (!list.includes(peer)) close(peer);
         for (const peer of list) {
           const c = conns.get(peer);
-          if (offerer(peer) && (!c || c.pc.connectionState === 'failed' || c.pc.connectionState === 'closed')) call(peer);
+          if (offerer(peer) && want(peer) && !calling.has(peer) && (!c || c.pc.connectionState === 'failed' || c.pc.connectionState === 'closed')) call(peer);
         }
       },
-      onJoin(peer) { if (supported && offerer(peer)) call(peer); },
-      onLeave(peer) { close(peer); chains.delete(peer); },
+      onJoin(peer) { if (supported && offerer(peer) && want(peer)) call(peer); },
+      onLeave(peer) { close(peer); chains.delete(peer); offers.delete(peer); latest.delete(peer); noVm.delete(peer); },
       onSig,
       async micOn() {
         if (!mic) mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
         micOn = true;
-        for (const c of conns.values()) attach(c);
+        for (const [peer, c] of conns) attach(c, peer);
+        upkeep();
       },
       micOff() {
         micOn = false;
-        for (const c of conns.values()) attach(c);
+        upkeep();
+        for (const [peer, c] of conns) attach(c, peer);
         if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null; } // releases the mic, so the browser's mic light goes off
       },
       // how loud other players' voices are: 0 to 4 (400%), kept for the next visit
@@ -392,7 +539,9 @@
         if (master) master.gain.value = vol;
         for (const c of conns.values()) if (!c.gain) c.audio.volume = Math.min(1, vol);
       },
-      debug: () => ({ mic: micOn, volume: vol, boosted: !!actx, peers: [...conns].map(([peer, c]) => ({ peer, state: c.pc.connectionState, muted: c.gain ? c.gain.gain.value === 0 : c.audio.muted, hearing: !!c.audio.srcObject })) }),
+      debug: () => ({ log: log.slice(), mic: micOn, volume: vol, boosted: !!actx, open: pub, turn: !!ice && hasTurn(ice), waiting: [...offers.keys()],
+        wanted: room ? room.peers().filter(x => !x.sameTab && want(x.peer)).map(x => x.peer) : [],
+        peers: [...conns].map(([peer, c]) => ({ peer, state: c.pc.connectionState, signal: c.pc.signalingState, relay: c.pc.getConfiguration().iceTransportPolicy === 'relay', sending: !!c.track, muted: c.gain ? c.gain.gain.value === 0 : c.audio.muted, hearing: !!c.audio.srcObject })) }),
       // runs a few times a second: mute who you shouldn't hear, report who is talking
       tick() {
         const talking = [];
@@ -461,7 +610,7 @@
       onHello: l => voice.onHello(l), onJoin: p => voice.onJoin(p), onLeave: p => voice.onLeave(p), onSig: (f, d) => voice.onSig(f, d),
       onCount: n => ui.count(n), onFatal: why => ui.fatal(why), onMap: (map, by, hello) => ui.roomMap(map, by, hello),
     });
-    voice.bind(room);
+    voice.bind(room, kind);
     resolveRoom(room);
   }
   const voiceMic = makeVoiceMic();
@@ -1326,7 +1475,7 @@
     async function solo() {
       if (busy) return;
       if (mapId() !== 'terminal') { setBusy(true); status('Loading Saltline Terminal…', 'busy'); visit('terminal', '/?play=solo'); return; } // the mission is set in the harbour
-      if (session.kind === 'public' || session.kind === 'private') { location.assign('/?play=solo'); return; }
+      if (session.kind === 'public' || session.kind === 'private' || session.kind === 'dead') { location.assign('/?play=solo'); return; } // (a room this page left: start clean)
       if (!session.kind) { session.kind = 'solo'; resolveRoom(null); }
       setBusy(true);
       await press('.mp-lobby [data-mp="solo"]', 30000); // the game's solo title: difficulty, settings, Deploy
@@ -1391,13 +1540,36 @@
       setInterval(() => { if (gameState() === 'playing' || gameState() === 'paused') resume.touch(); }, 5000);   // still in the match: keep the way back fresh
     })();
 
+    // A tab of an open match that sits on the menus holds a place in that match for as long as it stays open, and quick
+    // play sends nobody else there. After three minutes on the menus without a key or a tap, or one minute there with the
+    // tab out of sight, it leaves the room; the next Find match starts over (the game connects once per page). A
+    // private room is never left this way: its lobby is where friends wait for each other.
+    (() => {
+      const IDLE_MS = 180000, HIDDEN_MS = 60000;
+      // (performance.now: Date.now follows the room's clock, and a page whose own clock is off would jump on its hello)
+      let input = performance.now(), hiddenAt = document.hidden ? performance.now() : 0;
+      for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { input = performance.now(); }, true);
+      document.addEventListener('visibilitychange', () => { hiddenAt = document.hidden ? performance.now() : 0; if (!document.hidden) input = performance.now(); });
+      setInterval(() => {
+        const now = performance.now();
+        if (session.kind !== 'public' || !room || joining || inSettings || gameState() !== 'title') { input = Math.max(input, now - 1000); return; } // (time in a match does not count)
+        if (!(now - input > IDLE_MS || (hiddenAt && now - hiddenAt > HIDDEN_MS))) return;
+        try { voiceMic.stop(); } catch { /* fine */ }
+        room.leave();
+        session.kind = 'dead'; session.code = ''; resume.clear();
+        document.documentElement.classList.remove('net-public');
+        if (screen === 'team') show('quick');
+      }, 1000);
+    })();
+
     // /api/online -> { online, dm: {players, matches}, rooms: {players, rooms} }, or null when the server can't be reached
     async function fetchStats() {
       try { const r = await fetch('/api/online', { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; }
     }
     const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-    // live numbers on the first screen: who's online, how many in quick play, how many rooms are going. Every 10 s while up.
+    // live numbers on the first screen: who's online, how many in quick play, how many rooms are going. Every 10 s while up
+    // and in view.
     const gateStats = (() => {
       const onlineEl = $('[data-net-stat="online"]'), dmEl = $('[data-net-stat="dm"]'), roomsEl = $('[data-net-stat="rooms"]');
       let at = 0, inflight = false;
@@ -1410,8 +1582,10 @@
         dmEl.textContent = s.dm.players ? plural(s.dm.players, 'player', 'players') + ' in ' + plural(s.dm.matches, 'match', 'matches') : '';
         roomsEl.textContent = s.rooms.rooms ? plural(s.rooms.rooms, 'room', 'rooms') + ' going · ' + plural(s.rooms.players, 'player', 'players') : '';
       }
+      // a tab in the background asks nothing; it asks at once when it is looked at again
+      document.addEventListener('visibilitychange', () => { if (document.hidden) return; at = 0; });
       return () => {
-        if (gate.hidden || inflight || Date.now() - at < 10000) return;
+        if (gate.hidden || document.hidden || inflight || Date.now() - at < 10000) return;
         inflight = true;
         fetchStats().then(s => { render(s); at = Date.now(); inflight = false; });
       };
@@ -1611,7 +1785,7 @@
       const held = { crouch: !!this.down('crouch'), jump: !!this.down('jump'), sprint: !!this.sprint, leanL: !!this.down('leanL'), leanR: !!this.down('interact') };
       const now = performance.now();
       if (mode !== 'hold') {
-        if (!P || !P.alive) { down = false; crouchHold = 0; }
+        if (!P || !P.alive || P.enabled === false) { down = false; crouchHold = 0; }   // (a player down in a match stays alive at 1 health, disabled)
         else {
           if (held.crouch && !was.crouch) {
             if (mode === 'toggle') down = !down;
@@ -1624,7 +1798,7 @@
         this.crouch = down;
       }
       if (peekMode !== 'hold') {
-        if (!P || !P.alive || P.sprinting || held.sprint || !G.game || G.game.state !== 'playing') { lean = 0; leanHold = null; }
+        if (!P || !P.alive || P.enabled === false || P.sprinting || held.sprint || !G.game || G.game.state !== 'playing') { lean = 0; leanHold = null; }
         else for (const [side, k] of [[-1, 'leanL'], [1, 'leanR']]) {
           if (held[k] && !was[k]) {
             if (peekMode === 'toggle') lean = lean === side ? 0 : side;

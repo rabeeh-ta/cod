@@ -22,11 +22,20 @@
       { "name": "CENSUS", "class_name": "Census" }
     ]
   },
+  // requests per address (src/worker.js, within): making rooms and quick play; room lookups, voice servers and
+  // connections. Far above what friends behind one router ask for
+  "ratelimits": [
+    { "name": "NEW_LIMIT", "namespace_id": "4101", "simple": { "limit": 60, "period": 60 } },
+    { "name": "ASK_LIMIT", "namespace_id": "4102", "simple": { "limit": 300, "period": 60 } }
+  ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room", "Matchmaker"] },
     { "tag": "v2", "new_sqlite_classes": ["Census"] }
   ],
   // optional, for voice behind strict NATs: Cloudflare Realtime TURN key
   //   wrangler secret put TURN_KEY_ID   ·   wrangler secret put TURN_KEY_API_TOKEN
-  "observability": { "enabled": true }
+  // Logs keep one request in a hundred. Every message a player sends to a room is a request of its own (about 15 a
+  // second each, 150 in a full room), so logging them all would use up the day's log allowance in an hour or two of
+  // play; one in a hundred still shows anything that keeps going wrong
+  "observability": { "enabled": true, "head_sampling_rate": 0.01 }
 }
