@@ -34,8 +34,9 @@ export function applyBagHooks(html) {
 
   // 2. a gun put away and drawn again: two guns of one kind are one gun to the game (one magazine per kind), so taking
   //    the other rifle is the game's own holster and draw of the rifle, with the other rifle's rounds put in as it comes up
-  const start = html.match(rx('function (§)\\(§,§,§\\)\\{§\\(\\),§\\.autoReload=-1,'));
-  if (!start) throw new Error('bag hooks: the start of a weapon switch was not found');
+  const startRe = rx('function (§)\\(§,§,§\\)\\{§\\(\\),§\\.autoReload=-1,'), starts = html.match(new RegExp(startRe.source, 'g')) || [];
+  if (starts.length !== 1) throw new Error(`bag hooks: expected exactly one start of a weapon switch, found ${starts.length}`);
+  const start = html.match(startRe);
   hook(rx('swap\\(\\)\\{return (§)\\(\\((§)\\.active\\?\\2\\.to:(§)\\)\\.id==="pistol"\\?this\\.primary\\|\\|"rifle":"pistol"\\)\\},'),
     (m, go, sw, cur) => `${m}redraw(){return ${sw}.active?!1:(${start[1]}(${cur},${cur},0),!0)},`, 'the swap between guns');
 

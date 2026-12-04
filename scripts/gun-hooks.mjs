@@ -20,18 +20,25 @@ export function applyGunHooks(html) {
     html = html.replace(re, (...m) => to(...m));
   }
   const rx = (src) => new RegExp(src.replace(/§/g, W));
+  // a piece of the game looked up for its names: it must be there exactly once, or the names may be the wrong ones
+  function one(re, what) {
+    const all = html.match(new RegExp(re.source, 'g')) || [];
+    if (all.length !== 1) throw new Error(`gun hooks: expected exactly one ${what}, found ${all.length}`);
+    return html.match(re);
+  }
 
   /* ---------------------------------------------------------------- the game's core */
 
   // 1. the script loads before the game, after the maps
   hook(/<script src="\/maps\.js"><\/script>\n/, m => `${m}<script src="/guns.js"></script>\n`, 'the map scripts');
+  //    web/guns.js reads the game's own table of keys (window.__SALTLINE_KEYS) for the reload and swap keys; with no
+  //    table it would quietly fall back to R and do nothing for the swap
+  one(/window\.__SALTLINE_KEYS=\{[^}]*:"reload"[^}]*\}/, 'table of keys with a reload key'); one(/window\.__SALTLINE_KEYS=\{[^}]*:"swap"[^}]*\}/, 'table of keys with a swap key');
 
   // 2. what a gun needs from the game's sound code: the gunshot synthesiser and the rifle's settings for it (to make
   //    shots that sit in the same mix), and the table that says which sounds a gun uses
-  const synth = html.match(rx('(§)=\\((§),(§),(§)\\)=>(§)\\(\\2,\\3,\\4,(§)\\),§=\\(\\2,\\3,\\4\\)=>\\5\\(\\2,\\3,\\4,§\\)'));
-  if (!synth) throw new Error('gun hooks: the gunshot synthesiser was not found');
-  const mix = html.match(rx('let §=(§)\\.weapon\\[§\\],§=§\\.currentTime'));
-  if (!mix) throw new Error('gun hooks: the table of gun sounds was not found');
+  const synth = one(rx('(§)=\\((§),(§),(§)\\)=>(§)\\(\\2,\\3,\\4,(§)\\),§=\\(\\2,\\3,\\4\\)=>\\5\\(\\2,\\3,\\4,§\\)'), 'gunshot synthesiser');
+  const mix = one(rx('let §=(§)\\.weapon\\[§\\],§=§\\.currentTime'), 'table of gun sounds');
   hook(rx('(§)\\.consts=\\{world:§,sun:§,sky:§,sounds:§\\};'),
     (m, g) => `${m}${g}.consts.gunSound={shot:${synth[5]},rifle:${synth[6]},mix:${mix[1]}};`, 'the constants handed to maps');
 
@@ -60,8 +67,7 @@ export function applyGunHooks(html) {
 
   // 5b. the last round: every gun starts its reload by itself a moment after firing it (the game waited for the next
   //     pull of the trigger). A gun may say how long that moment is (def.reloadAfter)
-  const state = html.match(rx('§\\.slot\\.ammo--,(§)\\.burst\\+\\+'));
-  if (!state) throw new Error('gun hooks: the weapon state in the shot was not found');
+  const state = one(rx('§\\.slot\\.ammo--,(§)\\.burst\\+\\+'), 'weapon state in the shot');
   hook(rx('(§)\\.shot\\(\\1\\.slot\\.ammo<=0\\)\\}'),
     (m, rig) => `${rig}.shot(${rig}.slot.ammo<=0),${rig}.slot.ammo<=0&&${rig}.slot.reserve>0&&(${state[1]}.autoReload=${rig}.def.reloadAfter||.3)}`, 'the last round');
 
@@ -122,7 +128,7 @@ export function applyGunHooks(html) {
   // 13. the head that can be hit is the head that is drawn. The game guessed where a player's head was (70 cm to the side
   //     when peeking) while the figure's head only leans about 30 cm, so a shot at the visible head went through
   swap(`        const th = raySphere(o, d, x + lx, y + 1.63 - drop, z + lz, .17, lim);`,
-    `        let hx = x + lx, hy = y + 1.63 - drop, hz = z + lz; try { const hb = R.av && R.av.J && R.av.J.head, hv = G.__headAt || (G.__headAt = new T.Vector3()); if (hb) { hb.bone.getWorldPosition(hv); hx = hv.x; hy = hv.y + .09; hz = hv.z; } } catch { /* the estimate above */ }\n        const th = raySphere(o, d, hx, hy, hz, .18, lim);`, 'where a head can be hit');
+    `        let hx = x + lx, hy = y + 1.63 - drop, hz = z + lz; try { const hb = R.av && R.av.J && R.av.J.head, hv = G.__headAt || (G.__headAt = new T.Vector3()); if (hb) { hb.bone.getWorldPosition(hv); hx = hv.x; hy = hv.y + .09; hz = hv.z; } else if (!G.__noHead) { G.__noHead = 1; console.warn('[guns] the soldier has no head bone: shots at the head are tested against a guess'); } } catch (e) { if (!G.__noHead) { G.__noHead = 1; console.warn('[guns] the head bone could not be read: shots at the head are tested against a guess: ' + e); } }\n        const th = raySphere(o, d, hx, hy, hz, .18, lim);`, 'where a head can be hit');
   swap(`gravity: 20, bounce: .42 };`, `gravity: 20, bounce: .28 };`, 'how much a grenade bounces');      // keeps 28% of its speed into a wall or floor, down from 42%: it stops nearer where it lands (Irfan, 20 Nov 2026)
   swap(`const FRAG = { count: 4, regen: 120000,`, `const FRAG = { count: 4, regen: 30000,`, 'how long a grenade takes to come back');      // 30 seconds each, down from two minutes
   swap(`P.invulnerable = true; if (first) refillFrags();`, `P.invulnerable = true; refillFrags();`, 'grenades on a respawn');      // every life starts with its grenades, not only the first
@@ -244,8 +250,18 @@ export function applyGunHooks(html) {
   //     through the window above it instead; while the vault lasts it moves the player in place of the game's own
   //     movement (the view, the eye height and the weapon still update as usual).
   swap('<script src="/guns.js"></script>\n', '<script src="/guns.js"></script>\n<script src="/vault.js"></script>\n', 'the vault script');
-  swap('a>0&&r>0&&(!A.crouching||F())&&(A.vel.y=Pz,', 'a>0&&r>0&&window.__SALTLINE_VAULT&&__SALTLINE_VAULT.start(A,n,G)&&(a=0,r=0),a>0&&r>0&&(!A.crouching||F())&&(A.vel.y=Pz,', 'a vault in place of a jump');
-  swap('o=A.crouching?Nt.crouchHeight:Nt.standHeight;let le=oe?G.move.x:0', 'o=A.crouching?Nt.crouchHeight:Nt.standHeight;if(window.__SALTLINE_VAULT&&__SALTLINE_VAULT.step(A,n,J)){Q(J),W(J);return}let le=oe?G.move.x:0', 'the vault moving the player');
+  //     The names the two edits hand to the vault (the player, the game, the input, the frame's time, and the two calls
+  //     that place the eye and the camera when the player does not move) are read from the head of the player's update
+  //     function, and both edits must lie inside that function
+  const upd = one(rx('function §\\((§)\\)\\{let (§)=(§)\\.input,§=\\3\\.weapon\\|\\|\\{\\};if\\([^{}]*\\?\\([^{}]*\\):(§)\\.ads=[^{}]*,!\\4\\.alive\\)\\{§\\+=\\1,§\\(\\1\\),(§)\\(\\1\\),(§)\\(\\1\\);return\\}let (§)=\\4\\.enabled;'), "player's update function");
+  const [, dt, inp, game, pl, eye, cam, en] = upd, inUpd = (find, what) => {
+    const at = html.indexOf(find), from = html.indexOf(upd[0]);
+    if (!(at > from) || html.slice(from + upd[0].length, at).includes('function')) throw new Error(`gun hooks: ${what} is no longer in the player's update function`);
+  };
+  const jump = `a>0&&r>0&&(!${pl}.crouching||F())&&(${pl}.vel.y=Pz,`, move = `o=${pl}.crouching?Nt.crouchHeight:Nt.standHeight;let le=${en}?${inp}.move.x:0`;
+  inUpd(jump, 'the jump'); inUpd(move, 'the start of the movement');
+  swap(jump, `a>0&&r>0&&window.__SALTLINE_VAULT&&__SALTLINE_VAULT.start(${pl},${game},${inp})&&(a=0,r=0),${jump}`, 'a vault in place of a jump');
+  swap(move, `o=${pl}.crouching?Nt.crouchHeight:Nt.standHeight;if(window.__SALTLINE_VAULT&&__SALTLINE_VAULT.step(${pl},${game},${dt})){${eye}(${dt}),${cam}(${dt});return}let le=${en}?${inp}.move.x:0`, 'the vault moving the player');
   //     The body: the soldier's pose takes a hand on the ledge (handL / handR, each with a weight), knees tucked up (tuck)
   //     and a lean over the top (hunch). Your own view borrows the knife's first-person arms for the hands, once the
   //     camera has its final place for the frame; other players see the vault from `vt` in the presence.
@@ -289,6 +305,7 @@ export function applyGunHooks(html) {
         { // a peek: the head as far out as the player's eye, the body stepping what the tilt does not cover
           R.loS = (R.loS || 0) + ((R.alive ? R.lo || 0 : 0) - (R.loS || 0)) * (1 - Math.exp(-dt * LEAN_RATE));
           let shift = 0; const rx = Math.cos(R.yaw), rz = -Math.sin(R.yaw), hb = av.J && av.J.head;
+          if (!hb && !G.__noPeekHead) { G.__noPeekHead = 1; console.warn('[guns] the soldier has no head bone: a peek is drawn as a tilt only'); }
           if (hb && Math.abs(R.loS) > .01) {
             const hv = G.__peekAt || (G.__peekAt = new T.Vector3()); av.group.updateMatrixWorld(true); hb.bone.getWorldPosition(hv);
             shift = Math.max(-.25, Math.min(.25, R.loS - ((hv.x - av.group.position.x) * rx + (hv.z - av.group.position.z) * rz)));
@@ -327,7 +344,7 @@ export function applyGunHooks(html) {
   //     first and starts just under whatever is there. Started above a ceiling it found the next floor's top, and a
   //     grenade thrown in at a first-floor window, rising near the ceiling, was put on the floor above.
   swap(`let floor = -1e9; try { floor = G.physics.groundHeight(g.pos.x, g.pos.z, g.pos.y + .6); } catch { floor = -1e9; }`,
-    `let floor = -1e9; try { const ce = G.physics.raycast(_p.set(g.pos.x, g.pos.y, g.pos.z), _b.set(0, 1, 0), .6), lift = ce ? Math.max(0, ce.dist - .02) : .6; const dn = G.physics.raycast(_p.set(g.pos.x, g.pos.y + lift, g.pos.z), _b.set(0, -1, 0), lift + 1.5); floor = dn ? dn.point.y : -1e9; } catch { floor = -1e9; }`, 'the floor under a grenade');
+    `let floor = -1e9; try { const ce = G.physics.raycast(_p.set(g.pos.x, g.pos.y, g.pos.z), _b.set(0, 1, 0), .6), lift = ce ? Math.max(0, ce.dist - .02) : .6; const dn = G.physics.raycast(_p.set(g.pos.x, g.pos.y + lift, g.pos.z), _b.set(0, -1, 0), lift + 1.5); floor = dn ? dn.point.y : -1e9; } catch (e) { floor = -1e9; if (!frag.rayErr) { frag.rayErr = 1; console.warn('[frag] the floor ray failed: a grenade falls through: ' + e); } }`, 'the floor under a grenade');
 
   // 23. a cooked grenade can be put back: pressing aim (right mouse, the touch Aim button, a pad's left trigger) while
   //     cooking cancels the throw and the grenade is yours again. Aim held when the cook began counts only once let go.
