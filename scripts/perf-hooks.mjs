@@ -7,9 +7,10 @@
 //    did; "ultra" keeps multisampling for those who choose it.
 //
 // 2. The starting quality. Left on "auto", the game gave every card but Intel's built-in ones "high". Older and
-//    entry-level cards (GTX 900, 1000 and 1600 series, MX, RX 400/500, the graphics built into Ryzen chips) now
-//    start on "medium". The player's own choice in Settings still wins, and the game still lowers the drawing size
-//    by itself when frames run long.
+//    entry-level cards (GeForce 400 to 900 and GT/MX, GTX 1000 and 1600, Quadro K, M, P400 to P2000 and T400 to
+//    T1000, Radeon HD, R5 to R9, RX 400/500, RX 5300 to 5500 and 6400/6500, the graphics built into Ryzen chips,
+//    Radeon Pro 400/500 in Macs) now start on "medium", and drawing done by the processor (SwiftShader, llvmpipe,
+//    Microsoft Basic Render Driver) on "low". The player's own choice in Settings still wins.
 //
 // 3. The mirror pass. To show the world in its puddles the game drew the whole map a second time every frame, upside
 //    down, at half the size of the screen: twice the draw calls, and 16 to 19 % of the frame on the harbour and the
@@ -72,8 +73,13 @@ export function applyPerfHooks(html) {
     "let fp = null; try { fp = kit.create({ fp: true, knifeScale: 1.5 }); let mask = 0; G.weapon.root.traverse(o => { if (!mask && o.isMesh) mask = o.layers.mask; }); if (mask) fp.group.traverse(o => { o.layers.mask = mask; }); fp.group.visible = false; G.camera.add(fp.group); } catch { fp = null; } " +
     "return () => { avatars.remove(av.group); if (fp) G.camera.remove(fp.group); }; }); } catch (e) { console.error('[perf] ' + e); }\n", 'the player kit');
   hook(/<script src="\/guns\.js"><\/script>\n/, m => `${m}<script src="/perf.js"></script>\n`, 'the script tags');
-  hook(/\/SwiftShader\|llvmpipe\|Software\|Mali\|Adreno\|PowerVR\/i\.test\((\w+)\)\|\|/,
-    (m, t) => `/SwiftShader|llvmpipe|Software|Mali|Adreno|PowerVR|GTX (9|10|16)\\d\\d|GeForce (GT|MX) ?\\d|RX (4|5)\\d\\d|Radeon\\(TM\\) (Vega \\d+ )?Graphics/i.test(${t})||`, 'the starting quality');
+  // 2. the starting quality: drawing done by the processor on low, older and entry-level cards on medium. Tested against the renderer names Chrome reports (ANGLE on Direct3D 11, Metal and
+  //    OpenGL, and Mesa on Linux); 'RX (4|5)\d\d' alone also took the RX 5700 XT.
+  const LOW = '/SwiftShader|llvmpipe|softpipe|Software|Basic Render/i';
+  const WEAK = '/Mali|Adreno|PowerVR|GTX (9|10|16)\\d\\d\\b|GeForce (GTX )?[4-9]\\d\\d(M|MX)?\\b|GeForce (GT|MX) ?\\d|Quadro (K\\d|M\\d|P[1-6]\\d0\\b|P[12]000\\b)|(Quadro |NVIDIA )T(4|6|10)00\\b|' +
+    'Radeon ?(\\(TM\\))? (RX )?(Vega \\d+ |\\d{3}M )?Graphics|Radeon ?(\\(TM\\))? R[5-9]\\b|Radeon (HD|Pro [45]\\d\\dX?\\b)|RX (4|5)\\d\\d\\b|RX 5[3-5]00\\b|RX 6[45]00\\b/i';
+  hook(new RegExp(`return\\{\\.\\.\\./SwiftShader\\|llvmpipe\\|Software\\|Mali\\|Adreno\\|PowerVR/i\\.test\\((${V})\\)\\|\\|/Intel/i\\.test\\(\\1\\)&&!/Arc/i\\.test\\(\\1\\)\\?(${V})\\.medium:\\2\\.high\\}`),
+    (m, t, q) => `return{...(${LOW}.test(${t})?${q}.low:${WEAK}.test(${t})||/Intel/i.test(${t})&&!/Arc/i.test(${t})?${q}.medium:${q}.high)}`, 'the starting quality');
   return html;
 }
 
