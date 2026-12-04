@@ -35,6 +35,10 @@
 // 7. The indoor sky lighting. A map that marks its level `noInteriorProbe: true` (an air box that is not a room) is not
 //    drawn once more from inside that box while it loads, for a picture nobody would use.
 //
+// 10. The post chain at the qualities below. Its volumetric light and its shade (AO) passes build the quality's step
+//     counts into their programs: the warm-up makes them for every quality an automatic drop can reach, so a drop does
+//     not stop the game while the browser makes them (web/perf.js, post).
+//
 //   import { applyPerfHooks } from './perf-hooks.mjs'    (scripts/import.mjs runs it on every import)
 //   node scripts/perf-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -80,6 +84,12 @@ export function applyPerfHooks(html) {
     'Radeon ?(\\(TM\\))? (RX )?(Vega \\d+ |\\d{3}M )?Graphics|Radeon ?(\\(TM\\))? R[5-9]\\b|Radeon (HD|Pro [45]\\d\\dX?\\b)|RX (4|5)\\d\\d\\b|RX 5[3-5]00\\b|RX 6[45]00\\b/i';
   hook(new RegExp(`return\\{\\.\\.\\./SwiftShader\\|llvmpipe\\|Software\\|Mali\\|Adreno\\|PowerVR/i\\.test\\((${V})\\)\\|\\|/Intel/i\\.test\\(\\1\\)&&!/Arc/i\\.test\\(\\1\\)\\?(${V})\\.medium:\\2\\.high\\}`),
     (m, t, q) => `return{...(${LOW}.test(${t})?${q}.low:${WEAK}.test(${t})||/Intel/i.test(${t})&&!/Arc/i.test(${t})?${q}.medium:${q}.high)}`, 'the starting quality');
+  // 10. the post chain's programs for the qualities an automatic drop can reach (web/perf.js, post): its volumetric light
+  //     and shade passes build the quality's step counts into their programs, so a drop made two of them mid-match
+  const presets = (html.match(new RegExp(`(${V})=\\{test:\\{name:"test",`, 'g')) || []).map(m => m.slice(0, m.indexOf('=')));
+  if (presets.length !== 1) throw new Error(`perf hooks: expected exactly one match for the quality presets, found ${presets.length}`);
+  hook(new RegExp(`let (${V})=\\{readAdapt:${V},run:${V},resize:${V},copyDepth:${V},ensureDepthCopy:${V},applyQuality:${V},dispose:${V},materials:${V},[^{}]*?quad:${V},fsCam:${V}\\};return \\1\\}`),
+    (m, fe) => m.slice(0, -(`return ${fe}}`).length) + `${PERF}&&${PERF}.post&&${PERF}.post(${fe},${presets[0]});return ${fe}}`, 'the post chain');
   return html;
 }
 

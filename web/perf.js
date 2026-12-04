@@ -56,6 +56,52 @@
     try { return renderer.compileAsync(part(list), camera, stand).catch(() => null); } catch (e) { return null; }
   }
 
+  /* A map may build the quality into a shader as a constant (Area 51's yard and desert: one program per quality, keyed
+     'a51-yard-q0' to 'q3'), so the first change of quality, the automatic drop included, would make those programs in
+     the middle of a match. Such a material reads the quality from a uniform it shares, named ...Q, holding 0 (low) to 3
+     (ultra), and its customProgramCacheKey changes with that value. Each one found is made at every other quality too,
+     then once more at its own, which puts back the program it draws with. */
+  async function qualities(renderer, list, camera, scene) {
+    const found = new Map();
+    for (const o of list) for (const m of [].concat(o.material)) {
+      const u = m && renderer.properties.get(m).uniforms;
+      if (!u || m.customProgramCacheKey === Object.getPrototypeOf(m).customProgramCacheKey) continue;
+      for (const k in u) {
+        const x = u[k];
+        if (!/Q$/.test(k) || !x || ![0, 1, 2, 3].includes(x.value)) continue;
+        const was = x.value, key = m.customProgramCacheKey(); x.value = (was + 1) % 4;
+        const other = m.customProgramCacheKey(); x.value = was;
+        if (other !== key) { if (!found.has(x)) found.set(x, new Set()); found.get(x).add(o); }
+      }
+    }
+    const jobs = [];
+    for (const [x, objs] of found) {
+      const was = x.value, some = part([...objs]);
+      try { for (const v of [0, 1, 2, 3]) if (v !== was) { x.value = v; jobs.push(renderer.compileAsync(some, camera, scene).catch(() => null)); } }
+      finally { x.value = was; renderer.compile(some, camera, scene); }
+    }
+    await Promise.all(jobs);
+  }
+
+  /* The game's post chain (its volumetric light, shade and the rest) builds the quality's step counts into two of its
+     programs. post() is handed the chain and the quality presets when the renderer starts; postBelow() makes those
+     programs for every quality below the one in use (an automatic drop only goes down), by setting each quality for a
+     moment, asking the chain to apply it, and making its passes' programs; then it puts the quality back and makes
+     them once more, which puts back the programs the chain draws with. A quality chosen higher in Settings still makes
+     its programs then, on the pause screen. */
+  let chain = null; const QUALITIES = ['low', 'medium', 'high', 'ultra'];
+  function post(fe, presets) { chain = { fe, presets }; }
+  async function postBelow(renderer) {
+    const G = window.__G, T = G && G.THREE, fe = chain && chain.fe;
+    if (!fe || !T || !Array.isArray(fe.materials) || !fe.quad || !fe.fsCam || typeof fe.applyQuality !== 'function' || !G.quality) return;
+    const keep = G.quality, below = QUALITIES.slice(0, QUALITIES.indexOf(keep.name)).filter(k => chain.presets && chain.presets[k]);
+    if (!below.length) return;
+    const quads = part(fe.materials.filter(m => m && m.isMaterial).map(m => new T.Mesh(fe.quad.geometry, m))), empty = new T.Scene(), jobs = [];
+    try { for (const k of below) { G.quality = { ...chain.presets[k] }; fe.applyQuality(); jobs.push(renderer.compileAsync(quads, fe.fsCam, empty).catch(() => null)); } }
+    finally { G.quality = keep; fe.applyQuality(); renderer.compile(quads, fe.fsCam, empty); }
+    await Promise.all(jobs);
+  }
+
   async function warm(renderer, scene, camera, viewCamera) {
     const G = window.__G || {}, THREE = G.THREE, t0 = performance.now(), before = renderer.info.programs ? renderer.info.programs.length : 0;
     const gun = viewCamera || gunCam(camera), gunMask = gun ? gun.layers.mask : 0, stand = gun ? standIn(scene) : null;
@@ -84,6 +130,8 @@
       const jobs = [renderer.compileAsync(part(all), camera, scene)];
       if (stand && onGun.length) jobs.push(renderer.compileAsync(part(onGun), gun, stand));
       try { await Promise.all(jobs); } catch (e) { renderer.compile(part(all), camera, scene); if (stand && onGun.length) renderer.compile(part(onGun), gun, stand); }
+      try { await qualities(renderer, all, camera, scene); } catch (e) { console.warn('[perf] quality variants: ' + e); }
+      try { await postBelow(renderer); } catch (e) { console.warn('[perf] post chain: ' + e); }
       // Then one frame, drawn where nobody sees it, the way the game draws: the world, then the gun. Every hidden thing is
       // shown for it and nothing is left out for being off screen, so the pictures are copied to the card, the vertex
       // buffers made, and the shadow programs with them. The lights stay exactly as they are in play (a light that is
@@ -173,5 +221,5 @@
     return { group, ball, dispose() { quad.dispose(); ball.dispose(); dot.dispose(); tex.dispose(); } };
   }
 
-  window.__SALTLINE_PERF = { warm, warmGun, gunPass, match };
+  window.__SALTLINE_PERF = { warm, warmGun, gunPass, match, post };
 })();
