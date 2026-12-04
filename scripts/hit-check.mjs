@@ -177,7 +177,10 @@ const HELPER = `(() => {
     });
     if (!n) return { n: 0 };
     sum.multiplyScalar(1 / n); const r3 = x => +x.toFixed(3);
-    return { n, centre: [r3(sum.x), r3(sum.y), r3(sum.z)], sphere: [r3(b.hx), r3(b.hy), r3(b.hz)], off: r3(Math.hypot(sum.x - b.hx, sum.y - b.hy, sum.z - b.hz)), offUp: r3(sum.y - b.hy), size: [r3(mx.x - mn.x), r3(mx.y - mn.y), r3(mx.z - mn.z)], outside: out, farthest: r3(far) };
+    // the cause, tested: the same 9 cm, but along the head bone's own turn since the player last stood upright (not straight up in the world)
+    const qb = new T.Quaternion(); hb.bone.getWorldQuaternion(qb); if (R.lean === 0 && R.crouchT < .01) H.q0 = qb.clone();
+    let tilted = null; if (H.q0) { const hv = V(); hb.bone.getWorldPosition(hv); const off = V(0, .09, 0).applyQuaternion(qb.clone().multiply(H.q0.clone().invert())); hv.add(off); tilted = r3(Math.hypot(sum.x - hv.x, sum.y - hv.y, sum.z - hv.z)); }
+    return { n, tiltedSphereOff: tilted, centre: [r3(sum.x), r3(sum.y), r3(sum.z)], sphere: [r3(b.hx), r3(b.hy), r3(b.hz)], off: r3(Math.hypot(sum.x - b.hx, sum.y - b.hy, sum.z - b.hz)), offUp: r3(sum.y - b.hy), size: [r3(mx.x - mn.x), r3(mx.y - mn.y), r3(mx.z - mn.z)], outside: out, farthest: r3(far) };
   };
   // a fine grid of rays (2.5 cm) over the head as A sees it: the head sphere against the drawn head, ray by ray
   H.headScan = () => {
@@ -282,7 +285,7 @@ async function inRound(t, need = 40000) {
 }
 
 /* ---------------------------------------------------------------- a lane: A's spot and B's spots at 5, 10, 25, 50 and 100 m, in clear sight */
-const DISTS = [5, 10, 25, 50, 100];
+const DISTS = (process.env.DISTS || '5,10,25,50,100').split(',').map(Number);
 const LANE = `((dists) => {
   const G = __G, ph = G.physics, T = G.THREE, V = (x, y, z) => new T.Vector3(x, y, z);
   const walk = (x, z) => { try { return !ph.nav || ph.nav.isWalkable(x, z); } catch { return true; } };
@@ -370,7 +373,7 @@ const GEOM_SHOTS = `(async (n, kinds) => {
 async function geom(map, lane) {
   console.log(`\n-- geom: direct rifle rays at B's hit volumes and just outside them (${map})`);
   await B.eval('__HC.god = true');
-  for (const D of DISTS) for (const stance of ['stand', 'crouch', 'leanL', 'leanR']) {
+  for (const D of DISTS) for (const stance of (process.env.STANCES || 'stand,crouch,leanL,leanR').split(',')) {
     if (!lane[D]) { if (stance === 'stand') info(`${D} m: no clear spot on this map`); continue; }
     if (stance !== 'stand' && !STANCE_D.includes(D)) continue;
     if (!await readyToShoot()) { info(`${D} m: B not shootable`); continue; }
@@ -728,9 +731,11 @@ async function net(map, lanes) {
     const prot = await A.until('(() => { const b = __HC.box(); return b && b.alive && b.prot; })()', 3000);
     if (prot) {
       const c1 = await A.eval('__HC.calls.length'), d1 = await B.eval('__HC.dmg.length');
-      await A.eval(`__HC.track = { at: 'chest' }`); for (let k = 0; k < 3; k++) { await fireTap(); await sleep(250); }
-      const hp = (await A.eval(`__HC.calls.slice(${c1})`)).filter(c => c.part).length, gp = (await B.eval(`__HC.dmg.slice(${d1})`)).length;
-      ok(hp === 0 && gp === 0, `${map}: shots at B while protected register ${hp}, B takes ${gp}`);
+      // only shots fired while A still sees B protected count (the protection runs out after 5 s on its own)
+      let protTaps = 0, hp = 0; await A.eval(`__HC.track = { at: 'chest' }`);
+      for (let k = 0; k < 3; k++) { if (!await A.eval('__HC.box().prot')) break; const q0 = await A.eval('__HC.calls.length'); protTaps++; await fireTap(); hp += (await A.eval(`__HC.calls.slice(${q0})`)).filter(c => c.part).length; await sleep(250); }
+      const gp = (await B.eval(`__HC.dmg.slice(${d1})`)).filter(x => x.inv).length;   // B takes nothing while B is protected on its own page
+      ok(hp === 0 && gp === 0, `${map}: ${protTaps} shots at B while A sees B protected register ${hp}; B took ${gp} hits while protected on its own page`);
       const t0 = Date.now(); await fireTap(0, B);
       const ended = await A.until('(() => { const b = __HC.box(); return b && !b.prot; })()', 3000);
       info(`B fired: A sees B's protection end after ${Date.now() - t0} ms (${ended})`);
@@ -842,24 +847,28 @@ async function barrel(map) {
   const spots = await A.eval(`(() => { const ph = __G.physics, out = [];
     for (const it of (__G.explosives && __G.explosives.items) || []) { if (!it.alive) continue; const p = it.pos;
       for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8, dx = Math.sin(a), dz = Math.cos(a);
-        const ok = d => { const x = p.x + dx * d, z = p.z + dz * d; try { return ph.nav.isWalkable(x, z) && Math.abs(ph.groundHeight(x, z, p.y + 1) - p.y) < .3 && ph.lineOfSight(new __G.THREE.Vector3(p.x + dx * Math.sign(d) * .6, p.y + .6, p.z + dz * Math.sign(d) * .6), new __G.THREE.Vector3(x, p.y + 1, z)); } catch { return false; } };
-        if (ok(1.5) && ok(3) && ok(5) && ok(-4)) { out.push({ kind: it.kind, p: [p.x, p.y, p.z], dx, dz }); break; } } }
+        const gy = (x, z) => ph.groundHeight(x, z, p.y + 1.2), g0 = gy(p.x + dx * 1.5, p.z + dz * 1.5);   // the floor round the barrel (its own position may be its middle)
+        const ok = d => { const x = p.x + dx * d, z = p.z + dz * d; try { return ph.nav.isWalkable(x, z) && Math.abs(gy(x, z) - g0) < .3 && ph.lineOfSight(new __G.THREE.Vector3(p.x + dx * Math.sign(d) * .6, g0 + .7, p.z + dz * Math.sign(d) * .6), new __G.THREE.Vector3(x, g0 + 1, z)); } catch { return false; } };
+        if (ok(1.5) && ok(3) && ok(5) && ok(-4)) { out.push({ kind: it.kind, p: [p.x, p.y, p.z], g0, dx, dz }); break; } } }
     return out; })()`);
   info(`${spots.length} barrels with room round them`);
   const ds = [1.5, 3, 5, 2.2, 4];
   for (let i = 0; i < Math.min(spots.length, ds.length); i++) {
     if (!await readyToShoot()) continue;
-    const s = spots[i], d = ds[i], bp = [s.p[0] + s.dx * d, s.p[1], s.p[2] + s.dz * d], ap = [s.p[0] - s.dx * 4, s.p[1], s.p[2] - s.dz * 4];
+    const s = spots[i], d = ds[i], bp = [s.p[0] + s.dx * d, s.g0, s.p[2] + s.dz * d], ap = [s.p[0] - s.dx * 4, s.g0, s.p[2] - s.dz * 4];
     await placePair(ap, bp);
     const e0 = await B.eval('__HC.expl.length'), d0 = await B.eval('__HC.dmg.length');
-    for (let k = 0; k < 3; k++) { await A.eval(`(async () => { await new Promise(r => requestAnimationFrame(r)); return __HC.ray(${s.p[0]}, ${s.p[1] + .5}, ${s.p[2]}, { damage: 26, range: 300 }); })()`); await sleep(120); }
-    const boomed = await B.until(`__HC.expl.length > ${e0}`, 6000); await sleep(800);
-    if (!boomed) { info(`barrel ${i}: did not go off on B's page`); continue; }
-    const ex = (await B.eval(`__HC.expl.slice(${e0})`))[0], got = await B.eval(`__HC.dmg.slice(${d0})`);
-    const l = Math.hypot(ex.me[0] - ex.pos[0], ex.me[1] + 1 - ex.pos[1], ex.me[2] - ex.pos[2]), spec = s.kind === 'gas_cylinders' ? [210, 7.5] : [170, 6.5];
-    const want = l < spec[1] ? spec[0] * .5 * (1 - l / spec[1]) : 0, took = got.reduce((a, x) => a + x.a, 0);
-    ok(Math.abs(took - want) < .5, `${map} ${s.kind} at ${l.toFixed(2)} m from B (on B's page): B took ${took.toFixed(1)} (${spec[0]} x 0.5 x (1 - d / ${spec[1]}) = ${want.toFixed(1)})`);
-    row({ part: 'barrel', map, kind: s.kind, l, took, want });
+    // shots at the barrel until it is lit (once it is gone a ray would carry on to whoever stands behind it)
+    for (let k = 0; k < 4; k++) { const lit = await A.eval(`(() => { const it = __G.explosives.items.find(i => Math.hypot(i.pos.x - ${s.p[0]}, i.pos.z - ${s.p[2]}) < .05); return !it || !it.alive || it.hp <= 0 || it.fuse >= 0; })()`); if (lit) break; await A.eval(`(async () => { await new Promise(r => requestAnimationFrame(r)); return __HC.ray(${s.p[0]}, ${s.g0 + .5}, ${s.p[2]}, { damage: 26, range: 300 }); })()`); await sleep(120); }
+    const boomed = await B.until(`__HC.expl.length > ${e0}`, 6000); await sleep(2500);
+    if (!boomed) { info(`barrel ${i}: did not go off on B's page (set off already by a neighbour?)`); continue; }
+    // every blast on B's page in that time (a barrel can set off its neighbours), each worked out the way the game does for its own player
+    const exs = await B.eval(`__HC.expl.slice(${e0})`), got = await B.eval(`__HC.dmg.slice(${d0})`);
+    const wants = exs.map(ex => { const l = Math.hypot(ex.me[0] - ex.pos[0], ex.me[1] + 1 - ex.pos[1], ex.me[2] - ex.pos[2]), spec = ex.size > 2 ? [210, 7.5] : [170, 6.5]; return { l: +l.toFixed(2), want: l < spec[1] ? +(spec[0] * .5 * (1 - l / spec[1])).toFixed(1) : 0 }; });
+    const took = got.map(x => +x.a.toFixed(1)), inReach = wants.filter(w => w.want > 0).map(w => w.want), srt = a => [...a].sort((x, y) => x - y);
+    const match = took.length === inReach.length && srt(took).every((a, j) => Math.abs(a - srt(inReach)[j]) < .5);
+    ok(match, `${map} ${s.kind}, B ${wants[0].l} m from it: ${exs.length} blast(s) on B's page at ${wants.map(w => w.l + ' m').join(', ')}; B took ${took.join(' + ') || 'nothing'} (0.5 x damage x (1 - d / radius) for each in reach: ${inReach.join(' + ') || 'nothing'})`);
+    row({ part: 'barrel', map, kind: s.kind, wants, took });
   }
   await A.eval('__HC.god = false'); await B.eval('__HC.god = false');
 }
