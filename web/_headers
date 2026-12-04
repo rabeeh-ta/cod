@@ -1,0 +1,22 @@
+# Headers for the static files (Workers Static Assets reads this file; it is not served). Everything else keeps Cloudflare's
+# default, "public, max-age=0, must-revalidate": a browser keeps a copy but asks whether it changed before each use, so a page
+# never mixes old and new files.
+
+# Area 51's model pictures. scripts/area51-models.mjs names each one by a hash of its bytes (apc-0-color.3f2a9c41d0.jpg): a
+# changed picture is a new name, so a browser can keep these a year without asking (some 110 questions fewer each time Area 51
+# loads), and an old page still finds the names it knows.
+/maps/area51/models/v/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+# The models' geometry (Area 51's .bin files, Maram's .glb). Cloudflare compresses a file by its type and passes
+# application/octet-stream and model/gltf-binary through as they are; it compresses application/x-protobuf, another binary
+# type. Only the maps read these, with fetch() and arrayBuffer(), which never look at the type. About half the bytes
+# (Area 51's 5.1 MB of geometry comes as about 2.5 MB).
+/maps/area51/models/*.bin
+  ! Content-Type
+  Content-Type: application/x-protobuf
+
+/maps/maram/maram.glb
+  ! Content-Type
+  Content-Type: application/x-protobuf

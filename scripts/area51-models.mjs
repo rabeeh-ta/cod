@@ -15,7 +15,7 @@
 // its footprint at the origin and its wheels on y = 0. The collision is boxes in that space: each 30 cm column of the model,
 // from its lowest surface to its highest, the columns of one height merged. The map turns a model only by quarter turns, so
 // the boxes stay square to the world.
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, renameSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { inflateSync, deflateSync } from 'node:zlib';
@@ -311,13 +311,13 @@ async function convert(id, cfg) {
   tidy(id, cfg);
 }
 
-/* A JPEG packed tighter by jpegtran (its Huffman tables made for the picture, nothing else kept): the same pixels, a few per cent
+/* A JPEG packed tighter by jpegtran (its Huffman tables made for the picture, nothing else kept but its colour profile): the same pixels, a few per cent
    smaller. Baseline, not progressive: a progressive JPEG took Chrome more than twice as long to put on the card (4.7 ms to 11.5 ms
    for a 1024 px picture, 3 Dec), and a picture first seen in the middle of a match is put on the card in a frame. Skipped
    where jpegtran is not installed. */
 function pack(file) {
   if (!/\.jpe?g$/i.test(file)) return;
-  try { const tmp = file + '.packed'; execFileSync('jpegtran', ['-optimize', '-copy', 'none', '-outfile', tmp, file], { stdio: 'ignore' });
+  try { const tmp = file + '.packed'; execFileSync('jpegtran', ['-optimize', '-copy', 'icc', '-outfile', tmp, file], { stdio: 'ignore' });
     if (readFileSync(tmp).length < readFileSync(file).length) renameSync(tmp, file); else rmSync(tmp); } catch { /* no jpegtran: left as sips wrote it */ }
 }
 
@@ -329,7 +329,9 @@ function pack(file) {
      in stripes), which three.js can only draw wrongly
    - the same picture twice in one model (pixel for pixel) is kept once, and both materials point at it
    - `small` (see MODELS): the pictures of a material with only a few triangles are made smaller
-   Pictures no material points at any more are deleted. */
+   Pictures no material points at any more are deleted. Last, every picture goes into models/v/ under a name that carries a hash of
+   its bytes (apc-0-color.3f2a9c41d0.jpg): a changed picture is a new name, so web/_headers lets browsers keep everything in v/ for
+   a year without asking again, and a page never gets a new picture under an old name. */
 function tidy(id, cfg) {
   const file = join(OUT, id + '.json'), man = JSON.parse(readFileSync(file, 'utf8')), tmp = mkdtempSync(join(tmpdir(), 'a51-tidy-'));
   const tris = []; for (const p of man.parts) tris[p.material] = (tris[p.material] || 0) + p.indices / 3;
@@ -364,6 +366,16 @@ function tidy(id, cfg) {
   }
   const now = new Set(man.materials.flatMap(m => [m.map, m.normal, m.orm]).filter(Boolean));
   for (const name of was) if (!now.has(name)) rmSync(join(OUT, name), { force: true });
+  mkdirSync(join(OUT, 'v'), { recursive: true });
+  const named = new Map();
+  for (const m of man.materials) for (const k of ['map', 'normal', 'orm']) { const name = m[k]; if (!name) continue;
+    if (!named.has(name)) { const data = readFileSync(join(OUT, name)), h = createHash('sha1').update(data).digest('hex').slice(0, 10);
+      const to = 'v/' + name.replace(/^v\//, '').replace(/\.[0-9a-f]{10}(\.\w+)$/, '$1').replace(/(\.\w+)$/, '.' + h + '$1');
+      if (to !== name) writeFileSync(join(OUT, to), data); named.set(name, to); }
+    m[k] = named.get(name); }
+  const kept = new Set(named.values()), mine = f => f.startsWith(id + '-') && /^\d+-(color|normal|orm)[.]/.test(f.slice(id.length + 1));
+  for (const f of readdirSync(OUT)) if (mine(f) && /\.(jpg|png)$/.test(f)) rmSync(join(OUT, f));                  // the unversioned names
+  for (const f of readdirSync(join(OUT, 'v'))) if (mine(f) && !kept.has('v/' + f)) rmSync(join(OUT, 'v', f));       // older versions
   writeFileSync(file, JSON.stringify(man));
   rmSync(tmp, { recursive: true, force: true });
 }
