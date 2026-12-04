@@ -33,6 +33,36 @@
   function hash(i, j = 0, k = 0) { let h = (Math.imul(i | 0, 374761393) + Math.imul(j | 0, 668265263) + Math.imul(k | 0, 2147483647)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
   function noise2(x, z) { const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz); return lerp(lerp(hash(xi, zi), hash(xi + 1, zi), u), lerp(hash(xi, zi + 1), hash(xi + 1, zi + 1), u), v); }
   const fbm2 = (x, z, o = 4) => { let s = 0, a = 0.5, n = 0; for (let i = 0; i < o; i++) { s += a * noise2(x, z); n += a; x *= 2.03; z *= 2.03; a *= 0.5; } return s / n; };
+  /* Low and Medium: every picture over 256 px is drawn at half its size, a quarter of the memory on the card, made so as it arrives
+     (60 frames a second first: those settings are for the cards that need it). The quality when the map loads decides it; a change
+     in the middle of a match leaves the pictures as they are until the next map. `flip`: a picture three.js would turn upside down
+     as it puts it on the card (a picture of the photographs and the ground; the models' are not) is turned here instead, since a
+     resized one cannot be turned there. Anything that fails keeps the picture as it came. */
+  const halfOn = G => ['low', 'medium'].includes(G.quality && G.quality.name) && typeof createImageBitmap === 'function';
+  /* Whether this browser turns a picture over as it resizes it (imageOrientation 'flipY'): a browser that ignored the option
+     without saying so would lay the ground and the hills upside down. Tried once on a 2 x 4 picture, red over blue, made 1 x 2:
+     turned over, its top comes back blue. Where it does not, those pictures stay at full size. */
+  let flipWorks = null;
+  const canFlip = () => flipWorks || (flipWorks = (async () => {
+    try { const c = document.createElement('canvas'); c.width = 2; c.height = 4; const g = c.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 2, 2); g.fillStyle = '#0000ff'; g.fillRect(0, 2, 2, 2);
+      const b = await createImageBitmap(c, { resizeWidth: 1, resizeHeight: 2, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'flipY' });
+      const d = document.createElement('canvas'); d.width = 1; d.height = 2; const h = d.getContext('2d'); h.drawImage(b, 0, 0); const p = h.getImageData(0, 0, 1, 1).data;
+      return p[2] > 200 && p[0] < 60; } catch (e) { return false; } })());
+  async function halve(t, flip) {
+    const im = t && t.image; if (!im || !(im.width > 256)) return t;
+    if (flip && !(await canFlip())) return t;
+    try { t.image = await createImageBitmap(im, { resizeWidth: im.width >> 1, resizeHeight: im.height >> 1, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...(flip ? { imageOrientation: 'flipY' } : {}) }); if (flip) t.flipY = false; }
+    catch (e) { /* kept at full size */ }
+    return t;
+  }
+  /* A line added to one of the game's shaders after its anchor. A new export of the game may move or rename the anchor: then the
+     shader is left as the game's and the console says what is missing, once, instead of the line silently not being there. */
+  const warned = new Set();
+  function after(src, anchor, add, what) {
+    if (src.split(anchor).length === 2) return src.replace(anchor, anchor + add);
+    if (!warned.has(what)) { warned.add(what); console.warn('[area51] ' + what + ': the shader line "' + anchor + '" moved; drawn without it'); }
+    return src;
+  }
 
   /* ------------------------------------------------------------------ the plan, in metres
      x runs west to east, z north to south; the gate is on the west side. Measured from Irfan's picture from above
@@ -117,7 +147,7 @@
      hangars and the barracks, pass after pass. Each route is a soft dark band with a pair of ruts in it, drawn two or three
      times a little apart; under the parked lorries the ground is darker gravel. Painted once into one picture laid over
      the yard: nothing is drawn where concrete lies or outside the slanted corner. */
-  const TRACK_RECT = [FENCE.x0, FENCE.z0, FENCE.x1, FENCE.z1];
+  const TRACK_RECT = [FENCE.x0, FENCE.z0, FENCE.x1, FENCE.z1], TRACK_TILES = { n: 32, on: null };      // on: which squares of the picture have paint (makeMaterials); null draws them all
   const TRACKS = [
     [[-51, 13.2], [-44, 13], [-34, 10], [-22, 6.5], [-13, 9], [-6, 17]],
     [[-51, 13.2], [-45, 11], [-38, 2], [-30, -8], [-18, -13.5], [-4, -13.5], [8, -10], [16, -2], [18.5, 7]],
@@ -155,24 +185,34 @@
   }
   async function makeMaterials(G) {
     const T = G.THREE, loader = new T.TextureLoader(), aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), mats = {};
-    const one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); return t; };
+    const half = halfOn(G), one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); if (half) await halve(t, true); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); return t; };
+    /* A set whose pictures do not load is drawn in one flat colour of its own, and said: one lost file used to stop the whole map
+       from starting. The stand-ins are a colour, a flat relief and an even roughness. */
+    const FLAT = { plaster: '#c9c0ac', yard: '#9a7f60', desert: '#b08e78' };
+    const flat = (css, srgb, tile) => { const c = document.createElement('canvas'); c.width = c.height = 4; const g = c.getContext('2d'); g.fillStyle = css; g.fillRect(0, 0, 4, 4); const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.repeat.set(1 / tile, 1 / tile); return t; };
     const own = async (name, file, tile, macro, color = 0xffffff) => {
-      const [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]);
+      let albedo, normal, orm, size = 1024;
+      try { [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]); size = albedo.image.width; }
+      catch (e) { console.warn('[area51] the ' + file.split('/').pop() + ' pictures did not load; what they cover is drawn plain'); albedo = flat(FLAT[name] || '#9a9488', true, tile); normal = flat('#8080ff', false, tile); orm = flat('#ffd080', false, tile); }
       const src = G.mats.get('concrete', { vertexColors: true }), m = src.clone();
       m.map = albedo; m.normalMap = normal; m.roughnessMap = m.metalnessMap = m.aoMap = orm; m.color.set(color); m.roughness = 1; m.metalness = 0; m.normalScale.set(1.2, 1.2); m.vertexColors = true;
       m.defines = { ...src.defines };
-      const uniforms = { uSlWet: G.mats.uniforms.wet, uSlWetP: { value: new T.Vector4(0.3, 0.5, 0.6, 0) }, uSlMacro: { value: new T.Vector4(...macro) }, uSlUv: { value: new T.Vector3(1, 1, albedo.image.width) }, uSlX: { value: new T.Vector2(1, 0) } };
+      const uniforms = { uSlWet: G.mats.uniforms.wet, uSlWetP: { value: new T.Vector4(0.3, 0.5, 0.6, 0) }, uSlMacro: { value: new T.Vector4(...macro) }, uSlUv: { value: new T.Vector3(1, 1, size) }, uSlX: { value: new T.Vector2(1, 0) } };
       m.onBeforeCompile = shader => { src.onBeforeCompile(shader); Object.assign(shader.uniforms, uniforms); };
       m.customProgramCacheKey = src.customProgramCacheKey; m.name = 'a51_' + name;
       return (mats[name] = m);
     };
     /* The quality the map's own shaders draw at (0 low, 1 medium, 2 high, 3 ultra), kept in step with the game's setting every frame (the
        level's update). High and Ultra must look it (he could see no difference, 24 Nov): what each adds is listed where it is drawn */
-    mats.q = { value: 2 };
+    mats.q = { value: { low: 0, medium: 1, high: 2, ultra: 3 }[(G.quality && G.quality.name) || 'high'] ?? 2 };
+    /* The two grounds cover most of the screen, and what each quality adds there samples their pictures again: written as a branch
+       on a uniform, a compiler for Direct3D may take every branch for every pixel. So for these two the quality is a constant
+       built into the shader (one program per quality, made again when it changes: the level's update). */
+    const qConst = src => src.replace('uniform float uA51Q;\n', '#define uA51Q ' + mats.q.value.toFixed(1) + '\n');
     /* Sunlight through cloth and leaves (High and Ultra): with the sun behind a sail, a canvas or a leaf, it glows with the light coming
        through, most when the sun is straight behind it, less where it is edge-on to the sun */
     mats.backlit = (m, k = 0.55) => { const ob = m.onBeforeCompile, own0 = ob && ob !== T.Material.prototype.onBeforeCompile, pk = m.customProgramCacheKey && m.customProgramCacheKey !== T.Material.prototype.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null;
-      m.onBeforeCompile = (sh, r) => { if (own0) ob.call(m, sh, r); const E = '#include <lights_fragment_end>'; if (sh.fragmentShader.split(E).length !== 2) return; sh.uniforms.uA51Q = mats.q;
+      m.onBeforeCompile = (sh, r) => { if (own0) ob.call(m, sh, r); const E = '#include <lights_fragment_end>'; if (sh.fragmentShader.split(E).length !== 2) { after(sh.fragmentShader, E, '', 'sunlight through cloth and leaves'); return; } sh.uniforms.uA51Q = mats.q;
         sh.fragmentShader = 'uniform float uA51Q;\n' + sh.fragmentShader.replace(E, E + `
   #if NUM_DIR_LIGHTS > 0
   if (uA51Q > 1.5) { vec3 blL = directionalLights[0].direction; float blB = pow(max(dot(-geometryViewDir, blL), 0.0), 3.0) * (0.55 + 0.45 * (1.0 - abs(dot(geometryNormal, blL))));
@@ -196,12 +236,12 @@
     { const m = mats.yard, ob = m.onBeforeCompile, A = 'vec4 sampledDiffuseColor = texture2D(map, slUv);', B = 'slORM = texture2D(roughnessMap, slUv);';
       m.onBeforeCompile = (shader, r) => { ob(shader, r); const f = shader.fragmentShader; if (f.split(A).length !== 2 || f.split(B).length !== 2) { console.warn('[area51] the yard shader anchor moved; the yard keeps the picture\'s own colour'); return; }
         shader.uniforms.uA51Q = mats.q;
-        let g = 'uniform float uA51Q;\n' + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61); float slTb = uA51Q > 1.5 ? smoothstep(0.3, 0.7, slN3(vec3(vSlPos.xz * 0.07, 2.3))) : 0.0;
+        let g = qConst('uniform float uA51Q;\n') + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61); float slTb = uA51Q > 1.5 ? smoothstep(0.3, 0.7, slN3(vec3(vSlPos.xz * 0.07, 2.3))) : 0.0;
   vec4 sampledDiffuseColor = texture2D(map, slUv); if (slTb > 0.001) sampledDiffuseColor = mix(sampledDiffuseColor, texture2D(map, slQ2), slTb);
   ` + pale(LOOK.yard) + MICRO).replace(B, 'slORM = texture2D(roughnessMap, slUv); if (slTb > 0.001) slORM = mix(slORM, texture2D(roughnessMap, slQ2), slTb);');
         if (g.split(NRM).length === 2) g = g.replace(NRM, NRM2); else console.warn('[area51] the ground normal anchor moved; no fine relief up close');
         shader.fragmentShader = g; };
-      m.customProgramCacheKey = () => 'a51-yard'; }
+      m.customProgramCacheKey = () => 'a51-yard-q' + mats.q.value; }
     { // the desert picture repeats every 11 m, and from the roofs its pale patches line up into a grid: a second copy, turned
       // and shifted, is mixed in by a slow noise, and far off both fade towards the picture's average colour
       const m = mats.desert, ob = m.onBeforeCompile;
@@ -209,7 +249,7 @@
         const A = 'vec4 sampledDiffuseColor = texture2D(map, slUv);', B = 'slORM = texture2D(roughnessMap, slUv);', f = shader.fragmentShader;
         if (f.split(A).length !== 2 || f.split(B).length !== 2) { console.warn('[area51] the desert shader anchors moved; its picture repeats in a grid'); return; }
         shader.uniforms.uA51Q = mats.q;
-        let g = 'uniform float uA51Q;\n' + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61);
+        let g = qConst('uniform float uA51Q;\n') + f.replace(A, `vec2 slQ2 = mat2(0.799, 0.602, -0.602, 0.799) * slUv * 0.87 + vec2(0.37, 0.61);
   float slTb = smoothstep(0.3, 0.7, slN3(vec3(vSlPos.xz * 0.055, 4.1)));
   vec4 sampledDiffuseColor = mix(texture2D(map, slUv), texture2D(map, slQ2), slTb);
   sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, textureLod(map, slUv, 12.0).rgb, 0.8 * smoothstep(35.0, 200.0, length(vViewPosition)));
@@ -218,7 +258,7 @@
           .replace(B, 'slORM = mix(texture2D(roughnessMap, slUv), texture2D(roughnessMap, slQ2), slTb);');
         if (g.split(NRM).length === 2) g = g.replace(NRM, NRM2); else console.warn('[area51] the ground normal anchor moved; no fine relief up close');
         shader.fragmentShader = g; };
-      m.customProgramCacheKey = () => 'a51-desert'; }
+      m.customProgramCacheKey = () => 'a51-desert-q' + mats.q.value; }
     const game = { concrete: 'concrete', slab: 'concrete_dirty', corr: 'corrugated_roof', link: 'chainlink', galv: 'steel_galv', steel: 'steel_dark', worn: 'steel_worn', rust: 'steel_rust', paint: 'paint_white', tarp: 'tarp', tire: 'tire', wood: 'wood_pallet', hazard: 'hazard_stripes' };
     for (const [k, v] of Object.entries(game)) mats[k] = G.mats.get(v, { vertexColors: true });
     const plain = (name, color, rough, metal, extra = {}) => { const m = new T.MeshStandardMaterial({ color, roughness: rough, metalness: metal, vertexColors: true, ...extra }); m.name = 'a51_' + name; return (mats[name] = m); };
@@ -306,8 +346,18 @@
     plain('track', 0xffffff, 0.9, 0, { ...decal, polygonOffsetFactor: -3, polygonOffsetUnits: -6, map: canvasTex(64, 64, (g) => { const gr = g.createLinearGradient(0, 0, 64, 0);       // a band soft at both edges, the tread's bars faint along it
       gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.28, 'rgba(255,255,255,0.42)'); gr.addColorStop(0.72, 'rgba(255,255,255,0.42)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
       for (let y = 0; y < 64; y += 8) { g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(16, y, 32, 4); } }, true) });
-    const low = ((G.quality && G.quality.name) || 'high') === 'low';
-    plain('tracks', 0xffffff, 1, 0, { ...decal, polygonOffsetFactor: -2, polygonOffsetUnits: -4, map: canvasTex(low ? 1024 : 2048, low ? 856 : 1712, paintTracks) }); mats.tracks.vertexColors = false;
+    /* The tracks' picture: 2048 px across, 1024 on Low (a quarter of the memory), painted again when the quality crosses Low in the
+       middle of a match. Where it is empty the picture is not laid at all: the yard is cut into TRACK_TILES squares and only
+       those with paint in them or beside them are drawn (the build reads TRACK_TILES), so the yard is not shaded a second time
+       for nothing. A square's neighbours are kept so the picture is the same however far off its blur reaches. */
+    let tracksLow = ((G.quality && G.quality.name) || 'high') === 'low';
+    const tracksTex = low => canvasTex(low ? 1024 : 2048, low ? 856 : 1712, paintTracks);
+    plain('tracks', 0xffffff, 1, 0, { ...decal, polygonOffsetFactor: -2, polygonOffsetUnits: -4, map: tracksTex(tracksLow) }); mats.tracks.vertexColors = false;
+    { const c = mats.tracks.map.image, W = c.width, H = c.height, N = TRACK_TILES.n, px = c.getContext('2d').getImageData(0, 0, W, H).data, paint = new Uint8Array(N * N);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3]) paint[Math.min(N - 1, Math.floor((1 - (y + 0.5) / H) * N)) * N + Math.min(N - 1, Math.floor(x / W * N))] = 1;    // row j counts up the picture, as v does
+      const on = new Uint8Array(N * N); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (paint[j * N + i]) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && ii < N && jj >= 0 && jj < N) on[jj * N + ii] = 1; }
+      TRACK_TILES.on = on; }
+    mats.tracksQ = q => { if ((q === 0) === tracksLow) return; tracksLow = q === 0; const old = mats.tracks.map; mats.tracks.map = tracksTex(tracksLow); old.dispose(); };
     plain('line', 0xffffff, 0.8, 0, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
     /* The hangars' walls (114): upright boards weathered grey, some warmer, a dark gap between each, the grain running up them,
        rust run down from the nails. One picture 2.4 m square (twelve boards), a joint across its foot, so a wall has one at
@@ -375,9 +425,9 @@
     // wind: cloth carries its sway in its uv (x how free, y a phase); the net works it out from where it is
     mats.wind = { value: 0 };
     plain('wcloth', 0xffffff, 0.95, 0, { side: T.DoubleSide });
-    mats.wcloth.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    mats.wcloth.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', `
   { float w = uv.x, ph = uv.y; transformed.y += w * (0.05 * sin(uTime * 2.1 + ph + position.x * 0.7) + 0.022 * sin(uTime * 4.7 + ph * 2.3 + position.z * 1.1));
-    transformed.xz += w * 0.02 * vec2(sin(uTime * 1.7 + ph), cos(uTime * 1.3 + ph * 1.7)); }`); };
+    transformed.xz += w * 0.02 * vec2(sin(uTime * 1.7 + ph), cos(uTime * 1.3 + ph * 1.7)); }`, 'the canvas moving in the wind'); };
     mats.wcloth.customProgramCacheKey = () => 'a51-wcloth';
 
     plain('acacia', 0xffffff, 0.8, 0, { side: T.DoubleSide, alphaTest: 0.5, map: canvasTex(256, 256, (g) => { const r = rng(808);
@@ -388,10 +438,10 @@
       for (const col of ['#a98a56', '#5a4c36', '#dcc691']) for (let k = 0; k < 34; k++) { const x = r() * 512, y = r() * 512, rad = [...Array(9)].map(() => 18 + r() * 40); g.fillStyle = col;
         for (const ox of [-512, 0, 512]) for (const oy of [-512, 0, 512]) { if (x + ox < -60 || x + ox > 572 || y + oy < -60 || y + oy > 572) continue; g.beginPath(); rad.forEach((d, j) => { const a = j / 9 * TAU; g.lineTo(x + ox + Math.cos(a) * d, y + oy + Math.sin(a) * d); }); g.fill(); } }
       g.globalCompositeOperation = 'destination-out'; for (let k = 0; k < 1500; k++) { const x = r() * 512, y = r() * 512, a = 3 + r() * 7, b = 2 + r() * 4, rot = r() * TAU; for (const ox of [-512, 0, 512]) for (const oy of [-512, 0, 512]) { if (x + ox < -12 || x + ox > 524 || y + oy < -12 || y + oy > 524) continue; g.beginPath(); g.ellipse(x + ox, y + oy, a, b, rot, 0, TAU); g.fill(); } } }, true) });
-    { const n0 = mats.net; n0.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    { const n0 = mats.net; n0.onBeforeCompile = sh => { sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', `
   { vec2 q = clamp((position.xz - vec2(32.4, -32.4)) / vec2(7.4, 7.2), 0.0, 1.0); float top = sin(3.14159 * q.x) * sin(3.14159 * q.y) * step(3.37, position.y), hang = clamp((3.42 - position.y) / 0.5, 0.0, 1.0);
     transformed.y += top * (0.06 * sin(uTime * 1.6 + position.x * 0.8 + position.z * 0.5) + 0.02 * sin(uTime * 3.9 + position.x * 2.0));
-    transformed.xz += hang * 0.09 * vec2(sin(uTime * 2.2 + position.x * 1.3 + position.z), cos(uTime * 1.9 + position.z * 1.1)); }`); }; n0.customProgramCacheKey = () => 'a51-net'; }
+    transformed.xz += hang * 0.09 * vec2(sin(uTime * 2.2 + position.x * 1.3 + position.z), cos(uTime * 1.9 + position.z * 1.1)); }`, 'the camo net moving in the wind'); }; n0.customProgramCacheKey = () => 'a51-net'; }
     if (mats.acacia) mats.backlit(mats.acacia, 0.5);            // the acacias' leaf sprays glow with the sun behind them (High, Ultra)
     return mats;
   }
@@ -435,8 +485,15 @@
   const MODELS = ['ural', 'forklift', 'suv', 'renault', 'marmot', 'crate1', 'crate2', 'crate3', 'crate5', 'pallet', 'tyre', 'ibc', 'table', 'jerry', 'bicycle', 'bench', 'hoist', 'gen', 'genset', 'ammo', 'acacia', 'acunit', 'hvac', 'apc', 'rtu'], MDIR = '/maps/area51/models/';
   async function loadModels(G) {
     const T = G.THREE, out = {}, aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1), loader = new T.TextureLoader();
-    const get = (file, how) => fetch(MDIR + file).then(r => { if (!r.ok) throw new Error(file + ' ' + r.status); return r[how](); });
-    const tex = async (file, srgb) => { if (!file) return null; const t = await loader.loadAsync(MDIR + file); t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; };
+    // a file that is not there is answered with the game's own page (the server's fallback for invite links), so a page is refused as well as an error
+    const get = (file, how) => fetch(MDIR + file).then(r => { if (!r.ok || /text\/html/.test(r.headers.get('content-type') || '')) throw new Error(file + ' ' + (r.ok ? 'missing' : r.status)); return r[how](); });
+    // a picture two materials share (scripts/area51-models.mjs keeps a repeated one once) is loaded and put on the card once; half size on Low and Medium (halve)
+    const half = halfOn(G), cache = new Map();
+    const tex = (file, srgb) => { if (!file) return null; const key = file + (srgb ? '|srgb' : '');
+      if (!cache.has(key)) cache.set(key, loader.loadAsync(MDIR + file).then(async t => {
+        if (half) await halve(t, false);
+        t.flipY = false; t.anisotropy = aniso; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; return t; }));
+      return cache.get(key); };
     await Promise.all(MODELS.map(async id => {
       try {
         const [man, bin] = await Promise.all([get(id + '.json', 'json'), get(id + '.bin', 'arrayBuffer')]);
@@ -456,7 +513,7 @@
           return { geo: g, mat: mats[p.material] };
         });
         out[id] = { man, parts };
-      } catch (e) { console.warn('[area51] the ' + id + ' model did not load (' + e.message + '); its vehicle is built in code'); }
+      } catch (e) { console.warn('[area51] the ' + id + ' model did not load (' + e.message + '); what it draws is built in code'); }
     }));
     return out;
   }
@@ -1029,7 +1086,8 @@
       else v.solid('steel', -0.98, 0.85, -0.88, -0.62, 1.2, 0.88, { tint: [0.62, 0.62, 0.6] });
     }
     // the forklift "04 STORES YARD LIFT" (26-28)
-    if (!placeModel('forklift', -39.7, 12.5, 0, 'forklift')) {      // east and south of the code one's place: between the intro camera's first pass and its last const v = vehicle(-42, 10.5, true, 1, [0.92, 0.72, 0.3]);
+    if (!placeModel('forklift', -39.7, 12.5, 0, 'forklift')) {      // east and south of the code one's place: between the intro camera's first pass and its last
+      const v = vehicle(-42, 10.5, true, 1, [0.92, 0.72, 0.3]);
       for (const u of [0.45, -0.95]) for (const s of [-1, 1]) v.wheel(u, s * 0.58, 0.33, 0.24);
       v.solid('paint', -1.35, 0.22, -0.6, 0.6, 1.15, 0.6); v.solid('steel', 0.62, 0, -0.42, 0.78, 2.55, 0.42, { tint: [0.4, 0.42, 0.38] });
       for (const s of [-0.28, 0.28]) v.solid('steel', 0.78, 0.04, s - 0.06, 1.95, 0.1, s + 0.06, { tint: [0.45, 0.45, 0.42] });
@@ -1043,7 +1101,24 @@
         for (let k = 0; k < 10; k++) beamPQ('steel', q(k / 10 * TAU), q((k + 1) / 10 * TAU), 0.025, 0.025, { tint: [0.15, 0.15, 0.15], hi: false }); beamPQ('steel', v.W3(0.36, 1.15, 0), c, 0.04, 0.04, { tint: [0.15, 0.15, 0.15], hi: false }); }
       cyl('paint', 'y', v.W3(-0.95, 2.26, 0.42), 0.07, 0.12, { tint: [1.6, 0.8, 0.15], n: 10 });
       for (const s of [-1, 1]) { v.draw('steel', 0.36, 2.0, s * 0.52 - 0.06, 0.48, 2.12, s * 0.52 + 0.06, { tint: [0.2, 0.2, 0.2], flat: true }); v.quad('paint', 'f', 0.486, s * 0.52 - 0.05, s * 0.52 + 0.05, 2.01, 2.11, [1.6, 1.55, 1.35]); } }
-    placeModel('apc', 10, -6, 2, 'apc');         // the APC, in the open yard north of the middle, nose to the gate: clear of the intro camera's pass from the barracks to the hangars
+    // the APC, in the open yard north of the middle, nose to the gate: clear of the intro camera's pass from the barracks to the hangars
+    if (!placeModel('apc', 10, -6, 2, 'apc')) {      // the model did not load: an eight-wheeled carrier built in code in its place, as long, wide and tall
+      const v = vehicle(10, -6, true, -1, OLIVE);
+      for (const u of [2.6, 1.0, -0.8, -2.4]) for (const s of [-1, 1]) v.wheel(u, s * 1.2, 0.55, 0.36);
+      v.solid('paint', -3.6, 0.5, -1.0, 3.3, 1.15, 1.0, { tint: OLIVE2 });                    // the belly between the wheels
+      v.solid('paint', -3.8, 1.1, -1.42, 3.5, 1.95, 1.42);                                    // the hull, over the wheels
+      v.solid('paint', 3.5, 1.1, -1.3, 3.85, 1.5, 1.3, { tint: OLIVE2 });                     // the nose plate
+      v.solid('paint', -1.3, 1.95, -0.75, 0.4, 2.5, 0.75, { tint: OLIVE2 });                  // the turret
+      beamPQ('steel', v.W3(0.4, 2.25, 0), v.W3(2.6, 2.25, 0), 0.09, 0.09, { tint: [0.24, 0.25, 0.22] });   // its gun
+      for (const s of [-1, 1]) { const sd = s > 0 ? 'l' : 'r';
+        v.quad('glass', 'f', 3.506, s * 0.62 - 0.38, s * 0.62 + 0.38, 1.66, 1.9);            // the driver's and commander's vision blocks
+        v.quad('paint', 'f', 3.858, s * 0.95 - 0.12, s * 0.95 + 0.12, 1.22, 1.42, [1.6, 1.55, 1.35]);     // head lamps
+        for (const u of [-2.9, -1.7, -0.5]) v.quad('steel', sd, s * 1.426, u - 0.16, u + 0.16, 1.55, 1.63, [0.2, 0.21, 0.19]);   // firing ports
+        v.quad('steel', sd, s * 1.426, 1.3, 2.5, 1.2, 1.9, [0.4, 0.42, 0.31]);              // the side door
+        v.solid('steel', -3.4, 1.95, s * 1.1 - 0.12, -2.2, 2.05, s * 1.1 + 0.12, { tint: [0.3, 0.31, 0.27] }); }   // the engine deck's grilles
+      v.solid('steel', -1.0, 2.5, -0.3, -0.4, 2.58, 0.3, { tint: [0.3, 0.31, 0.27] });        // the turret hatch
+      tail(v, -3.8, 1.1, 1.3);
+      placed.push({ name: 'apc', x: 10, y: 0, z: -6, yaw: Math.PI }); }
     // the compressor trailer by the comm block (6, 53-56): louvres, a gauge panel, fenders; the radar trailer by its south-east corner (7, 19)
     { /* The towable air compressor by the comm block (6, 53-56), to my own measure of such a machine: a single-axle chassis of two rails, a
          canopy 2.7 m long, 1.4 m wide and 1.1 m tall with its top edges rounded (a section worked out here, lofted along the length), two
@@ -1088,7 +1163,20 @@
       cyl('paint', 'y', W(-0.8, Y1 + 0.015, 0.25), 0.06, 0.03, { tint: hexLin('2c2f2f'), n: 10 });                                                                                                                                  // the fuel cap
       ph.addBox(W(X0 - 0.06, 0.44, -HW - 0.01), W(X1 + 0.06, Y1 + 0.02, HW + 0.01), { surface: 'metal' }); ph.addBox(W(-2.75, 0.3, -0.5), W(X0 - 0.06, 0.62, 0.5), { surface: 'metal' }); ph.addBox(W(-2.15, 0, 0.1), W(-1.95, 0.3, 0.3), { surface: 'metal', bulletOnly: true });
     }
-    placeModel('renault', -42, -6, 3, 'truck:radar');        // the radar truck: on the open ground west of the big truck, its nose to the gate
+    // the radar truck: on the open ground west of the big truck, its nose to the gate
+    if (!placeModel('renault', -42, -6, 3, 'truck:radar')) {      // the model did not load: a six-wheel truck built in code in its place, a set cabin on its back and the aerial folded down over it
+      const v = vehicle(-42, -6, false, 1, SAND), CAB = [0.8, 0.73, 0.58], BOX = [0.74, 0.7, 0.58];
+      for (const u of [3.6, -1.6, -3.1]) for (const s of [-1, 1]) v.wheel(u, s * 1.05, 0.55, 0.36);
+      v.solid('paint', -4.6, 0.62, -0.95, 5.05, 1.15, 0.95, { tint: vscale(SAND, 0.8) });     // the chassis
+      v.solid('paint', 3.0, 1.15, -1.25, 5.1, 2.95, 1.25, { tint: CAB }); v.solid('glass', 4.8, 1.95, -1.1, 5.12, 2.75, 1.1, { tint: [1, 1, 1], flat: true });
+      cab(v, { u1: 5.1, hw: 1.25, win: [1.95, 2.6], winU: [3.85, 4.75], door: [1.2, 2.8], doorU: [3.25, 4.8], grill: [1.3, 1.85, 0.7], lamp: 1.48, bump: [0.48, 0.85], mirror: [4.9, 2.3], step: 0.72, stepU: [4.3, 5.0] });
+      v.solid('paint', -4.6, 1.15, -1.3, 2.6, 3.3, 1.3, { tint: BOX });                       // the set cabin
+      for (const s of [-1, 1]) { const sd = s > 0 ? 'l' : 'r'; v.quad('steel', sd, s * 1.306, -0.2, 0.7, 1.3, 3.0, [0.5, 0.48, 0.4]); v.quad('grille', sd, s * 1.306, -3.9, -2.3, 2.4, 3.0); }      // its door and its louvres
+      v.quad('steel', 'b', -4.606, -0.5, 0.5, 1.3, 3.05, [0.5, 0.48, 0.4]); tail(v, -4.6, 0.8, 0.74); v.solid('steel', -4.76, 0.48, -1.15, -4.6, 0.66, 1.15, { tint: [0.3, 0.31, 0.3] });
+      v.solid('steel', -3.6, 3.3, -0.9, 1.9, 3.42, 0.9, { tint: [0.4, 0.4, 0.36] });          // the aerial's frame, laid flat on the roof
+      v.solid('grille', -3.4, 3.42, -1.05, 1.7, 3.9, 1.05, { tint: [1, 1, 1] });             // the aerial itself
+      fuel(v, 1.4, 1.0, 0.24, 1.0, 0.8);
+      placed.push({ name: 'truck:radar', x: -42, y: 0, z: -6, yaw: 3 * Math.PI / 2 }); }
     { /* The search radar by the comm block's south-east corner (7, 19, 109, 110): a low single-axle trailer on four screw legs, its draw bar toward
          the block; a plate deck with round corners over a dark frame, a stepped base plate, a flanged pedestal, and on a turntable (level():
          spinners) a tall narrow aerial leaning back: a thick frame round a face of dark and grey cells, ribs and the set box behind it, lugs
@@ -1225,7 +1313,10 @@
     for (const [x, z, n] of [[4.6, 12.8, 4], [3.2, 12.8, 3]]) for (let k = 0; k < n; k++) pallet(x, z, k * 0.15);
     // under the workshop's awning: the bench model (a bench, a tool chest, a tool board) for the code's chest and bench, the engine
     // hoist model for its crane, and a portable generator beside them
-    placeModel('gen', 2.4, 16.2, 1, 'generator');
+    if (!placeModel('gen', 2.4, 16.2, 1, 'generator')) {      // the model did not load: a small set in a tube frame, built in code in its place
+      solid('paint', 2.1, 0.12, 15.75, 2.7, 0.62, 16.65, { tint: [0.78, 0.2, 0.12] }); solid('steel', 2.14, 0.62, 15.8, 2.66, 0.78, 16.3, { tint: [0.16, 0.16, 0.16] });      // the engine's cowl, the tank on it
+      for (const x of [2.04, 2.76]) { for (const z of [15.68, 16.72]) beamPQ('steel', [x, 0, z], [x, 0.74, z], 0.04, 0.04, { tint: [0.2, 0.2, 0.2], hi: false }); beamPQ('steel', [x, 0.74, 15.68], [x, 0.74, 16.72], 0.04, 0.04, { tint: [0.2, 0.2, 0.2], hi: false }); }
+      cyl('steel', 'z', [2.4, 0.38, 16.68], 0.14, 0.06, { tint: [0.3, 0.3, 0.3], n: 12 }); }                                                                           // the pull-start's cover
     if (!placeModel('bench', 3.1, 21.0, BENCH_Q, 'workbench')) {
     solid('paint', 4.2, 0, 16.0, 5.6, 0.95, 17.0, { tint: [0.72, 0.18, 0.12] });                           // the red tool chest
     solid('wood', 3.6, 0.8, 20.2, 5.6, 0.88, 22.0, { tint: [0.7, 0.62, 0.5] }); for (const [x, z] of [[3.7, 20.3], [5.5, 20.3], [3.7, 21.9], [5.5, 21.9]]) solid('steel', x - 0.04, 0, z - 0.04, x + 0.04, 0.8, z + 0.04, { tint: [0.4, 0.4, 0.4] }); }
@@ -1538,7 +1629,9 @@
           const nx = -(bz - az) / L * w / 2, nz = (bx - ax) / L * w / 2, yy = onApron(ax, az) ? 0.0262 : y, Q = [[ax - nx, yy, az - nz], [bx - nx, yy, bz - nz], [bx + nx, yy, bz + nz], [ax + nx, yy, az + nz]];
           bld.face(mat, Q, [0, 1, 0], [[0, acc * uvs], [0, (acc + L) * uvs], [1, (acc + L) * uvs], [1, acc * uvs]], col, 'r'); acc += L; } };
       // the yard's wheel tracks and its darker gravel: one picture over the whole yard (makeMaterials paints it from TRACKS), a few millimetres up
-      { const [X0, Z0, X1, Z1] = TRACK_RECT, y = 0.0085; bld.face('tracks', [[X0, y, Z0], [X1, y, Z0], [X1, y, Z1], [X0, y, Z1]], [0, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 1, 1], 'r'); }
+      { const [X0, Z0, X1, Z1] = TRACK_RECT, y = 0.0085, N = TRACK_TILES.n, on = TRACK_TILES.on;       // square by square, the empty ones left out (see makeMaterials)
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { if (on && !on[j * N + i]) continue; const u0 = i / N, u1 = (i + 1) / N, v0 = j / N, v1 = (j + 1) / N, x0 = lerp(X0, X1, u0), x1 = lerp(X0, X1, u1), z0 = lerp(Z0, Z1, v0), z1 = lerp(Z0, Z1, v1);
+          bld.face('tracks', [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], [0, 1, 0], [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], [1, 1, 1], 'r'); } }
       const blob = (x, z, sx, sz, rot, col) => { const c = Math.cos(rot), sn = Math.sin(rot), y = onApron(x, z) ? 0.0265 : 0.0095, P = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * sx * c - b * sz * sn, y, z + a * sx * sn + b * sz * c]); bld.face('stain', P, [0, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]], col, 'r'); };
       /* Standing water and wet mud: where the wash bay's hose runs off over the apron, round the water tank's tap and trough, and in
          the deepest of the yard's wheel ruts. Each is a patch of dark wet earth (it shines a little) with the water lying in its
@@ -1943,7 +2036,7 @@
   function sway(mat, key) {
     const time = { value: 0 };
     mat.onBeforeCompile = sh => { sh.uniforms.uTime = time;
-      sh.vertexShader = 'attribute float aSway; uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  { float ph = position.x * 0.9 + position.z * 1.3; transformed.x += aSway * (sin(uTime * 1.5 + ph) * 0.05 + sin(uTime * 3.3 + ph * 2.3) * 0.02); transformed.z += aSway * cos(uTime * 1.2 + ph * 1.7) * 0.04; }'); };
+      sh.vertexShader = 'attribute float aSway; uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', '\n  { float ph = position.x * 0.9 + position.z * 1.3; transformed.x += aSway * (sin(uTime * 1.5 + ph) * 0.05 + sin(uTime * 3.3 + ph * 2.3) * 0.02); transformed.z += aSway * cos(uTime * 1.2 + ph * 1.7) * 0.04; }', 'the scrub moving in the wind'); };
     mat.customProgramCacheKey = () => key;
     return time;
   }
@@ -2031,6 +2124,7 @@ void main(){
     try {
       const loader = new T.TextureLoader(), wide = G.renderer.capabilities.maxTextureSize >= 8192;
       const [pano, band] = await Promise.all([loader.loadAsync(PHOTO.dir + 'sky.jpg'), wide ? loader.loadAsync(PHOTO.dir + 'band.jpg') : null]);
+      if (halfOn(G)) await Promise.all([halve(pano, true), band && halve(band, true)]);       // the hills at 4096 px round on Low and Medium (halve)
       for (const t of [pano, band]) if (t) { t.colorSpace = T.SRGBColorSpace; t.wrapS = T.RepeatWrapping; t.wrapT = T.ClampToEdgeWrapping; t.anisotropy = Math.min(8, G.renderer.capabilities.getMaxAnisotropy()); }
       const sd = G.consts.sun.dir;
       Object.assign(mat.uniforms, { tPano: { value: pano }, tBand: { value: band || pano }, uBand: { value: band ? 1 : 0 }, uGain: { value: 2.1 }, uRot: { value: PHOTO.sunU - Math.atan2(sd.z, sd.x) / TAU } });
@@ -2222,10 +2316,16 @@ void main(){
       stoneGeo.setAttribute('normal', new T.BufferAttribute(nn, 3)); }
     const stoneTex = mats.desert.map.clone(); stoneTex.repeat.set(1, 1); stoneTex.needsUpdate = true;
     const stoneMat = new T.MeshStandardMaterial({ map: stoneTex, roughness: 0.92, metalness: 0 }); stoneMat.name = 'a51_pebbles';
-    const stones = new T.InstancedMesh(stoneGeo, stoneMat, S.length), M = new T.Matrix4(), Q = new T.Quaternion(), E = new T.Euler(), P = new T.Vector3(), SC = new T.Vector3(), C = new T.Color();
-    S.forEach(([x, z, sz], i) => { E.set((r() - 0.5) * 0.5, r() * TAU, (r() - 0.5) * 0.5); Q.setFromEuler(E); SC.set(sz * (0.8 + 0.4 * r()), sz * (0.4 + 0.3 * r()), sz * (0.75 + 0.4 * r())); P.set(x, SC.y * 0.35, z); M.compose(P, Q, SC); stones.setMatrixAt(i, M);
-      const c = PAL[Math.floor(r() * PAL.length)], g = 0.85 + 0.25 * r(); C.setRGB(c[0] * g, c[1] * g, c[2] * g); stones.setColorAt(i, C); });
-    stones.name = 'a51:pebbles'; stones.receiveShadow = true; stones.castShadow = true; stones.frustumCulled = false; root.add(stones);      // layer 0 only: layer 1 is drawn over everything (the gun's pass), and there the stones floated over what stood in front of them
+    /* The stones in squares of 32 m, one draw each with a bound round its own stones, so the squares out of view (and out of the
+       sun's shadow view) are not drawn: one draw of all 10,000 (800,000 triangles) was sent whole every frame, shadows too.
+       Each square keeps the stones in the order of the shuffled list, so the first so many of each (set(q)) are a fair share. */
+    const M = new T.Matrix4(), Q = new T.Quaternion(), E = new T.Euler(), P = new T.Vector3(), SC = new T.Vector3(), C = new T.Color(), SQ = 32, cellsOf = new Map();
+    S.forEach(([x, z, sz]) => { E.set((r() - 0.5) * 0.5, r() * TAU, (r() - 0.5) * 0.5); Q.setFromEuler(E); SC.set(sz * (0.8 + 0.4 * r()), sz * (0.4 + 0.3 * r()), sz * (0.75 + 0.4 * r())); P.set(x, SC.y * 0.35, z); M.compose(P, Q, SC);
+      const c = PAL[Math.floor(r() * PAL.length)], g = 0.85 + 0.25 * r(), k = Math.floor(x / SQ) + ',' + Math.floor(z / SQ);
+      (cellsOf.get(k) || cellsOf.set(k, []).get(k)).push([M.clone(), [c[0] * g, c[1] * g, c[2] * g]]); });
+    const stoneCells = [...cellsOf.values()].map(list => { const m = new T.InstancedMesh(stoneGeo, stoneMat, list.length);
+      list.forEach(([mx, col], i) => { m.setMatrixAt(i, mx); m.setColorAt(i, C.setRGB(col[0], col[1], col[2])); });
+      m.computeBoundingSphere(); m.name = 'a51:pebbles'; m.receiveShadow = true; m.castShadow = true; root.add(m); return m; });      // layer 0 only: layer 1 is drawn over everything (the gun's pass), and there the stones floated over what stood in front of them
     // dry grass: tufts along the walls' feet and the fence
     const U = [];
     for (const f of fps) for (const [ax, az, bx, bz, nx, nz] of edges(f)) { const L = Math.hypot(bx - ax, bz - az); for (let u = 0; u < L; u += 0.5) { if (r() > 0.7) continue; const t = u / L, d = 0.12 + r() * 0.55, px = ax + (bx - ax) * t + nx * d, pz = az + (bz - az) * t + nz * d; if (open(px, pz)) U.push([px, pz, 0.22 + r() * 0.26]); } }
@@ -2240,15 +2340,20 @@ void main(){
     for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI, dx = Math.cos(a) * 0.5, dz = Math.sin(a) * 0.5, b = tp.length / 3; tp.push(-dx, 0, -dz, dx, 0, dz, dx, 1, dz, -dx, 1, -dz); tu.push(0, 0, 1, 0, 1, 1, 0, 1); tn.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0); ti.push(b, b + 1, b + 2, b, b + 2, b + 3); }
     tg.setAttribute('position', new T.Float32BufferAttribute(tp, 3)); tg.setAttribute('uv', new T.Float32BufferAttribute(tu, 2)); tg.setAttribute('normal', new T.Float32BufferAttribute(tn, 3)); tg.setIndex(ti);
     const tm = mats.backlit(new T.MeshStandardMaterial({ map: gt, alphaTest: 0.5, side: T.DoubleSide, roughness: 0.95, metalness: 0 }), 0.5); tm.name = 'a51_grass';
-    { const ob = tm.onBeforeCompile; tm.onBeforeCompile = (sh, rr) => { ob(sh, rr); sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    { const ob = tm.onBeforeCompile; tm.onBeforeCompile = (sh, rr) => { ob(sh, rr); sh.uniforms.uTime = mats.wind; sh.vertexShader = 'uniform float uTime;\n' + after(sh.vertexShader, '#include <begin_vertex>', `
   #ifdef USE_INSTANCING
   { vec2 gp = instanceMatrix[3].xz; float gw = uv.y * uv.y; transformed.x += sin(uTime * 1.8 + gp.x * 0.7 + gp.y * 0.4) * 0.07 * gw; transformed.z += cos(uTime * 1.3 + gp.y * 0.6) * 0.05 * gw; }
-  #endif`); }; }
+  #endif`, 'the dry grass moving in the wind'); }; }
     const tufts = new T.InstancedMesh(tg, tm, U.length);
     U.forEach(([x, z, h], i) => { E.set(0, r() * TAU, 0); Q.setFromEuler(E); SC.set(h * (0.9 + 0.4 * r()), h, h * (0.9 + 0.4 * r())); P.set(x, 0, z); M.compose(P, Q, SC); tufts.setMatrixAt(i, M); const g = 0.8 + 0.3 * r(); C.setRGB(g, g * 0.97, g * 0.9); tufts.setColorAt(i, C); });
     tufts.name = 'a51:grass'; tufts.receiveShadow = true; tufts.castShadow = false; tufts.frustumCulled = false; root.add(tufts);
     const NS = S.length, NU = U.length;
-    return { stones: NS, tufts: NU, set(q) { stones.count = q >= 3 ? NS : q === 2 ? Math.floor(NS * 0.35) : 0; stones.visible = stones.count > 0; stones.castShadow = q >= 3;
+    /* Ultra: the stones' shadows, only for the squares within 30 m of the eye. The sun's shadow picture covers the whole compound, so
+       every square was drawn into it each frame (800,000 triangles); farther off a stone's shadow is a speck smaller than a pixel. */
+    let ultra = false; const eye = new T.Vector3();
+    const near = cam => { if (!ultra || !cam) return; cam.getWorldPosition(eye); for (const m of stoneCells) m.castShadow = m.boundingSphere.distanceToPoint(eye) < 30; };
+    return { stones: NS, tufts: NU, cells: stoneCells.length, update: near, set(q) { const f = q >= 3 ? 1 : q === 2 ? 0.35 : 0;
+      ultra = q >= 3; for (const m of stoneCells) { m.count = Math.floor(m.instanceMatrix.count * f); m.visible = m.count > 0; m.castShadow = false; }
       tufts.count = q >= 3 ? NU : q === 2 ? Math.floor(NU * 0.4) : 0; tufts.visible = tufts.count > 0; } };
   }
 
@@ -2258,16 +2363,18 @@ void main(){
      The audio is made after the level, so this is put in place from the first frame's update. */
   function outdoorSound(G, box) {
     const au = G.audio; if (!au || !au.update || au._airHidden) return;
-    const up = au.update; au._airHidden = true;
+    const up = au.update; au._airHidden = true; let was = null, wasN = -1, rest = [];
     au.update = function (dt) {
       const lv = G.level, all = lv && lv.interiorBoxes;
       if (!Array.isArray(all) || !all.includes(box)) return up.call(this, dt);
-      const rest = all.filter(b => b !== box); lv.interiorBoxes = rest;
+      if (all !== was || all.length !== wasN) { was = all; wasN = all.length; rest = all.filter(b => b !== box); }      // made again only when the list changes, not every frame
+      lv.interiorBoxes = rest;
       if (!rest.length && au.setInterior) au.setInterior(0);      // an empty list leaves the sound's last answer standing
       try { return up.call(this, dt); } finally { lv.interiorBoxes = all; }
     };
   }
 
+  const cellKey = (i, j) => (i + 512) * 1024 + (j + 512);      // a 2 m square of the covered places as one number (a string made 81 of them a frame)
   function makeAir(G) {
     const T = G.THREE, tune = G.render.tune, thick = tune && Object.keys(tune).find(k => k.startsWith('volInterior'));
     const box = { min: new T.Vector3(WORLD.x0 - 6, -1, WORLD.z0 - 6), max: new T.Vector3(WORLD.x1 + 6, 40, WORLD.z1 + 6) };
@@ -2275,7 +2382,7 @@ void main(){
     return { box, near: 0, cells: null, update(eye) {        // how close the eye is to a covered place: the motes thicken there
       const c = this.cells; if (!c) return 0; let bd = 9;
       const gx = Math.floor(eye.x / 2), gz = Math.floor(eye.z / 2);
-      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) if (c.has((gx + i) + ',' + (gz + j))) bd = Math.min(bd, Math.max(0, Math.hypot(i, j) * 2 - 1.4));
+      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) if (c.has(cellKey(gx + i, gz + j))) bd = Math.min(bd, Math.max(0, Math.hypot(i, j) * 2 - 1.4));
       return (this.near = bd === 0 ? 1 : Math.max(0.3, 1 - bd / 8)); } };
   }
   /* Motes: grains in the air round the eye, drawn only where the sun reaches them (each looks up the sun's shadow map, as
@@ -2310,7 +2417,7 @@ void main(){
   gl_FragColor = vec4(uCol * a, a);
 }`;
   function makeMotes(G, root, air) {
-    const T = G.THREE, q = (G.quality && G.quality.name) || 'high', n = { low: 400, medium: 900, high: 1500, ultra: 2200 }[q] || 1500, seed = new Float32Array(n * 4), r = rng(7);
+    const T = G.THREE, COUNT = [400, 900, 1500, 2200], n = COUNT[3], seed = new Float32Array(n * 4), r = rng(7);       // made once for Ultra; each quality draws the first so many (set), so a change of quality in the middle of a match takes effect
     for (let i = 0; i < n * 4; i++) seed[i] = r();
     const g = new T.BufferGeometry(); g.setAttribute('seed', new T.BufferAttribute(seed, 4)); g.setAttribute('position', new T.BufferAttribute(new Float32Array(n * 3), 3));
     const sun = G.render.sun, u = { tShadow: { value: null }, uShadowMatrix: { value: new T.Matrix4() }, uHasShadow: { value: 0 }, uTime: { value: 0 }, uNear: { value: 0 }, uPx: { value: 800 },
@@ -2324,7 +2431,7 @@ void main(){
       const map = sun && sun.shadow && sun.shadow.map; u.tShadow.value = map ? map.texture : null; u.uHasShadow.value = map ? 1 : 0; if (map) u.uShadowMatrix.value.copy(sun.shadow.matrix);
       renderer.getDrawingBufferSize(size); u.uPx.value = size.y * 0.5 / Math.tan((cam.fov || 70) * Math.PI / 360);
     };
-    return { count: n, update(t) { u.uTime.value = t; } };
+    return { count: n, update(t) { u.uTime.value = t; }, set(q) { this.count = COUNT[q] || COUNT[2]; g.setDrawRange(0, this.count); } };
   }
   /* Beams, drawn: the haze is too thin to show light past a roof's edge into its shade, and its thickness is fixed when the
      game starts. For every floor square under a roof 1.9 to 7 m up that the sun reaches (a ray toward the sun gets out), a
@@ -2357,12 +2464,11 @@ void main(){
     for (let x = WORLD.x0 + C / 2; x < WORLD.x1; x += C) for (let z = WORLD.z0 + C / 2; z < WORLD.z1; z += C) {
       if (!ph.nav.isWalkable(x, z)) continue;
       const y = ph.groundHeight(x, z, 2.5);
-      if (underNet(x, z)) { cells.add(Math.floor(x / 2) + ',' + Math.floor(z / 2)); if ((Math.round(x / C) + Math.round(z / C)) % 2 === 0 && lit(x, y + 0.05, z)) rays.push([x, y, z, Math.max(0.5, 3.4 - y) / Math.max(sd.y, 0.2), 0.45]); continue; }
+      if (underNet(x, z)) { cells.add(cellKey(Math.floor(x / 2), Math.floor(z / 2))); if ((Math.round(x / C) + Math.round(z / C)) % 2 === 0 && lit(x, y + 0.05, z)) rays.push([x, y, z, Math.max(0.5, 3.4 - y) / Math.max(sd.y, 0.2), 0.45]); continue; }
       o.set(x, y + 0.2, z); const h = ph.raycast(o, up, 7);
-      if (h && h.dist > 1.7 && h.dist < 6.8) cells.add(Math.floor(x / 2) + ',' + Math.floor(z / 2));       // under a roof: the motes thicken there, but no beam is drawn (an open-sided roof at noon throws none: they stood out as white plumes)
+      if (h && h.dist > 1.7 && h.dist < 6.8) cells.add(cellKey(Math.floor(x / 2), Math.floor(z / 2)));       // under a roof: the motes thicken there, but no beam is drawn (an open-sided roof at noon throws none: they stood out as white plumes)
     }
     air.cells = cells;
-    if (((G.quality && G.quality.name) || 'high') === 'low') rays.length = 0;         // none at all on low
     const n = rays.length, P = new Float32Array(n * 12), side = new Float32Array(n * 4), along = new Float32Array(n * 4), seed = new Float32Array(n * 4), kk = new Float32Array(n * 4), idx = [], r = rng(31);
     rays.forEach(([x, y, z, L, k], i) => {
       const e = [x + sd.x * L, y + sd.y * L, z + sd.z * L], sv0 = r();
@@ -2375,14 +2481,22 @@ void main(){
     const u = { uSun: { value: sd }, uW: { value: C * 0.42 }, uCol: { value: new T.Color(1.0, 0.9, 0.72) }, uTime: { value: 0 }, uStrength: { value: 0.3 } };
     const m = new T.ShaderMaterial({ uniforms: u, vertexShader: BEAM_V, fragmentShader: BEAM_F, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide });
     const mesh = new T.Mesh(g, m); mesh.name = 'a51:beams'; mesh.renderOrder = 4; mesh.frustumCulled = n > 0; root.add(mesh);
-    return { count: n, update(t) { u.uTime.value = t; } };
+    return { count: n, update(t) { u.uTime.value = t; }, set(q) { mesh.visible = q > 0 && n > 0; } };         // none at all on low
   }
+  /* How many steps of 1/60 s a frame owes the cloth and the windsock. They used to take one step every frame whatever the frame's
+     length, so on a 120 Hz screen they moved twice as fast as on a 60 Hz one, and 2.4 times at 144 Hz. The time not yet stepped is
+     carried to the next frame: at 120 Hz that is one step every other frame. A frame within a tenth of a step of a whole number of
+     steps counts as that number, so at 60 Hz it is still exactly one step a frame (frames a millisecond early or late never add up
+     to a frame of none and a frame of two). `per`: steps are taken so many at a time (Medium moves its cloth in twos, every other
+     frame at 60 Hz). Never more than `most` in a frame: a slow frame slows the cloth, not the game. */
+  function owedSteps() { let acc = 0; return (dt, per, most) => { let s = Math.min(dt > 0 ? dt : 1 / 60, 0.1) * 60; const whole = Math.round(s); if (whole >= 1 && Math.abs(s - whole) < 0.1) s = whole;
+    acc += s; const n = Math.round(acc / per) * per; if (n <= 0) return 0; if (n > most) { acc = 0; return most; } acc -= n; return n; }; }
   /* The windsock (4, 7): a cone of cloth in five bands on a hoop at the mast's arm. Its middle line is a chain of points left to
      the wind and their weight (Verlet steps, each link kept to length): it streams out and lifts in a gust, sags and hangs
      when the wind drops, swings round as the wind backs, and whips at its tail. The cloth is drawn round the chain, full when
-     the wind fills it and flattening as it empties. On low quality it is set once and left. */
+     the wind fills it and flattening as it empties. On low quality it is left as it hangs. */
   function makeWindsock(G, root) {
-    const T = G.THREE, live = ((G.quality && G.quality.name) || 'high') !== 'low', N = 10, SEG = 14, LEN = 1.8, seg = LEN / N, base = [41.25, 5.75, 9], R0 = 0.3, R1 = 0.12;
+    const T = G.THREE, N = 10, SEG = 14, LEN = 1.8, seg = LEN / N, base = [41.25, 5.75, 9], R0 = 0.3, R1 = 0.12;
     const P = new Float32Array((N + 1) * 3), Q = new Float32Array((N + 1) * 3);
     for (let k = 0; k <= N; k++) { P.set([base[0] + k * seg, base[1] - k * k * 0.004, base[2]], k * 3); Q.set([base[0] + k * seg, base[1] - k * k * 0.004, base[2]], k * 3); }
     // rings of the drawn cloth: each band has its own first and last ring, so the colours meet in a line
@@ -2395,14 +2509,14 @@ void main(){
     const mesh = new T.Mesh(g, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: T.DoubleSide }));
     mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'a51:windsock'; mesh.matrixAutoUpdate = false; root.add(mesh);
     const hoop = new T.Mesh(new T.TorusGeometry(R0, 0.012, 5, 20), new T.MeshStandardMaterial({ color: 0x777772, roughness: 0.6, metalness: 0.6 })); hoop.name = 'a51:windsock'; hoop.matrixAutoUpdate = false; root.add(hoop);
-    const tv = new T.Vector3(), sv = new T.Vector3(), uv = new T.Vector3(), UP = new T.Vector3(0, 1, 0);
+    const tv = new T.Vector3(), sv = new T.Vector3(), uv = new T.Vector3(), UP = new T.Vector3(0, 1, 0), FWD = new T.Vector3(0, 0, 1), owed = owedSteps();
     const step = (t, h) => {
       const yaw = 0.45 + 0.5 * Math.sin(t * 0.11) + 0.22 * Math.sin(t * 0.31 + 1), spd = Math.min(1.3, Math.max(0.06, 0.62 + 0.5 * Math.sin(t * 0.37) * Math.sin(t * 0.91 + 1.3) + 0.2 * Math.sin(t * 1.7)));
       const wx = Math.cos(yaw), wz = Math.sin(yaw), h2 = h * h;
       for (let k = 1; k <= N; k++) { const o = k * 3, f = k / N, fl = spd * f;
         const ax = wx * spd * 15 - wz * Math.sin(t * 7.1 + k * 0.9) * 3.2 * fl, ay = -6.5 + spd * 2.4 + Math.sin(t * 5.3 + k * 1.2) * 2.0 * fl, az = wz * spd * 15 + wx * Math.sin(t * 7.1 + k * 0.9) * 3.2 * fl;
         const x = P[o], y = P[o + 1], z = P[o + 2]; P[o] = x + (x - Q[o]) * 0.955 + ax * h2; P[o + 1] = y + (y - Q[o + 1]) * 0.955 + ay * h2; P[o + 2] = z + (z - Q[o + 2]) * 0.955 + az * h2; Q[o] = x; Q[o + 1] = y; Q[o + 2] = z; }
-      for (let it = 0; it < 6; it++) for (let k = 1; k <= N; k++) { const o = k * 3, m = o - 3, dx = P[o] - P[m], dy = P[o + 1] - P[m + 1], dz = P[o + 2] - P[m + 2], d = Math.hypot(dx, dy, dz) || 1e-6, c = (d - seg) / d;
+      for (let it = 0; it < 6; it++) for (let k = 1; k <= N; k++) { const o = k * 3, m = o - 3, dx = P[o] - P[m], dy = P[o + 1] - P[m + 1], dz = P[o + 2] - P[m + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, c = (d - seg) / d;
         if (k === 1) { P[o] -= dx * c; P[o + 1] -= dy * c; P[o + 2] -= dz * c; } else { P[o] -= dx * c * 0.5; P[o + 1] -= dy * c * 0.5; P[o + 2] -= dz * c * 0.5; P[m] += dx * c * 0.5; P[m + 1] += dy * c * 0.5; P[m + 2] += dz * c * 0.5; } }
       return spd;
     };
@@ -2414,19 +2528,21 @@ void main(){
         for (let a = 0; a <= SEG; a++) { const an = a / SEG * 6.2832, w = 1 + 0.07 * Math.sin(t * 11 + k * 1.7 + an * 3) * spd * f, cs = Math.cos(an) * rr * w, sn = Math.sin(an) * ru * w, o = (r * (SEG + 1) + a) * 3;
           pos[o] = P[k * 3] + sv.x * cs + uv.x * sn; pos[o + 1] = P[k * 3 + 1] + sv.y * cs + uv.y * sn - (1 - full) * rr * 0.5 * f; pos[o + 2] = P[k * 3 + 2] + sv.z * cs + uv.z * sn; } });
       pa.needsUpdate = true; g.computeVertexNormals();
-      tv.set(P[3] - P[0], P[4] - P[1], P[5] - P[2]).normalize(); hoop.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), tv); hoop.position.set(base[0], base[1], base[2]); hoop.updateMatrix();
+      tv.set(P[3] - P[0], P[4] - P[1], P[5] - P[2]).normalize(); hoop.quaternion.setFromUnitVectors(FWD, tv); hoop.position.set(base[0], base[1], base[2]); hoop.updateMatrix();
     };
     let spd0 = 0.6; for (let k = 0; k < 240; k++) spd0 = step(k / 60, 1 / 60); draw2(4, spd0);
-    return { update(t, dt) { if (!live) return; const n = Math.min(3, Math.max(1, Math.round((dt || 1 / 60) * 60))); let sp = 0.6; for (let k = 0; k < n; k++) sp = step(t, 1 / 60); draw2(t, sp); } };
+    let sp = spd0;
+    return { update(t, dt, q) { if (q < 1) return; const n = owed(dt, 1, 3); if (!n) return; for (let k = 0; k < n; k++) sp = step(t, 1 / 60); draw2(t, sp); } };      // q: the quality of the moment (0 low: left as it hangs)
   }
   /* Cloth: the picnic canopy's six sheets and the dock's sail (the build lists them). Each is a grid of points joined to its
      neighbours and across its squares; some are held (a ridge, a rafter, a corner), the rest hang by their weight and move in
      the wind: Verlet steps, each join pulled back to its length a few times a step (cloth does not push, so only a join
      stretched too far is corrected). The wind presses on a sheet by how squarely it faces it and in waves of pressure
-     crossing the yard, so a sheet bellies, lifts and snaps. Low quality hangs them once and leaves them; medium moves them
-     every other frame; high and ultra every frame. */
+     crossing the yard, so a sheet bellies, lifts and snaps. Sixty steps a second on any screen (owedSteps). Low quality leaves
+     them as they hang; Medium moves them two steps at a time (every other frame at 60 Hz); High and Ultra step by step. A sheet
+     that is out of view, its shadow on the ground with it, is not moved: it carries on from where it stopped when it is seen again. */
   function makeCloths(G, root, specs, mats) {
-    const T = G.THREE, q = (G.quality && G.quality.name) || 'high', live = q !== 'low', every = q === 'medium' ? 2 : 1, list = [], WX = 0.86, WZ = 0.5;
+    const T = G.THREE, list = [], WX = 0.86, WZ = 0.5, sd = G.consts.sun.dir, owed = owedSteps(), fr = new T.Frustum(), pm = new T.Matrix4();
     // canvas as the pictures show it: sun-faded, blotched lighter and darker, a seam or two, a stitched patch
     const clothTex = (kind, seed) => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), r = rng(900 + seed * 13), P = kind === 'cream' ? ['#e4dfd2', '#efebe0', '#cdc5b0', '#d9d1bc', '#bdb399'] : ['#77734a', '#8a8150', '#5e663a', '#978b5c', '#565831'];
       g.fillStyle = P[0]; g.fillRect(0, 0, 256, 256);
@@ -2457,34 +2573,41 @@ void main(){
         : new T.MeshStandardMaterial({ color: new T.Color(s.color[0], s.color[1], s.color[2]), roughness: 0.93, metalness: 0, side: T.DoubleSide }), s.net ? 0.35 : 0.6);
       m.name = 'a51_cloth' + ci;
       m.name = 'a51_cloth'; const mesh = new T.Mesh(g, m); mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'a51:cloth'; mesh.matrixAutoUpdate = false; root.add(mesh);
-      list.push({ g, pa, pos, prev, pin, cons: new Float32Array(cons), n, ph: ci * 1.7, calm: s.calm == null ? 1 : s.calm });
+      // where it can be seen from: a ball round the sheet as it hangs and round its shadow on the ground (each point carried down the sun's ray), and 1.5 m to spare for its swing
+      const bb = new T.Box3(), pt = new T.Vector3(); for (let k = 0; k < n; k++) { const x = pos[k * 3], y = pos[k * 3 + 1], z = pos[k * 3 + 2], d = sd.y > 0.05 ? Math.max(0, y) / sd.y : 0; bb.expandByPoint(pt.set(x, y, z)); bb.expandByPoint(pt.set(x - sd.x * d, 0, z - sd.z * d)); }
+      const seen = bb.getBoundingSphere(new T.Sphere()); seen.radius += 1.5;
+      list.push({ g, pa, pos, prev, pin, cons: new Float32Array(cons), n, ph: ci * 1.7, calm: s.calm == null ? 1 : s.calm, seen });
     }
+    const lim = v => (v > 0.035 ? 0.035 : v < -0.035 ? -0.035 : v);                                        // no point moves more than 3.5 cm a step: a sheet that gains speed without end tears itself apart
     const step = (c, t, h) => {
       const P = c.pos, Q = c.prev, Nn = c.g.attributes.normal.array, h2 = h * h, gust = 1.0 + 0.75 * Math.sin(t * 0.37) * Math.sin(t * 0.91 + 1.3) + 0.3 * Math.sin(t * 1.9 + c.ph);
       for (let k = 0; k < c.n; k++) { if (c.pin[k]) continue; const o = k * 3, x = P[o], y = P[o + 1], z = P[o + 2], nx = Nn[o], ny = Nn[o + 1], nz = Nn[o + 2];
         const loc = Math.max(0, gust + 0.45 * Math.sin(t * 2.3 + x * 0.55 + z * 0.4) + 0.22 * Math.sin(t * 5.1 + x * 1.7 - z * 1.3));           // the gust as it crosses this point, and its flutter
         const press = ((WX * nx + WZ * nz) * 3.0 + 1.0 * Math.sin(t * 1.3 + x * 0.5 + z * 0.35 + c.ph) + 0.5 * Math.sin(t * 2.9 - x * 0.9 + z * 0.6)) * Math.min(loc, 2.2) * c.calm;   // along the sheet's own normal
         const ax = nx * press + WX * loc * 0.3, ay = ny * press - 2.4, az = nz * press + WZ * loc * 0.3;
-        const lim = v => (v > 0.035 ? 0.035 : v < -0.035 ? -0.035 : v);                                    // no point moves more than 3.5 cm a step: a sheet that gains speed without end tears itself apart
         P[o] = x + lim((x - Q[o]) * 0.972 + ax * h2); P[o + 1] = y + lim((y - Q[o + 1]) * 0.972 + ay * h2); P[o + 2] = z + lim((z - Q[o + 2]) * 0.972 + az * h2); Q[o] = x; Q[o + 1] = y; Q[o + 2] = z; }
       const C = c.cons;
-      for (let it = 0; it < 4; it++) for (let e = 0; e < C.length; e += 3) { const a = C[e] * 3, b = C[e + 1] * 3, dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2], d = Math.hypot(dx, dy, dz);
+      for (let it = 0; it < 4; it++) for (let e = 0; e < C.length; e += 3) { const a = C[e] * 3, b = C[e + 1] * 3, dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (d <= C[e + 2]) continue; const pa2 = c.pin[C[e]], pb2 = c.pin[C[e + 1]]; if (pa2 && pb2) continue; const f = (d - C[e + 2]) / d, wa = pa2 ? 0 : pb2 ? 1 : 0.5, wb = pb2 ? 0 : pa2 ? 1 : 0.5;
         P[a] += dx * f * wa; P[a + 1] += dy * f * wa; P[a + 2] += dz * f * wa; P[b] -= dx * f * wb; P[b + 1] -= dy * f * wb; P[b + 2] -= dz * f * wb; }
     };
     const show = c => { c.pa.needsUpdate = true; c.g.computeVertexNormals(); };
     for (const c of list) { for (let k = 0; k < 260; k++) { step(c, k / 60, 1 / 60); if (k % 20 === 19) c.g.computeVertexNormals(); } show(c); }     // hung before the first frame
-    let frame = 0;
-    return { count: list.length, update(t, dt) { if (!live || (frame++ % every)) return; const n = Math.min(2, Math.max(1, Math.round((dt || 1 / 60) * 60 * every))); for (const c of list) { for (let k = 0; k < n; k++) step(c, t, 1 / 60); show(c); } } };
+    return { count: list.length, moved: 0,
+      // q: the quality of the moment (0 low to 3 ultra), read every frame, so a change in the middle of a match takes effect
+      update(t, dt, q) { if (q < 1) return; const n = owed(dt, q === 1 ? 2 : 1, 2); if (!n) return;
+        const cam = G.camera; if (cam) fr.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+        let moved = 0; for (const c of list) { if (cam && !fr.intersectsSphere(c.seen)) continue; for (let k = 0; k < n; k++) step(c, t, 1 / 60); show(c); moved++; } this.moved = moved; } };
   }
 
   /* Standing water. Each puddle is a flat patch with a ragged outline, clear at its edge, lying a millimetre over its mud.
      It is a mirror: the game's sky lighting gives it the sky at every quality, and where the game's mirror pass runs (the
-     pass the harbour's puddles use: the world drawn upside down into a picture each frame; Ultra, and High at half size)
+     pass the harbour's puddles use: the world drawn upside down into a picture each frame; Ultra only: see MIRROR_HIGH)
      that picture is laid in it instead, so the lorries, the hangars and the hills stand in the water. How much it mirrors
      grows as the eye drops toward it, as water does. The patches are on layer 2, which the mirror pass's camera does not
      see: a puddle drawn into the picture it is reading would be a loop. */
-  const MIRROR_HIGH = 0.5, MIRROR_NEAR = { high: 16, ultra: 30 };          // the mirror pass's size at High, as a part of the screen (0: sky only at High); how near a puddle must be for the pass to run (farther off a puddle is a sliver, and the sky in it reads the same)
+  // at High the puddles mirror the sky only, as at Medium (his call, 3 Dec: a steady 60 fps comes before the look; the pass drew 149 more calls and 717,000 more triangles a frame there)
+  const MIRROR_HIGH = 0, MIRROR_NEAR = { high: 16, ultra: 30 };          // the mirror pass's size at High, as a part of the screen (0: sky only at High); how near a puddle must be for the pass to run (farther off a puddle is a sliver, and the sky in it reads the same)
   let PUDDLES = [];
   const puddleAt = (x, z, grow = 1) => PUDDLES.some(p => { const c = Math.cos(p.rot), sn = Math.sin(p.rot), dx = x - p.x, dz = z - p.z, lx = (dx * c + dz * sn) / (p.rx * grow), lz = (-dx * sn + dz * c) / (p.rz * grow); return lx * lx + lz * lz < 0.7; });
   function makePuddles(G, root, specs, mats) {
@@ -2500,7 +2623,7 @@ void main(){
     m.name = 'a51_puddle'; const fade = { value: 0 }, nearU = { value: 16 }, fr = new T.Frustum(), pm = new T.Matrix4(), sph = new T.Sphere(); let last = performance.now(); const black = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true;
     m.onBeforeCompile = sh => { const gu = (G.ground && G.ground.uniforms) || {};
       sh.uniforms.uRefl = gu.uRefl || { value: black }; sh.uniforms.uReflOn = gu.uReflOn || { value: 0 }; sh.uniforms.uReflMatrix = gu.uReflMatrix || { value: new T.Matrix4() }; sh.uniforms.uReflLod = gu.uReflLod || { value: 0 }; sh.uniforms.uPT = mats.wind; sh.uniforms.uPM = fade; sh.uniforms.uPN = nearU;
-      sh.vertexShader = 'varying vec3 vPW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.vertexShader = 'varying vec3 vPW;\n' + after(sh.vertexShader, '#include <begin_vertex>', '\n  vPW = (modelMatrix * vec4(transformed, 1.0)).xyz;', 'the puddles\' place in the world');
       const f = sh.fragmentShader, A = '#include <lights_fragment_maps>', B = '#include <lights_fragment_end>';
       const CF = '#include <color_fragment>';
       if (f.split(A).length !== 2 || f.split(B).length !== 2 || f.split(CF).length !== 2) { console.warn('[area51] the puddle shader anchors moved; the puddles mirror the sky only'); return; }
@@ -2519,7 +2642,7 @@ void main(){
     if (G.camera) G.camera.layers.enable(2);
     return { count: specs.length, mesh,
       /* The mirror pass draws the whole world a second time (at High it roughly doubled the frame time, measured on a busy machine), so it runs
-         only while a puddle is within MIRROR_NEAR of the eye (16 m at High, 30 m at Ultra) and in view, eased in and out over a third of a second, and the picture itself comes into
+         on Ultra alone (MIRROR_HIGH), and only while a puddle is within MIRROR_NEAR of the eye (16 m at High, 30 m at Ultra) and in view, eased in and out over a third of a second, and the picture itself comes into
          the water over the last stretch of the walk up to it (60 to 95% of that distance), so nothing pops; the rest of the time the puddles mirror the sky, which costs nothing. */
       update() { const gr = G.ground, q = G.quality, cam = G.camera, now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now; if (!gr || !gr.planar || !q || !cam) return;
         if (!cam.layers.isEnabled(2)) cam.layers.enable(2);
@@ -2630,12 +2753,20 @@ void main(){
     const spawns = built.spawns.filter(([x, z]) => { const ok = G.physics.nav.isWalkable(x, z); if (!ok) console.warn('[area51] spawn dropped, not on open ground:', x, z); return ok; });
     // in a tight corner the game's push out of walls can fail; a player whose middle is inside a box goes back to where they last stood
     const safe = new T.Vector3(); safe.ok = false; let rescues = 0;
+    /* The boxes by 4 m square, so the check looks at the few round the player instead of all 3,400 every other frame. Made again
+       whenever the list changes length (the game adds the drums' boxes after the level, and takes one away when a drum goes off). */
+    let gridOf = -1; const GC = 4, grid = new Map(), gkey = (i, j) => (i + 512) * 1024 + (j + 512);
+    const regrid = () => { grid.clear(); gridOf = G.physics.boxes.length;
+      for (const b of G.physics.boxes) { if (b.bulletOnly) continue;
+        for (let i = Math.floor(b.min.x / GC); i <= Math.floor(b.max.x / GC); i++) for (let j = Math.floor(b.min.z / GC); j <= Math.floor(b.max.z / GC); j++) { const k = gkey(i, j); const l = grid.get(k); if (l) l.push(b); else grid.set(k, [b]); } } };
     const guard = () => { const P = G.player; if (!P || !P.alive || !P.pos) return; const p = P.pos, y = p.y + 0.5;
-      if (G.physics.boxes.some(b => !b.bulletOnly && p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z && y > b.min.y && y < b.max.y)) { if (safe.ok) { p.copy(safe); P.vel.set(0, 0, 0); rescues++; } }
+      if (G.physics.boxes.length !== gridOf) regrid();
+      const near = grid.get(gkey(Math.floor(p.x / GC), Math.floor(p.z / GC)));
+      if (near && near.some(b => p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z && y > b.min.y && y < b.max.y)) { if (safe.ok) { p.copy(safe); P.vel.set(0, 0, 0); rescues++; } }
       else if (P.onGround) { safe.copy(p); safe.ok = true; } };
     const ENV = 0.45, hold = () => { if (G.scene.environmentIntensity !== ENV) G.scene.environmentIntensity = ENV; };
     hold(); { let n = 0; const tick = () => { hold(); if (++n < 600) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
-    let fill = 1.1, frame = 0, clock = 0, anisoSet = false; const fwd = new T.Vector3();
+    let fill = 1.1, frame = 0, clock = 0, anisoSet = false; const fwd = new T.Vector3(), QN = { low: 0, medium: 1, high: 2, ultra: 3 }, refilter = [];
     return {
       root, name: 'Area 51',
       playerStart: { pos: new T.Vector3(-57, 0, 12), yaw: -Math.PI / 2 },
@@ -2643,7 +2774,8 @@ void main(){
       enemySpawns: spawns.map(([x, z]) => ({ pos: new T.Vector3(x, 0, z), zone: 'base', type: 'ground' })),
       vaultMax: 1.65, vaultSteps: true, vaultClimb: 0.85,   // over 0.85 m a deep top (a compressor, a crate, a generator) is climbed onto: jumping at one should land you on it (he asked, 24 Nov)
         // web/vault.js: a rail beside a stair is vaulted from the stair; the next tread up does not stop it
-      zones: [{ name: 'base', min: [WORLD.x0, WORLD.z0], max: [WORLD.x1, WORLD.z1] }], interiorBoxes: [air.box], coverPoints: [], skylights: [], shedLights: [], placed: built.placed,
+      zones: [{ name: 'base', min: [WORLD.x0, WORLD.z0], max: [WORLD.x1, WORLD.z1] }], interiorBoxes: [air.box], noInteriorProbe: true,     // the air box is not a room: the game need not draw the picture of one that update() below throws away
+      coverPoints: [], skylights: [], shedLights: [], placed: built.placed,
       cinematicPath: [
         { pos: [-58, 1.8, 12], look: [-30, 3, 8] }, { pos: [-44, 2.0, 12], look: [-20, 3, -10] }, { pos: [-28, 2.2, -12], look: [0, 6, -26] }, { pos: [-6, 2.0, -12], look: [26, 12, -2] },
         { pos: [1, 2.0, 6], look: [26, 5, 18] }, { pos: [0, 1.9, 28], look: [-30, 3, 22] }, { pos: [-24, 4.6, 28], look: [-40, 3, 10] }, { pos: [-35, 5.2, 13.0], look: [-44, 2, 2] }, { pos: [-44, 1.9, 4], look: [-20, 4, -20] },     // down the apron's middle, clear of the workshop's corner and the awning's posts; up over the containers on the way back to the gate
@@ -2651,15 +2783,20 @@ void main(){
       // the two ammunition sets: a crate on the stores dock and a crate under the camo net, at opposite ends
       ammoSpots: [{ x: -28.0, y: 1.05, z: 17.45 }, { x: 37.6, y: 1.2, z: -27.4 }],
       explosives: built.explosives, explosivesOnly: true, ambience: { sea: 0, harbour: false, rain: 0, wind: 0 },
-      stats: { ...meshes, scrub: plants.tris, models: vehicles, shadow, sky, walkable, spawns: spawns.length, puddles: built.puddles.length, clutter: [clutter.stones, clutter.tufts], boxes: G.physics.boxes.length, beams: beams.count, motes: motes.count, get rescues() { return rescues; } },
+      stats: { ...meshes, scrub: plants.tris, models: vehicles, shadow, sky, walkable, spawns: spawns.length, puddles: built.puddles.length, clutter: [clutter.stones, clutter.tufts], boxes: G.physics.boxes.length, beams: beams.count, get motes() { return motes.count; }, get rescues() { return rescues; } },
       groundSurfaceAt: () => 'dirt',
       update(dt) {
-        { const qn = { low: 0, medium: 1, high: 2, ultra: 3 }[(G.quality && G.quality.name) || 'high'] ?? 2; if (qn !== mats.q.value || !anisoSet) { mats.q.value = qn; anisoSet = true;
+        { const qn = QN[(G.quality && G.quality.name) || 'high'] ?? 2; if (qn !== mats.q.value || !anisoSet) { mats.q.value = qn; anisoSet = true;
           const most = G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1;       // Ultra: every texture filtered at the card's most (16), sharp to the horizon; below Ultra each keeps what it was given
-          for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture) continue; if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
-            const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } }
-          clutter.set(qn); } }
-        hold(); if ((frame++ & 1) === 0) guard(); fall(); clock += dt; plants.update(clock); beams.update(clock); motes.update(clock); sock.update(clock, dt); cloth.update(clock, dt); if (water) water.update(); for (const sp of spinners) sp.g.rotation.y = clock * sp.speed; mats.wind.value = clock;
+          // a texture whose filtering changes is put on the card again: one a frame (refilter), not some fifty in one frame (a second at 60 frames a second)
+          mats.tracksQ(qn);       // first, so the picture it may swap in is the one refiltered
+          refilter.length = 0; const seen = new Set();
+          for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture || seen.has(t)) continue; seen.add(t); if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
+            const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) refilter.push([t, a]); }
+          clutter.set(qn); motes.set(qn); beams.set(qn); mats.yard.needsUpdate = mats.desert.needsUpdate = true; } }
+        if (refilter.length) { const [t, a] = refilter.pop(); t.anisotropy = a; t.needsUpdate = true; }
+        clutter.update(G.camera);
+        hold(); if ((frame++ & 1) === 0) guard(); fall(); clock += dt; plants.update(clock); beams.update(clock); motes.update(clock); sock.update(clock, dt, mats.q.value); cloth.update(clock, dt, mats.q.value); if (water) water.update(); for (const sp of spinners) sp.g.rotation.y = clock * sp.speed; mats.wind.value = clock;
         if (G.render.interiorEnv) G.render.interiorEnv = null;          // the air box is not indoors (see makeAir)
         outdoorSound(G, air.box);                                        // nor to the ears
         if (G.render.sunDir && G.camera) { const d = G.camera.getWorldDirection(fwd), e = Math.max(0, d.x * G.render.sunDir.x + d.z * G.render.sunDir.z); fill += (1.1 + 0.6 * e * e - fill) * Math.min(1, dt * 2.5); G.render.viewFill = fill; }
@@ -2675,10 +2812,10 @@ void main(){
     async ground(G, base) {
       const g = await base();
       g.apron.visible = false; g.sea.visible = false;
-      g.root.children.forEach((c, i) => { if (i === 2 && c !== g.rain) c.visible = false; });
-      g.setRain(0);
-      // the game eases its rain out from 0.6 over some 20 s after loading; in the desert it is gone from the first frame
-      for (const o of [g.rain, g.root.getObjectByName('rainSplash')]) { const u = o && o.material && o.material.uniforms; if (u && u.uRain) u.uRain.value = 0; }
+      { const skirt = g.root.getObjectByName('quaySkirt'); if (skirt) skirt.visible = false; else console.warn('[area51] the quay wall under the harbour was not found by its name; it may show under the ground'); }
+      // the game eases its rain from 0.6 toward what is asked, four fifths of the way a second, so it fell for the first five seconds of every match:
+      // one long step of the ground's own clock takes it there at once (nothing else is due in it: the thunder is 22 s off at the least)
+      g.setRain(0); try { g.update(2); } catch (e) { console.warn('[area51] the rain could not be stopped at once:', e); }
       if (g.planar) g.planar.enabled = false;                       // makePuddles turns the mirror pass on where the quality has it: the yard's puddles are its only use here
       g.isPuddle = (x, z) => puddleAt(x, z); g.puddleDepth = (x, z) => (puddleAt(x, z) ? 0.03 : -0.2); g.wetnessAt = (x, z) => (puddleAt(x, z) ? 1 : puddleAt(x, z, 1.9) ? 0.6 : 0);
       return g;

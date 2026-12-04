@@ -2441,6 +2441,8 @@ void main(){
     installPhysics(G);
     const shadow = fitShadows(G), skyLifted = liftSky(G);
     G.mats.uniforms.wet.value = 0.82;
+    // volSigma here changes nothing: the game copies it into its haze when the renderer starts, before any map is built, so the
+    // arena has always had the harbour's thickness of air. It is left as it is (taking effect would change the look he has seen)
     if (G.render.tune) Object.assign(G.render.tune, { aoIntensity: 2.1, aoRadius: 1.15, volSunScale: 1.15, volSigma: 0.0042 });   // closer contact shadows; sun shafts that show in the damp air
     /* Light the bowl throws back. A storm sky alone leaves the shade black beside sunlit stone, which no pale stone
        arena ever is: the sand and the lit stands bounce warm light into it. A sky-and-ground light for the general
@@ -2494,7 +2496,7 @@ void main(){
     async ground(G, base) {
       const g = await base();
       g.apron.visible = false; g.sea.visible = false;
-      g.root.children.forEach((c, i) => { if (i === 2 && c !== g.rain) c.visible = false; });   // the sea's skirt
+      { const skirt = g.root.getObjectByName('quaySkirt'); if (skirt) skirt.visible = false; else console.warn('[colosseum] the quay wall under the harbour was not found by its name; it may show under the ground'); }   // the sea's skirt
       g.setRain(0.35);
       // the pools read the game's mirror picture through the same uniforms the harbour's apron uses, and come back into view once it is drawn
       if (POOLS && g.uniforms && g.uniforms.uRefl) { Object.assign(POOLS.mat.uniforms, { uRefl: g.uniforms.uRefl, uReflMatrix: g.uniforms.uReflMatrix, uReflOn: g.uniforms.uReflOn }); G.render.addPrePass(() => { POOLS.mesh.visible = true; }); }

@@ -21,17 +21,19 @@ export function applyMapHooks(html) {
   }
 
   // names of the three constant tables the whole game reads: world bounds, sun, sky
-  const C = html.match(/var (\w+)=\{min:new (\w+)\(-40,0,-30\),max:new \2\(40,30,30\),groundY:0,seaY:-1\.6,quayX:30\},(\w+)=\{dir:new \2\(\.916,\.225,\.331\)\.normalize\(\),color:new \w+\(1,\.72,\.42\),intensity:9\},(\w+)=\{zenith:/);
-  if (!C) throw new Error('map hooks: the world, sun and sky constants were not found');
-  const [, world, , sun, sky] = C;
+  const CRE = /var (\w+)=\{min:new (\w+)\(-40,0,-30\),max:new \2\(40,30,30\),groundY:0,seaY:-1\.6,quayX:30\},(\w+)=\{dir:new \2\(\.916,\.225,\.331\)\.normalize\(\),color:new \w+\(1,\.72,\.42\),intensity:9\},(\w+)=\{zenith:/;
+  const Cs = html.match(new RegExp(CRE.source, 'g')) || [];
+  if (Cs.length !== 1) throw new Error(`map hooks: expected exactly one match for the world, sun and sky constants, found ${Cs.length}`);
+  const [, world, , sun, sky] = Cs[0].match(CRE);
   // the table of sounds, so a map can add its own before the sound engine starts (they are made from numbers, like the game's)
   const S = html.match(/names:Object\.keys\(([\w$]+)\)\.filter\([\w$]+=>!\1\[[\w$]+\]\.ir\)/g) || [];
   if (S.length !== 1) throw new Error(`map hooks: expected exactly one match for the table of sounds, found ${S.length}`);
   const sounds = S[0].match(/keys\(([\w$]+)\)/)[1];
 
-  // 1. the map scripts load before the game, so the choice is made by the time the game starts
+  // 1. the map chooser loads before the game, so the choice is made by the time the game starts; it fetches the chosen map's
+  //    own script (web/maps/<id>.js) itself, and the game waits for it at boot (hook 2)
   hook(/<script>\n(?=\(\(\)=>\{var \w+=Object\.defineProperty;)/,
-    () => '<script src="/maps/colosseum.js"></script>\n<script src="/maps/alpine.js"></script>\n<script src="/maps/maram.js"></script>\n<script src="/maps/area51.js"></script>\n<script src="/maps.js"></script>\n<script>\n', 'the start of the game bundle');
+    () => '<script src="/maps.js"></script>\n<script>\n', 'the start of the game bundle');
 
   // 2. boot: hand the constants to the map before anything reads them (it may move the sun, drop the sea, add a sound, ...)
   hook(/window\.__G=(\w+);/,

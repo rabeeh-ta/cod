@@ -202,11 +202,13 @@ float mn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); 
       uD: { value: new T.Vector4(metres, col, nrm, sand) }, uD2: { value: new T.Vector4(rough[0], rough[1], soft, occ) }, ...roofU,
       uFar: { value: new T.Vector4(0, 1e6, 2e6, 0) }, uFarCol: { value: new T.Color(0.3, 0.24, 0.16) } };
     mat.onBeforeCompile = sh => {
+      /* A new export of the game may move a line these hook onto: then the material keeps the game's own shader (the model's
+         pictures without the sharp second layer) and the console says which line, once. It used to throw on every frame. */
+      const missing = ['#include <project_vertex>'].filter(w => sh.vertexShader.split(w).length !== 2).concat(['#include <map_fragment>', '#include <roughnessmap_fragment>', '#include <normal_fragment_maps>', '#include <aomap_fragment>'].filter(w => sh.fragmentShader.split(w).length !== 2));
+      if (missing.length) { if (!detailed.warned) { detailed.warned = true; console.warn('[maram] the material shader lines ' + missing.join(', ') + ' moved; the town is drawn without its detail layer'); } return; }
       Object.assign(sh.uniforms, uniforms);
-      const need = (src, what) => { if (!src.includes(what)) throw new Error('[maram] the material shader has no ' + what); return src; };
-      sh.vertexShader = 'varying vec3 vMwPos, vMwNrm;\n' + need(sh.vertexShader, '#include <project_vertex>').replace('#include <project_vertex>', '#include <project_vertex>\n  vMwPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vMwNrm = normalize(mat3(modelMatrix) * objectNormal);');
+      sh.vertexShader = 'varying vec3 vMwPos, vMwNrm;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vMwPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vMwNrm = normalize(mat3(modelMatrix) * objectNormal);');
       let f = sh.fragmentShader;
-      for (const w of ['#include <map_fragment>', '#include <roughnessmap_fragment>', '#include <normal_fragment_maps>', '#include <aomap_fragment>']) need(f, w);
       f = f.replace('#include <map_fragment>', DETAIL_MAP).replace('#include <aomap_fragment>', DETAIL_AMBIENT)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(mix(uD2.x, uD2.y, mArh.g), 0.96, mSand);')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + DETAIL_NORMAL);
@@ -549,11 +551,12 @@ void main(){
      the light still does. The audio is made after the level, so this is put in place from the first frame's update. */
   function outdoorSound(G, box) {
     const au = G.audio; if (!au || !au.update || au._airHidden) return;
-    const up = au.update; au._airHidden = true;
+    const up = au.update; au._airHidden = true; let was = null, wasN = -1, rest = [];
     au.update = function (dt) {
       const lv = G.level, all = lv && lv.interiorBoxes;
       if (!Array.isArray(all) || !all.includes(box)) return up.call(this, dt);
-      const rest = all.filter(b => b !== box); lv.interiorBoxes = rest;
+      if (all !== was || all.length !== wasN) { was = all; wasN = all.length; rest = all.filter(b => b !== box); }      // made again only when the list changes, not every frame
+      lv.interiorBoxes = rest;
       if (!rest.length && au.setInterior) au.setInterior(0);      // an empty list leaves the sound's last answer standing
       try { return up.call(this, dt); } finally { lv.interiorBoxes = all; }
     };
@@ -897,7 +900,8 @@ void main(){
       playerStart: { pos: new T.Vector3(start.x, start.y, start.z), yaw: start.yaw },
       objectives: [], extraction: { pos: new T.Vector3(0, -50, 0), radius: 1 },
       enemySpawns: spawns.map(p => ({ pos: new T.Vector3(p.x, p.y, p.z), zone: 'town', type: 'ground' })),
-      zones: [{ name: 'town', min: [BOUNDS.x0, BOUNDS.z0], max: [BOUNDS.x1, BOUNDS.z1] }], interiorBoxes: [air.box], coverPoints: [], skylights: [], shedLights: [], placed: [],
+      zones: [{ name: 'town', min: [BOUNDS.x0, BOUNDS.z0], max: [BOUNDS.x1, BOUNDS.z1] }], interiorBoxes: [air.box], noInteriorProbe: true,     // the air box is not a room: the game need not draw the picture of one that update() below throws away
+      coverPoints: [], skylights: [], shedLights: [], placed: [],
       cinematicPath: data.cinematic || [],
       explosives: [], explosivesOnly: true, ambience: { sea: 0, harbour: false, rain: 0, wind: 0 },
       stats: { ...model, boxes, physics, shadow, sky, beams: beams.count, palms: palms.count, palmTris: palms.tris, check: data.check, get rescues() { return rescues; } },
@@ -923,8 +927,10 @@ void main(){
     async ground(G, base) {
       const g = await base();
       g.apron.visible = false; g.sea.visible = false;
-      g.root.children.forEach((c, i) => { if (i === 2 && c !== g.rain) c.visible = false; });
-      g.setRain(0);
+      { const skirt = g.root.getObjectByName('quaySkirt'); if (skirt) skirt.visible = false; else console.warn('[maram] the quay wall under the harbour was not found by its name; it may show under the ground'); }
+      // the game eases its rain from 0.6 toward what is asked, four fifths of the way a second, so it fell for the first five seconds of every match:
+      // one long step of the ground's own clock takes it there at once (nothing else is due in it: the thunder is 22 s off at the least)
+      g.setRain(0); try { g.update(2); } catch (e) { console.warn('[maram] the rain could not be stopped at once:', e); }
       if (g.planar) g.planar.enabled = false;                    // the harbour draws the world upside down each frame for its puddles; there are none here
       g.isPuddle = () => false; g.puddleDepth = () => -0.2; g.wetnessAt = () => 0;
       return g;

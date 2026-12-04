@@ -146,10 +146,16 @@
   async function loadTextures(G) {
     const T = G.THREE, loader = new T.TextureLoader(), aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1);
     const one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); t.name = 'alp_' + file; return t; };
+    /* A set whose pictures do not load is drawn in one flat colour of its own, and said: one lost file used to stop the whole map
+       from starting. The stand-ins are a colour, a flat relief and an even roughness; `size` stays what the real pictures are. */
+    const FLAT = { plaster: '#c9c0ac', plasterD: '#bdb39e', stone: '#8f8a80', cobble: '#77726a', tile: '#a8553a', wood: '#7a5e42', dirt: '#7d6a52', turf: '#5d7040', rubble: '#8a857c', bark: '#5a4a3a' };
+    const flat = (css, srgb, tile) => { const c = document.createElement('canvas'); c.width = c.height = 4; const g = c.getContext('2d'); g.fillStyle = css; g.fillRect(0, 0, 4, 4); const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.repeat.set(1 / tile, 1 / tile); return t; };
     const sets = {};
     await Promise.all(Object.entries(SET_DEFS).map(async ([name, [file, tile]]) => {
-      const [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]);
-      sets[name] = { albedo, normal, orm, tile: [tile, tile], size: albedo.image.width };
+      let albedo, normal, orm, size = 1024;
+      try { [albedo, normal, orm] = await Promise.all([one(file + '_col', true, tile), one(file + '_nrm', false, tile), one(file + '_arh', false, tile)]); size = albedo.image.width; }
+      catch (e) { console.warn('[alpine] the ' + file + ' pictures did not load; what they cover is drawn plain'); albedo = flat(FLAT[name] || '#9a9488', true, tile); normal = flat('#8080ff', false, tile); orm = flat('#ffd080', false, tile); }
+      sets[name] = { albedo, normal, orm, tile: [tile, tile], size };
     }));
     return sets;
   }
@@ -1166,6 +1172,8 @@ void main(){
     const shadow = fitShadows(G), sky = await makeSky(G);
     G.mats.uniforms.wet.value = 0;                                 // a dry morning
     { const emit = G.events.emit; G.events.emit = function (name, data) { if (name === 'thunder') return; return emit.call(this, name, data); }; }      // and no thunder out of a clear sky
+    // volSigma and volFarHaze here change nothing: the game copies them into its haze when the renderer starts, before any map is
+    // built, so Alpine has always had the harbour's haze. They are left as they are (taking effect would change the look he has seen)
     if (G.render.tune) Object.assign(G.render.tune, { aoIntensity: 1.5, aoRadius: 1.0, volSunScale: 0.5, volSigma: 0.0008, volFarHaze: 0.1, flare: 0.07, bloom: 0.05, key: 0.25, maxExposure: 2.6 });
     // the light the meadows and pale walls throw back into the shade, and the same for the gun in the hands
     const hemi = new T.HemisphereLight(new T.Color(0.8, 0.86, 1.0), new T.Color(0.6, 0.52, 0.3), 0.9), back = new T.DirectionalLight(new T.Color(1.0, 0.95, 0.85), 0.5);
@@ -1232,8 +1240,10 @@ void main(){
     async ground(G, base) {
       const g = await base();
       g.apron.visible = false; g.sea.visible = false;
-      g.root.children.forEach((c, i) => { if (i === 2 && c !== g.rain) c.visible = false; });
-      g.setRain(0);
+      { const skirt = g.root.getObjectByName('quaySkirt'); if (skirt) skirt.visible = false; else console.warn('[alpine] the quay wall under the harbour was not found by its name; it may show under the ground'); }
+      // the game eases its rain from 0.6 toward what is asked, four fifths of the way a second, so it fell for the first five seconds of every match:
+      // one long step of the ground's own clock takes it there at once (nothing else is due in it: the thunder is 22 s off at the least)
+      g.setRain(0); try { g.update(2); } catch (e) { console.warn('[alpine] the rain could not be stopped at once:', e); }
       if (g.planar) g.planar.enabled = false;                    // the harbour draws the world upside down each frame for its puddles; there are none here
       g.isPuddle = () => false; g.puddleDepth = () => -0.2; g.wetnessAt = () => 0;
       return g;

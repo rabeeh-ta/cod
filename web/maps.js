@@ -1,6 +1,8 @@
-/* Which map this page load builds.
+/* Which map this page load builds, and its script.
    The game builds one level per page load, so a map is chosen before the game starts and changing it reloads the page.
-   Maps register themselves in window.__SALTLINE_MAPS (see web/maps/); 'terminal' is the game's own harbour and needs no file.
+   Each map is a script in web/maps/ that registers itself in window.__SALTLINE_MAPS; only the chosen one is fetched (they
+   are some 750 KB together, and a page builds one). 'terminal' is the game's own harbour and needs no file. A new map
+   needs its line in FILES below.
 
    The choice, in order:
      ?map=<id>                     a link that names a map
@@ -13,9 +15,11 @@
    id is the best guess until ready resolves (a room link has to ask the server), and the final answer after.                                  */
 (() => {
   'use strict';
-  const MAPS = window.__SALTLINE_MAPS || {};
+  const MAPS = (window.__SALTLINE_MAPS = window.__SALTLINE_MAPS || {});
   const LAST = 'saltline.map', ONCE = 'saltline.map.once';
-  const list = [{ id: 'terminal', name: 'Saltline Terminal' }, ...Object.keys(MAPS).map(id => ({ id, name: MAPS[id].name || id }))];
+  // every map there is, so the menus can list them before (and without) loading their scripts
+  const FILES = [['colosseum', 'Colosseum'], ['alpine', 'Alpine'], ['maram', 'Maram'], ['area51', 'Area 51']];
+  const list = [{ id: 'terminal', name: 'Saltline Terminal' }, ...FILES.map(([id, name]) => ({ id, name }))];
   const valid = id => list.some(m => m.id === id);
   const read = (store, key) => { try { return store.getItem(key); } catch { return null; } };
   const write = (store, key, v) => { try { v == null ? store.removeItem(key) : store.setItem(key, v); } catch { /* private mode */ } };
@@ -50,9 +54,27 @@
 
   api.ready = decided.then(v => (id = api.id = v));
 
+  /* The chosen map's script, fetched as soon as the choice is made (at once, or when a room link's answer comes) so it loads
+     while the game does. A page built before maps were fetched one at a time has them all already (its script tags), and
+     fetches nothing. A script that does not load is said in the console, and the page builds the harbour, as it always did
+     when a map was missing. */
+  const loading = {};
+  const load = mapId => {
+    if (mapId === 'terminal' || MAPS[mapId] || !valid(mapId)) return Promise.resolve();
+    return loading[mapId] || (loading[mapId] = new Promise(done => {
+      const s = document.createElement('script'); s.src = '/maps/' + mapId + '.js';
+      s.onload = () => { if (!MAPS[mapId]) console.error('[maps] /maps/' + mapId + '.js loaded but did not register the map; building the harbour'); done(); };
+      s.onerror = () => { console.error('[maps] /maps/' + mapId + '.js did not load; building the harbour'); done(); };
+      document.head.appendChild(s);
+    }));
+  };
+  api.ready.then(load);
+
   // called by the game right after it creates its game object and before it builds anything
   window.__SALTLINE_BOOT = async G => {
     await api.ready;
+    await load(id);
+    if (id !== 'terminal' && !MAPS[id]) id = api.id = 'terminal';          // its script did not load: the harbour, and the menus say so
     const map = MAPS[id] || null;
     window.__SALTLINE_MAP = map;
     document.documentElement.dataset.map = id;
