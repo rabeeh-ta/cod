@@ -117,6 +117,8 @@ export function applyGunHooks(html) {
   swap(`const RESPAWN_MS = 3500, PROTECT_MS = 2000,`, `const RESPAWN_MS = 4000, PROTECT_MS = 5000,`, 'the respawn and protection times');
   swap(`const r = _shot.call(G.combat, o, d, opts);\n      if (mp.live) {`, `const r = _shot.call(G.combat, o, d, opts);\n      if (mp.live) {\n        if (mp.protectUntil) { mp.protectUntil = 0; P.invulnerable = false; }`, 'a shot ends the protection');
   swap(`    function slash() {\n`, `    function slash() {\n      if (mp.protectUntil) { mp.protectUntil = 0; P.invulnerable = false; mp.dirty = true; }\n`, 'the knife ends the protection');
+  //     and so does pulling the pin of a grenade (it could be cooked and thrown from behind the protection)
+  swap(`      frag.left--; fragHud();\n`, `      if (mp.protectUntil) { mp.protectUntil = 0; P.invulnerable = false; mp.dirty = true; }\n      frag.left--; fragHud();\n`, 'a grenade ends the protection');
   // 13. the head that can be hit is the head that is drawn. The game guessed where a player's head was (70 cm to the side
   //     when peeking) while the figure's head only leans about 30 cm, so a shot at the visible head went through
   swap(`        const th = raySphere(o, d, x + lx, y + 1.63 - drop, z + lz, .17, lim);`,
