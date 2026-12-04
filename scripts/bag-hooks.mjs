@@ -2,8 +2,9 @@
 // In a match a player carries two things (a gun and the knife to start with), drops every gun when they go down, and
 // can pick up a gun from the ground in exchange for what is in their hands; B opens the bag, G picks up. These hooks
 // are the only edits to the game for it. Like the other hooks, each finds its place by exact text (or a pattern that
-// captures the minified names around it) and fails loudly unless it matches exactly once. They run last, after the
-// score hooks, so their anchors are the game as every other hook leaves it.
+// captures the minified names around it) and fails loudly unless it matches exactly once. They run after the score
+// hooks, so their anchors are the game as the map, gun, perf and score hooks leave it (the fair-play and host hooks
+// come after them).
 //
 //   import { applyBagHooks } from './bag-hooks.mjs'     (scripts/import.mjs runs it on every import)
 //   node scripts/bag-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)

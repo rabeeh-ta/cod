@@ -86,7 +86,8 @@ function ghost(code) {
   g.send = (d, full) => ws.send(JSON.stringify({ t: 'p', d, ...(full ? { full: true } : {}) }));
   g.raw = m => ws.send(JSON.stringify(m));
   g.join = mode => g.send({ m: mode || 'dm', tm: mode === 'tdm' ? 1 : -1, p: [60, 0, 60], r: [0, 0], st: 1, hp: 100, w: 0, n: 'Ghost ' + n, k: 0, d: 0, sh: null, h: [], dl: [], bx: [], g: [], c: '#9fd66b', uid, ld: 'ghostload' + n }, true);
-  g.kill = tab => { g.hits = [...g.hits, [Date.now() + Math.floor(Math.random() * 50), tab, 150, 0, 0]].slice(-6); g.send({ h: g.hits }); };
+  // a shot and its hit go out in one message, as a real page sends them (the tab takes a gun's hit only with a shot)
+  g.kill = tab => { const n = Date.now() + Math.floor(Math.random() * 50); g.hits = [...g.hits, [n, tab, 150, 0, 0]].slice(-6); g.send({ sh: [n, 60, 1.2, 59, 0], h: g.hits }); };
   // the room's own list, asked for and waited on
   g.list = async () => { const from = g.msgs.length; g.raw({ t: 'drops', d: {} }); for (let i = 0; i < 100; i++) { const m = g.msgs.slice(from).find(x => x.t === 'drops' && x.list); if (m) return m.list; await sleep(40); } return null; };
   g.next = async (pred, ms = 4000) => { const from = g.msgs.length; for (let i = 0; i < ms / 40; i++) { const m = g.msgs.slice(from).find(pred); if (m) return m; await sleep(40); } return null; };

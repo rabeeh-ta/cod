@@ -16,6 +16,8 @@
 //  11. window.__SALTLINE_COLOR: the player's colour, settable from web/net.js
 //  12. the score hooks: kills and deaths right across reconnects, reloads, rounds and changes of side (scripts/score-hooks.mjs)
 //  13. the bag hooks: two things carried, guns dropped on going down and picked up from the ground (scripts/bag-hooks.mjs)
+//  13b. the fair-play hooks: each page checks the hits, kills and kept scores other pages tell it of, and a hidden tab
+//      stays in the fight for three seconds before it counts as away (scripts/fair-hooks.mjs)
 //  14. the host hooks: no claude.ai runtime left; the game talks to window.__SALTLINE_HOST from web/net.js (scripts/host-hooks.mjs)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -25,6 +27,7 @@ import { applyGunHooks } from './gun-hooks.mjs';
 import { applyPerfHooks } from './perf-hooks.mjs';
 import { applyScoreHooks } from './score-hooks.mjs';
 import { applyBagHooks } from './bag-hooks.mjs';
+import { applyFairHooks } from './fair-hooks.mjs';
 import { applyHostHooks } from './host-hooks.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -73,6 +76,7 @@ html = applyGunHooks(html);
 html = applyPerfHooks(html);
 html = applyScoreHooks(html);
 html = applyBagHooks(html);
+html = applyFairHooks(html);
 html = applyHostHooks(html);
 
 const leftover = html.match(/blend-ed|felix|claude\.ai\/artifact/gi);

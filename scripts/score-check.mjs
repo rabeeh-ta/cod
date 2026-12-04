@@ -70,6 +70,9 @@ const seesGhost = () => until('[...window.__SALTLINE_MATCH.players()].length > 0
 const leaveMatch = async () => { await tab(`window.__G.game.state = 'title'`); return until('!window.__SALTLINE_MATCH.live', 10000); };
 // the page's clock jumps to two seconds into the next round
 const nextRound = () => tab(`(() => { const o = Date.now, c = ${CYCLE}, d = c - o() % c + 2000; Date.now = () => o() + d; return Math.floor(Date.now() / c); })()`);
+// the tab hits a scripted player, through the game's own hit (what a shot or the knife does on landing): a page counts a
+// kill credited to it only when it hit that player shortly before, as a real player has
+const hit = peer => until(`(() => { const R = [...window.__SALTLINE_MATCH.players()].find(r => r.peer === ${JSON.stringify(peer)}); if (!R || !R.hittable) return false; R.proxy.damage(10, null, null, 'body'); return true; })()`, 10000);
 const feedText = () => tab(`[...document.querySelectorAll('.mp-kills > *')].map(e => e.textContent.trim()).join(' | ')`);
 
 /* ---------------------------------------------------------------- scripted players */
@@ -106,12 +109,14 @@ G.send({ ...me, rd: rd() }, true); await sleep(1500);
 ok(await seesGhost(), 'the tab draws the scripted player');
 const tabPeer = G.tabPeer;
 ok(!!tabPeer && G.tabP.m === 'dm', `the scripted player sees the tab (${tabPeer})`);
-async function die(full) { // the scripted player goes down to the tab
+async function die(full) { // the scripted player goes down to the tab (it hit them first; a player who is not drawn here was hit before)
+  if (!full) ok(await hit('ghost00001'), 'the tab hits the scripted player');
   dl = [...dl, [seq(), tabPeer, 'rifle', 0]].slice(-4); deaths++;
   G.send({ ...(full ? me : {}), st: 0, d: deaths, dl, rd: rd() }, full); await sleep(1200);
   G.send({ st: 1 }); await sleep(500);
 }
 async function reconnect(closeFirst, ld) { // the same scripted player's connection comes back, a death in its first message
+  ok(await hit('ghost00001'), 'the tab hits the scripted player');
   if (closeFirst) { G.ws.close(); await sleep(800); }
   const g2 = ghost(dm, 'ghost00001', 'ghost-uid-1'); g2.tabPeer = tabPeer; g2.tabP = G.tabP; await g2.ready; await g2.hello();
   if (!closeFirst) { const old = G; setTimeout(() => { try { old.ws.close(); } catch { /* fine */ } }, 50); }
@@ -173,7 +178,7 @@ const blue = { m: 'tdm', tm: 1, p: [20, 0, 4], r: [0, 0], st: 1, hp: 100, w: 0, 
 G.send({ ...blue, rd: rd() }, true); await sleep(1500);
 ok(await seesGhost(), 'the tab draws the scripted player');
 dl = [];
-async function tdmDie(state) { dl = [...dl, [seq(), T, 'rifle', 0]].slice(-4); G.send({ ...state, st: 0, dl, rd: rd() }); await sleep(1200); G.send({ st: 1 }); await sleep(500); }
+async function tdmDie(state) { ok(await hit('ghost00002'), 'the tab hits the scripted player'); dl = [...dl, [seq(), T, 'rifle', 0]].slice(-4); G.send({ ...state, st: 0, dl, rd: rd() }); await sleep(1200); G.send({ st: 1 }); await sleep(500); }
 await tdmDie({ d: 1, kt: [[0, 0], [0, 1]] }); await tdmDie({ d: 2, kt: [[0, 0], [0, 2]] });
 ok(G.tabP.k === 2 && G.tabP.ts && G.tabP.ts[0] === 2 && G.tabP.ts[1] === 0, `two kills for Red (k ${G.tabP.k}, teams ${JSON.stringify(G.tabP.ts)})`);
 
