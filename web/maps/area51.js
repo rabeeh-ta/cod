@@ -2338,8 +2338,12 @@ void main(){
     U.forEach(([x, z, h], i) => { E.set(0, r() * TAU, 0); Q.setFromEuler(E); SC.set(h * (0.9 + 0.4 * r()), h, h * (0.9 + 0.4 * r())); P.set(x, 0, z); M.compose(P, Q, SC); tufts.setMatrixAt(i, M); const g = 0.8 + 0.3 * r(); C.setRGB(g, g * 0.97, g * 0.9); tufts.setColorAt(i, C); });
     tufts.name = 'a51:grass'; tufts.receiveShadow = true; tufts.castShadow = false; tufts.frustumCulled = false; root.add(tufts);
     const NS = S.length, NU = U.length;
-    return { stones: NS, tufts: NU, cells: stoneCells.length, set(q) { const f = q >= 3 ? 1 : q === 2 ? 0.35 : 0;
-      for (const m of stoneCells) { m.count = Math.floor(m.instanceMatrix.count * f); m.visible = m.count > 0; m.castShadow = q >= 3; }
+    /* Ultra: the stones' shadows, only for the squares within 30 m of the eye. The sun's shadow picture covers the whole compound, so
+       every square was drawn into it each frame (800,000 triangles); farther off a stone's shadow is a speck smaller than a pixel. */
+    let ultra = false; const eye = new T.Vector3();
+    const near = cam => { if (!ultra || !cam) return; cam.getWorldPosition(eye); for (const m of stoneCells) m.castShadow = m.boundingSphere.distanceToPoint(eye) < 30; };
+    return { stones: NS, tufts: NU, cells: stoneCells.length, update: near, set(q) { const f = q >= 3 ? 1 : q === 2 ? 0.35 : 0;
+      ultra = q >= 3; for (const m of stoneCells) { m.count = Math.floor(m.instanceMatrix.count * f); m.visible = m.count > 0; m.castShadow = false; }
       tufts.count = q >= 3 ? NU : q === 2 ? Math.floor(NU * 0.4) : 0; tufts.visible = tufts.count > 0; } };
   }
 
@@ -2752,7 +2756,7 @@ void main(){
       else if (P.onGround) { safe.copy(p); safe.ok = true; } };
     const ENV = 0.45, hold = () => { if (G.scene.environmentIntensity !== ENV) G.scene.environmentIntensity = ENV; };
     hold(); { let n = 0; const tick = () => { hold(); if (++n < 600) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
-    let fill = 1.1, frame = 0, clock = 0, anisoSet = false; const fwd = new T.Vector3(), QN = { low: 0, medium: 1, high: 2, ultra: 3 };
+    let fill = 1.1, frame = 0, clock = 0, anisoSet = false; const fwd = new T.Vector3(), QN = { low: 0, medium: 1, high: 2, ultra: 3 }, refilter = [];
     return {
       root, name: 'Area 51',
       playerStart: { pos: new T.Vector3(-57, 0, 12), yaw: -Math.PI / 2 },
@@ -2774,9 +2778,13 @@ void main(){
       update(dt) {
         { const qn = QN[(G.quality && G.quality.name) || 'high'] ?? 2; if (qn !== mats.q.value || !anisoSet) { mats.q.value = qn; anisoSet = true;
           const most = G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1;       // Ultra: every texture filtered at the card's most (16), sharp to the horizon; below Ultra each keeps what it was given
-          for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture) continue; if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
-            const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } }
+          // a texture whose filtering changes is put on the card again: one a frame (refilter), not some fifty in one frame (a second at 60 frames a second)
+          refilter.length = 0; const seen = new Set();
+          for (const m of Object.values(mats)) if (m && m.isMaterial) for (const k of ['map', 'normalMap', 'roughnessMap']) { const t = m[k]; if (!t || !t.isTexture || seen.has(t)) continue; seen.add(t); if (t.userData.a51A0 == null) t.userData.a51A0 = t.anisotropy;
+            const a = qn >= 3 ? Math.max(t.userData.a51A0, Math.min(most, 16)) : t.userData.a51A0; if (t.anisotropy !== a) refilter.push([t, a]); }
           clutter.set(qn); motes.set(qn); beams.set(qn); mats.tracksQ(qn); mats.yard.needsUpdate = mats.desert.needsUpdate = true; } }
+        if (refilter.length) { const [t, a] = refilter.pop(); t.anisotropy = a; t.needsUpdate = true; }
+        clutter.update(G.camera);
         hold(); if ((frame++ & 1) === 0) guard(); fall(); clock += dt; plants.update(clock); beams.update(clock); motes.update(clock); sock.update(clock, dt, mats.q.value); cloth.update(clock, dt, mats.q.value); if (water) water.update(); for (const sp of spinners) sp.g.rotation.y = clock * sp.speed; mats.wind.value = clock;
         if (G.render.interiorEnv) G.render.interiorEnv = null;          // the air box is not indoors (see makeAir)
         outdoorSound(G, air.box);                                        // nor to the ears
