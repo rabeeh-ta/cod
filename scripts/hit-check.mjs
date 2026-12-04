@@ -23,10 +23,11 @@ import { join } from 'node:path';
 
 const base = process.argv[2] || 'http://localhost:8787';
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PARTS = ['probe', 'geom', 'states', 'fire', 'damage', 'guns', 'net', 'protect', 'frag', 'barrel', 'walls', 'lag', 'cpu'];
+const PARTS = ['probe', 'geom', 'states', 'damage', 'guns', 'net', 'lag', 'frag', 'cpu', 'fire', 'break', 'barrel'];
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null, part = p => (ONLY ? ONLY.has(p) : p !== 'probe');
 const MAPS = (process.env.MAPS || 'terminal,colosseum,alpine,maram,area51').split(',');
 const N = +process.env.N || 20;
+const STANCE_D = (process.env.STANCE_D || '10,25').split(',').map(Number);   // the distances at which geom also tries B crouched and peeking
 const CYCLE = 310000, ROUND = 300000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0, passed = 0;
@@ -152,7 +153,44 @@ const HELPER = `(() => {
     let hits = []; try { R.av.group.updateMatrixWorld(true); R.av.group.traverse(m => { if (m.isSkinnedMesh) { try { m.skeleton.update(); m.computeBoundingSphere(); m.computeBoundingBox(); } catch { /* fine */ } } }); hits = rc.intersectObject(R.av.group, true); } catch (e) { return { err: String(e) }; }
     const seen = x => { for (let o = x; o; o = o.parent) if (o.visible === false) return false; return true; };
     const h = hits.find(x => x.object && (x.object.isMesh || x.object.isSkinnedMesh) && !x.object.isSprite && seen(x.object) && !(x.object.material && (x.object.material.transparent && x.object.material.opacity < .5 || x.object.material.side === T.BackSide)));
-    return h ? { dist: h.distance, y: h.point.y - R.pos.y, name: h.object.name || h.object.type } : { dist: -1 };
+    if (!h) return { dist: -1 };
+    // which bone carries the face that was met: the head, or the rest of him
+    let head = false;
+    try { const m = h.object, hb = R.av.J && R.av.J.head; if (m.isSkinnedMesh && hb && h.face) { const bi = m.skeleton.bones.indexOf(hb.bone), si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight; let w = 0; for (const vi of [h.face.a, h.face.b, h.face.c]) for (let k = 0; k < 4; k++) if (si.getComponent(vi, k) === bi) w += sw.getComponent(vi, k); head = w >= 1.5; } else { for (let o = m; o; o = o.parent) if (hb && o === hb.bone) head = true; } } catch { /* fine */ }
+    return { dist: h.distance, y: h.point.y - R.pos.y, name: h.object.name || h.object.type, head };
+  };
+  // the drawn head: every vertex the head bone moves (weight over a half), posed and in the world, against the head sphere
+  H.headMesh = () => {
+    const R = H.R(); if (!R || !R.av) return null; const hb = R.av.J && R.av.J.head; if (!hb) return null;
+    const b = H.box(), v = V(), mn = V(1e9, 1e9, 1e9), mx = V(-1e9, -1e9, -1e9), sum = V(); let n = 0, out = 0, far = 0;
+    R.av.group.updateMatrixWorld(true);
+    R.av.group.traverse(m => {
+      if (!m.isSkinnedMesh) return; const bi = m.skeleton.bones.indexOf(hb.bone); if (bi < 0) return; m.skeleton.update();
+      const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+      for (let i = 0; i < si.count; i++) {
+        let w = 0; for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === bi) w += sw.getComponent(i, k);
+        if (w < .5) continue;
+        m.getVertexPosition(i, v); m.localToWorld(v); n++; sum.add(v); mn.min(v); mx.max(v);
+        const d = Math.hypot(v.x - b.hx, v.y - b.hy, v.z - b.hz); if (d > b.hr) out++; if (d > far) far = d;
+      }
+    });
+    if (!n) return { n: 0 };
+    sum.multiplyScalar(1 / n); const r3 = x => +x.toFixed(3);
+    return { n, centre: [r3(sum.x), r3(sum.y), r3(sum.z)], sphere: [r3(b.hx), r3(b.hy), r3(b.hz)], off: r3(Math.hypot(sum.x - b.hx, sum.y - b.hy, sum.z - b.hz)), offUp: r3(sum.y - b.hy), size: [r3(mx.x - mn.x), r3(mx.y - mn.y), r3(mx.z - mn.z)], outside: out, farthest: r3(far) };
+  };
+  // a fine grid of rays (2.5 cm) over the head as A sees it: the head sphere against the drawn head, ray by ray
+  H.headScan = () => {
+    const b = H.box(); if (!b) return null; const e = P.eye, fx = b.hx - e.x, fz = b.hz - e.z, fl = Math.hypot(fx, fz), sx = -fz / fl, sz = fx / fl;
+    const c = { rays: 0, both: 0, sphereOnly: 0, drawnOnly: 0, drawnOnlyBody: 0, sphereOnDrawnBody: 0, at: { sphereOnly: [], drawnOnly: [] } };
+    for (let u = -.3; u <= .3001; u += .025) for (let w = -.3; w <= .3001; w += .025) {
+      const p = V(b.hx + sx * u, b.hy + w, b.hz + sz * u), d = p.sub(e).normalize(), pr = H.predict(e.clone(), d, 300), m = H.drawnHit(e.clone(), d, 300) || {};
+      const sph = pr.part === 'weak', dh = m.dist > 0 && m.head, db = m.dist > 0 && !m.head; c.rays++;
+      if (sph && dh) c.both++; else if (sph) { c.sphereOnly++; if (db) c.sphereOnDrawnBody++; else c.at.sphereOnly.push([+u.toFixed(3), +w.toFixed(3)]); } else if (dh) { c.drawnOnly++; if (pr.part === 'body') c.drawnOnlyBody++; c.at.drawnOnly.push([+u.toFixed(3), +w.toFixed(3), pr.part]); }
+    }
+    // where the drawn head's middle sits in the head bone's own frame: if it is fixed there, the sphere could follow the bone's turn
+    const hm = H.headMesh(), R = H.R(), hb = R && R.av && R.av.J && R.av.J.head;
+    if (hm && hm.n && hb) { const loc = hb.bone.worldToLocal(V(...hm.centre)), q = new T.Quaternion(); hb.bone.getWorldQuaternion(q); const up = V(0, 1, 0).applyQuaternion(q); c.centreInBone = [+loc.x.toFixed(3), +loc.y.toFixed(3), +loc.z.toFixed(3)]; c.boneUpTilt = +(Math.acos(Math.min(1, up.y)) * 180 / Math.PI).toFixed(1); c.head = hm; }
+    return c;
   };
   G.events.on('player:hitEnemy', e => { const r = { t: performance.now(), part: e.part, peer: e.enemy && e.enemy.mpPeer || null, killed: !!e.killed }; H.hits.push(r); H.pend.push(r); });
   G.events.on('weapon:fire', e => {
@@ -313,8 +351,9 @@ const GEOM_SHOTS = `(async (n, kinds) => {
     else if (kind === 'legs') { p = [b.x + sx * rnd(-.1, .1), b.y + rnd(.08, .3), b.z + sz * rnd(-.1, .1)]; want = 'body'; }
     else if (kind === 'missHead') { const r = b.hr + rnd(.02, .1), a = rnd(0, 3.1416); p = [b.hx + sx * Math.cos(a) * r, b.hy + Math.sin(a) * r, b.hz + sz * Math.cos(a) * r]; want = null; }
     else if (kind === 'missBody') { const s = (Math.random() < .5 ? -1 : 1) * (b.r + rnd(.02, .1)); p = [b.x + sx * s, rnd(b.y0, b.y1), b.z + sz * s]; want = null; }
+    const o = __G.player.eye.clone(), dd = new __G.THREE.Vector3(p[0] - o.x, p[1] - o.y, p[2] - o.z).normalize(), dr = H.drawnHit(o, dd, 300) || {};
     const r = H.ray(p[0], p[1], p[2], { damage: 26, range: 300 });
-    out.push({ kind, want, got: r.got.length ? r.got[0].part : null, n: r.got.length, pred: r.pred.part, surface: r.surface, headMiss: +r.pred.headMiss.toFixed(3), bodyMiss: +r.pred.bodyMiss.toFixed(3), dist: r.dist });
+    out.push({ kind, want, got: r.got.length ? r.got[0].part : null, n: r.got.length, pred: r.pred.part, surface: r.surface, headMiss: +r.pred.headMiss.toFixed(3), bodyMiss: +r.pred.bodyMiss.toFixed(3), dist: r.dist, drawn: dr.dist > 0 && (r.pred.wall < 0 || dr.dist < r.pred.wall), drawnHead: !!dr.head && dr.dist > 0 });
   }
   for (let i = 0; i < 6; i++) await frame();
   return out;
@@ -322,13 +361,36 @@ const GEOM_SHOTS = `(async (n, kinds) => {
 async function geom(map, lane) {
   console.log(`\n-- geom: direct rifle rays at B's hit volumes and just outside them (${map})`);
   await B.eval('__HC.god = true');
-  for (const D of DISTS) {
-    if (!lane[D]) { info(`${D} m: no clear spot on this map`); continue; }
+  for (const D of DISTS) for (const stance of ['stand', 'crouch', 'leanL', 'leanR']) {
+    if (!lane[D]) { if (stance === 'stand') info(`${D} m: no clear spot on this map`); continue; }
+    if (stance !== 'stand' && !STANCE_D.includes(D)) continue;
     if (!await readyToShoot()) { info(`${D} m: B not shootable`); continue; }
     if (!await placeBoth(lane, D)) continue;
+    // B takes the stance with its own keys; A's picture of B is waited for until it has settled into it
+    const key = { crouch: 'KeyC', leanL: 'KeyQ', leanR: 'KeyE' }[stance];
+    if (key) {
+      await B.keyDown(key);
+      const settled = await A.until(stance === 'crouch' ? '__HC.box().crouchT > .97' : `Math.abs(__HC.box().lean) > .97 && Math.abs(__HC.box().lo) > .4`, 15000);
+      await sleep(400);
+      info(`${D} m ${stance}: A's picture of B ${JSON.stringify(await A.eval('(() => { const b = __HC.box(); return { crouchT: +b.crouchT.toFixed(2), lean: +b.lean.toFixed(2), lo: b.lo }; })()'))}${settled ? '' : ' (not settled)'}`);
+    }
+    const head = await A.eval('__HC.headMesh()');
+    if (STANCE_D.includes(D)) {
+      const hs = await A.eval('__HC.headScan()', 240000);
+      if (hs) {
+        info(`${D} m ${stance}: head scan, ${hs.rays} rays 2.5 cm apart: on the sphere and the drawn head ${hs.both}; on the sphere only ${hs.sphereOnly} (${hs.sphereOnDrawnBody} of them on his drawn neck/shoulders, the rest on nothing drawn); on the drawn head only ${hs.drawnOnly} (${hs.drawnOnlyBody} of them still a body hit); drawn head's middle in the head bone's frame ${JSON.stringify(hs.centreInBone)}, the bone tilted ${hs.boneUpTilt} deg`);
+        const both = hs.both + hs.sphereOnly, drawn = hs.both + hs.drawnOnly;
+        row({ part: 'headscan', map, D, stance, ...hs, sphereRays: both, drawnRays: drawn });
+      }
+    }
     const d0 = await B.eval('__HC.dmg.length');
-    const res = await A.eval(`${GEOM_SHOTS}(${N}, ['head', 'body', 'legs', 'missHead', 'missBody'])`, 120000);
+    const res = await A.eval(`${GEOM_SHOTS}(${N}, ['head', 'body', 'legs', 'missHead', 'missBody'])`, 180000);
+    if (key) await B.keyUp(key);
     if (!res) { ok(false, `${map} ${D} m: the shots ran`); continue; }
+    info(`${D} m ${stance}: the drawn head (vertices the head bone carries) against the head sphere: ${JSON.stringify(head)}`);
+    const dh = {}; for (const r of res) { const k = dh[r.kind] || (dh[r.kind] = { n: 0, drawn: 0, drawnHead: 0 }); k.n++; if (r.drawn) k.drawn++; if (r.drawnHead) k.drawnHead++; }
+    info(`${D} m ${stance}: the same rays against the drawn soldier (met him / met his head): ${Object.keys(dh).map(k => `${k} ${dh[k].drawn}/${dh[k].drawnHead} of ${dh[k].n}`).join(', ')}`);
+    row({ part: 'geom-drawn', map, D, stance, head, dh });
     await sleep(1200);
     const got = await B.eval(`__HC.dmg.slice(${d0})`);
     const by = {};
@@ -339,10 +401,10 @@ async function geom(map, lane) {
     const recvSum = got.reduce((a, r) => a + r.a, 0);
     for (const k of Object.keys(by)) {
       const x = by[k];
-      ok(x.right === x.n, `${map} ${D} m ${k}: ${pct(x.right, x.n)} registered as ${k.startsWith('miss') ? 'a miss' : k === 'head' ? 'a head hit' : 'a body hit'}` + (x.wrong.length ? ' — wrong: ' + JSON.stringify(x.wrong.slice(0, 3)) : ''));
-      row({ part: 'geom', map, D, kind: k, n: x.n, right: x.right, predAgree: x.predAgree, wrong: x.wrong });
+      ok(x.right === x.n, `${map} ${D} m ${stance} ${k}: ${pct(x.right, x.n)} registered as ${k.startsWith('miss') ? 'a miss' : k === 'head' ? 'a head hit' : 'a body hit'}` + (x.wrong.length ? ' — wrong: ' + JSON.stringify(x.wrong.slice(0, 3)) : ''));
+      row({ part: "geom", map, D, stance, kind: k, n: x.n, right: x.right, predAgree: x.predAgree, wrong: x.wrong });
     }
-    ok(got.length === hitsA && recvSum === sum && got.every(r => !r.inv && r.alive), `${map} ${D} m: B received every hit A registered (${got.length} of ${hitsA}, ${recvSum} of ${sum} damage; amounts ${[...new Set(got.map(r => r.a))].join('/')})`);
+    ok(got.length === hitsA && recvSum === sum && got.every(r => !r.inv && r.alive), `${map} ${D} m ${stance}: B received every hit A registered (${got.length} of ${hitsA}, ${recvSum} of ${sum} damage; amounts ${[...new Set(got.map(r => r.a))].join('/')})`);
   }
   await B.eval('__HC.god = false');
 }
@@ -359,6 +421,7 @@ const SCAN = `(() => {   // a grid of rays over B as A sees him: the hit volumes
   // the mesh test itself: a ray at the middle of the chest must meet the drawn soldier, one a metre to his side must not
   const ray = (s, h) => { const p = new T.Vector3(b.x + sx * s, b.y + h, b.z + sz * s); return H.drawnHit(e.clone(), p.sub(e).normalize(), 300); };
   const ch = ray(0, 1.1), sd = ray(1, 1.1); c.sanity = { chest: !!(ch && ch.dist > 0), side: !!(sd && sd.dist > 0) };
+  c.head = H.headMesh();
   for (let h = 0; h <= 2.1001; h += .1) for (let s = -.7; s <= .7001; s += .1) {
     const p = new T.Vector3(b.x + sx * s, b.y + h, b.z + sz * s), d = p.clone().sub(e).normalize();
     const pr = H.predict(e.clone(), d, 300), m = H.drawnHit(e.clone(), d, 300), box = !!pr.part, mesh = !!(m && m.dist > 0 && (pr.wall < 0 || m.dist < pr.wall));
@@ -373,6 +436,10 @@ async function bState(st, on, lane) {
   if (k) { for (const c of k) await (on ? B.keyDown(c) : B.keyUp(c)); if (on) await sleep(600); return; }
   if (!on) for (const c of ['KeyA', 'KeyD', 'KeyW', 'ShiftLeft']) await B.keyUp(c);
 }
+// aiming down the sights: the right button pressed on the game's own canvas (its own mousedown listener; the browser's
+// pointer events land on the HUD layer above it in a headless window), let go on the window as the game expects
+const sights = (T, on) => T.eval(on ? `__G.renderer.domElement.dispatchEvent(new MouseEvent('mousedown', { button: 2, buttons: 2, bubbles: true, cancelable: true })), true`
+  : `dispatchEvent(new MouseEvent('mouseup', { button: 2, bubbles: true })), true`);
 // a key held until the game has seen it: until `done` (a page expression) is true or `frames` game frames have passed
 async function press(T, code, { done = 'false', frames = 3, max = 3000 } = {}) {
   const f0 = await T.eval('__G.time.frame'); await T.keyDown(code);
@@ -393,9 +460,8 @@ async function states(map, lanes) {
     if (!lanes[D]) continue;
     if (!await readyToShoot()) continue;
     if (!await placeBoth(lanes, D)) continue;
-    await A.mouse('mousePressed', 'right'); await sleep(500);
-    const ads = await A.eval('__G.player.ads');
-    if (D === 10 || !ok(ads > .9, `A aims down the sights (ads ${ads})`)) { /* checked once */ }
+    await sights(A, true); await A.until("__G.player.ads > .95", 8000);
+    const adsNow = await A.eval("__G.player.ads"); ok(adsNow > .95, `A aims down the sights (ads ${adsNow.toFixed(2)})`);
     for (const st of STATES) {
       const moving = st === 'strafe' || st === 'sprint';
       if (moving && !lanes[D].side) { info(`${D} m ${st}: no room to move sideways here`); continue; }
@@ -435,10 +501,10 @@ async function states(map, lanes) {
       info(`A at ${fpsA.n ? fpsA.mean.toFixed(0) : "?"} fps; A drew B behind the last position it heard of by m ${fmt(interp, 3)}; head sideways from the body axis m ${fmt(headOff, 3)}`);
       row({ part: "states-extra", map, D, state: st, fpsA, interp, headOff });
       info(`B as A sees him: ${JSON.stringify(aInfo)}; B's own: ${JSON.stringify(bInfo)}; ray vs drawn soldier: ${JSON.stringify(dr)}`);
-      if (scan) info(`scan (mesh test: chest ray meets him ${scan.sanity.chest}, ray 1 m to his side meets him ${scan.sanity.side}; ${scan.both + scan.boxOnly + scan.meshOnly + scan.none} rays over B): both ${scan.both}, hit volume only ${scan.boxOnly}, drawn only ${scan.meshOnly}; head volume ${scan.headBox} rays, ${scan.headBoth} of them on the drawn soldier; drawn-only by mesh ${JSON.stringify(scan.meshNames)}`);
+      if (scan) info(`scan (mesh test: chest ray meets him ${scan.sanity.chest}, ray 1 m to his side meets him ${scan.sanity.side}; ${scan.both + scan.boxOnly + scan.meshOnly + scan.none} rays over B): both ${scan.both}, hit volume only ${scan.boxOnly}, drawn only ${scan.meshOnly}; head volume ${scan.headBox} rays, ${scan.headBoth} of them on the drawn soldier; drawn-only by mesh ${JSON.stringify(scan.meshNames)}; the drawn head against the head sphere: ${JSON.stringify(scan.head)}`);
       row({ part: 'states', map, D, state: st, shots: shots.length, reg, head, body, agree, blocked, errs, dr, aInfo, bInfo, scan, mismatches: shots.filter(s => (s.got.length ? s.got[0].part : null) !== (s.pred ? s.pred.part : null)).slice(0, 5) });
     }
-    await A.mouse('mouseReleased', 'right');
+    await sights(A, false);
   }
   await B.eval('__HC.god = false'); await A.eval('__HC.wantDrawn = false');
 }
@@ -465,11 +531,11 @@ async function bFresh() { await B.until('__SALTLINE_MATCH.alive', 15000); await 
 // A shoots B (real taps of Enter, aiming down the sights) until B goes down or `max` shots
 async function shootUntilDown(g, at, max, gap) {
   const c0 = await A.eval('__HC.calls.length'), s0 = await A.eval('__HC.shots.length'), d0 = await B.eval('__HC.dmg.length');
-  await A.eval(`__HC.track = { at: '${at}' }`); await A.mouse('mousePressed', 'right'); await sleep(g === 'sniper' ? 700 : 450);
+  await A.eval(`__HC.track = { at: '${at}' }`); await sights(A, true); await sleep(g === 'sniper' ? 700 : 450);
   let n = 0, down = false;
   for (; n < max && !down; n++) { await fireTap(); await sleep(gap); down = await bDown(); }
   await sleep(1500); down = down || await bDown();
-  await A.mouse('mouseReleased', 'right'); await A.eval('__HC.track = null');
+  await sights(A, false); await A.eval('__HC.track = null');
   const calls = (await A.eval(`__HC.calls.slice(${c0})`)) || [], shots = (await A.eval(`__HC.shots.slice(${s0})`)) || [], got = (await B.eval(`__HC.dmg.slice(${d0})`)) || [];
   return { taps: n, down, shots: shots.length, calls, hits: calls.filter(c => c.part), got };
 }
@@ -489,8 +555,9 @@ async function damage(map, lanes) {
       const r = await shootUntilDown(g, target, 12, gap);
       const want = g === 'shotgun' ? null : perHit(g, target === 'head');
       const amounts = r.got.map(x => x.a), hitParts = r.hits.map(h => h.part);
-      const recvOk = amounts.length === r.hits.length && amounts.every((a, i) => a === Math.max(1, Math.min(150, Math.round(r.hits[i].damage * (r.hits[i].part === 'weak' ? 2.2 : 1)))));
-      const kill = r.down ? (g === 'shotgun' ? r.shots : r.hits.length) : null;
+      // hits A registers after B is already down on its own page (before A hears of it) are dropped by B: the game ignores hits on a player who is down
+      const recvOk = amounts.length <= r.hits.length && (r.down || amounts.length === r.hits.length) && amounts.every((a, i) => a === Math.max(1, Math.min(150, Math.round(r.hits[i].damage * (r.hits[i].part === 'weak' ? 2.2 : 1)))));
+      const kill = r.down ? (g === "shotgun" ? r.shots : amounts.length) : null;
       const expectKill = want ? Math.ceil(100 / want) : null;
       const dmgOk = g === 'shotgun' ? r.hits.every(h => Math.abs(h.damage - 13) < 1e-9 || h.dist > 7) : r.hits.every(h => h.damage === GUN[g].dmg);
       ok(recvOk && dmgOk, `${map} ${g} ${target} @${at} m: ${r.shots} shots, ${r.hits.length} hits (${[...new Set(hitParts)].join('/') || '-'}), B took ${amounts.join(', ') || 'nothing'}${want ? ` (each should be ${want})` : ''}; ${r.down ? `down after ${kill} ${g === 'shotgun' ? 'shots' : 'hits'}${expectKill ? ` (the numbers say ${expectKill})` : ''}` : 'not down'}`);
@@ -513,9 +580,9 @@ async function guns(map) {
       if (!lanes[D]) { info(`${D} m: no clear spot`); continue; }
       if (!await readyToShoot() || !await placeBoth(lanes, D)) continue;
       const c0 = await A.eval('__HC.calls.length'), d0 = await B.eval('__HC.dmg.length');
-      await A.eval(`__HC.track = { at: 'chest' }`); await A.mouse('mousePressed', 'right'); await sleep(450);
+      await A.eval(`__HC.track = { at: 'chest' }`); await sights(A, true); await sleep(450);
       for (let i = 0; i < 3; i++) { await full('shotgun'); await fireTap(); await sleep(450); }
-      await A.mouse('mouseReleased', 'right'); await A.eval('__HC.track = null'); await sleep(1200);
+      await sights(A, false); await A.eval('__HC.track = null'); await sleep(1200);
       const calls = await A.eval(`__HC.calls.slice(${c0})`), got = await B.eval(`__HC.dmg.slice(${d0})`);
       const hits = calls.filter(c => c.part), want = h => 13 * (1 + (.22 - 1) * Math.min(1, Math.max(0, (h.dist - 7) / 15)));
       const formula = hits.every(h => Math.abs(h.damage - want(h)) < 1e-6);
@@ -567,10 +634,10 @@ async function fire(map) {
     row({ part: 'fire', map, g, fps, mag: shots.length, rpm, iv: stats(iv), reloaded, reloadS: rt });
     // spread: single shots a second apart, from the hip and aiming, standing still: the angle between the shot and the aim
     for (const ads of [false, true]) {
-      if (ads) { await A.mouse('mousePressed', 'right'); await sleep(g === 'sniper' ? 800 : 500); }
+      if (ads) { await sights(A, true); await sleep(g === 'sniper' ? 800 : 500); }
       const e0 = await A.eval('__HC.shots.length');
       for (let i = 0; i < Math.min(GUN[g].mag - 1, 8); i++) { await A.eval(`(() => { const r = __G.weapon.rigs['${g}']; r.slot.ammo = r.def.magSize; })()`); await fireTap(30); await sleep(1100); }
-      if (ads) await A.mouse('mouseReleased', 'right');
+      if (ads) await sights(A, false);
       const ss = await A.eval(`__HC.shots.slice(${e0})`), errs = ss.map(s => s.err), sp = ss.map(s => s.spread);
       const over = ss.filter(s => s.err > s.spread * 1.02 + 1e-4).length;
       ok(over === 0, `${map} ${g} ${ads ? 'aiming' : 'hip'}: ${ss.length} shots, every shot within the spread the gun reports (${over} outside); angle off the aim mrad ${fmt(stats(errs.map(x => x * 1000)), 2)}; reported spread mrad ${fmt(stats(sp.map(x => x * 1000)), 2)}`);
@@ -615,7 +682,7 @@ async function net(map, lanes) {
     ok(hitsDown === 0 && gotDown === 0, `${map}: shots at B lying down register ${hitsDown}, B takes ${gotDown}`);
     // B comes back protected: A's shots do not register; B fires once and the protection ends on both pages
     await B.until('__SALTLINE_MATCH.alive', 12000);
-    if (!await placeBoth(lanes, D).catch(() => false)) { /* settles while protected? placeBoth waits for hittable */ }
+    await placePair(lanes[D].a, lanes[D].b);   // placed without waiting for B to be hittable: B is protected now
     const prot = await A.until('(() => { const b = __HC.box(); return b && b.alive && b.prot; })()', 3000);
     if (prot) {
       const c1 = await A.eval('__HC.calls.length'), d1 = await B.eval('__HC.dmg.length');
@@ -637,9 +704,9 @@ async function net(map, lanes) {
       await B.until('(() => { const b = __HC.box(); return b && b.alive && !b.prot; })()', 8000);
       const before = await counts();
       await Promise.all([A.eval(`__HC.track = { at: 'head' }`), B.eval(`__HC.track = { at: 'head' }`)]);
-      await Promise.all([A.mouse('mousePressed', 'right'), B.mouse('mousePressed', 'right')]); await sleep(500);
+      await Promise.all([sights(A, true), sights(B, true)]); await sleep(500);
       await Promise.all([A.keyDown('Enter'), B.keyDown('Enter')]); await sleep(300); await Promise.all([A.keyUp('Enter'), B.keyUp('Enter')]);
-      await Promise.all([A.mouse('mouseReleased', 'right'), B.mouse('mouseReleased', 'right'), A.eval('__HC.track = null'), B.eval('__HC.track = null')]);
+      await Promise.all([sights(A, false), sights(B, false), A.eval('__HC.track = null'), B.eval('__HC.track = null')]);
       await sleep(2500 + lag * 2);
       const after = await counts();
       const aDied = after.a.d - before.a.d, bDied = after.b.d - before.b.d, aK = after.a.k - before.a.k, bK = after.b.k - before.b.k;
@@ -650,7 +717,22 @@ async function net(map, lanes) {
     }
   }
   await B.eval('window.__LAG = 0');
-  const boards = [await A.eval('__HC.board()'), await B.eval('__HC.board()')];
+  // how long the protection lasts when B does nothing, and the knife ending it
+  for (const how of ['wait', 'knife']) {
+    await bFresh(); if (!await readyToShoot() || !await placeBoth(lanes, D)) continue;
+    await B.eval('__HC.god = false');
+    await shootUntilDown('rifle', 'head', 6, 200);
+    if (!await B.until('__SALTLINE_MATCH.alive', 15000)) continue;
+    const t0 = Date.now(); await A.until('(() => { const b = __HC.box(); return b && b.alive; })()', 5000);
+    if (how === 'wait') { const ended = await A.until('(() => { const b = __HC.box(); return b && b.alive && !b.prot; })()', 12000); info(`B came back and did nothing: A saw B protected for ${((Date.now() - t0) / 1000).toFixed(2)} s (${ended}; the game says 5 s)`); row({ part: 'protect', how, s: (Date.now() - t0) / 1000 }); }
+    else {
+      await press(B, 'KeyX'); await sleep(800); const k0 = Date.now(); await fireTap(0, B);
+      const ended = await A.until('(() => { const b = __HC.box(); return b && b.alive && !b.prot; })()', 4000);
+      ok(ended && Date.now() - t0 < 4500, `${map}: B's knife ends B's protection (A saw it end ${Date.now() - k0} ms after the swing, ${((Date.now() - t0) / 1000).toFixed(2)} s after B came back)`);
+      await press(B, 'KeyX'); await sleep(600);
+    }
+  }
+  const boards =[await A.eval('__HC.board()'), await B.eval('__HC.board()')];
   info(`boards: A ${JSON.stringify(boards[0].replace(/\s+/g, ' ').slice(0, 160))} | B ${JSON.stringify(boards[1].replace(/\s+/g, ' ').slice(0, 160))}`);
 }
 
@@ -665,14 +747,14 @@ async function lag(map, lanes) {
     for (const st of ['stand', 'strafe']) {
       if (st === 'strafe' && !lanes[D].side) continue;
       const c0 = await A.eval('__HC.calls.length'), d0 = await B.eval('__HC.dmg.length'), s0 = await A.eval('__HC.shots.length');
-      await A.mouse('mousePressed', 'right'); await sleep(450);
+      await sights(A, true); await sleep(450);
       for (let i = 0; i < N; i++) {
         await A.eval(`__HC.track = { at: '${i % 2 ? 'chest' : 'head'}' }`);
         if (st === 'strafe') { const k = i % 4 < 2 ? 'KeyA' : 'KeyD'; await B.keyUp(k === 'KeyA' ? 'KeyD' : 'KeyA'); await B.keyDown(k); await sleep(300); }
         else await sleep(150);
         await fireTap(); await sleep(200);
       }
-      await B.keyUp('KeyA'); await B.keyUp('KeyD'); await A.mouse('mouseReleased', 'right'); await A.eval('__HC.track = null');
+      await B.keyUp('KeyA'); await B.keyUp('KeyD'); await sights(A, false); await A.eval('__HC.track = null');
       await sleep(1500 + 2 * L);
       const calls = (await A.eval(`__HC.calls.slice(${c0})`)).filter(c => c.part), got = await B.eval(`__HC.dmg.slice(${d0})`), shots = await A.eval(`__HC.shots.slice(${s0})`);
       const agree = shots.filter(s => (s.got.length ? s.got[0].part : null) === (s.pred ? s.pred.part : null)).length;
@@ -759,9 +841,9 @@ async function cpu(map, lanes) {
     // hit registration from the slow page
     let agree = 0, n = 0, reg = 0;
     if (await readyToShoot() && await placeBoth(lanes, D)) {
-      const q0 = await A.eval('__HC.shots.length'); await A.mouse('mousePressed', 'right'); await sleep(800);
+      const q0 = await A.eval('__HC.shots.length'); await sights(A, true); await sleep(800);
       for (let i = 0; i < 10; i++) { await A.eval(`__HC.track = { at: '${i % 2 ? 'chest' : 'head'}' }`); await sleep(300); await fireTap(60); await sleep(300); }
-      await A.mouse('mouseReleased', 'right'); await A.eval('__HC.track = null');
+      await sights(A, false); await A.eval('__HC.track = null');
       const ss = await A.eval(`__HC.shots.slice(${q0})`); n = ss.length; reg = ss.filter(s => s.got.length).length; agree = ss.filter(s => (s.got.length ? s.got[0].part : null) === (s.pred ? s.pred.part : null)).length;
     }
     info(`CPU x${rate}: ${fps.toFixed(1)} fps; rifle ${rpm.toFixed(0)} rpm (720), ${shots.length} shots in ${wall.toFixed(2)} s of real time and ${gameT.toFixed(2)} s of game time; aimed shots: ${reg}/${n} hits, registered as their rays say ${agree}/${n}`);
@@ -769,6 +851,26 @@ async function cpu(map, lanes) {
     row({ part: 'cpu', map, rate, fps, rpm, wall, gameT, n, reg, agree });
   }
   await A.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await B.eval('__HC.god = false');
+}
+
+/* ================================================================ break: shots in the ten seconds between rounds */
+// Both pages' clocks are moved by the same amount to three seconds before the break (as score-check reaches a new round).
+async function brk(map, lanes) {
+  console.log(`\n-- break: shots between rounds (${map})`);
+  const D = lanes[10] ? 10 : +Object.keys(lanes)[0];
+  await B.eval('__HC.god = true');
+  if (!await readyToShoot() || !await placeBoth(lanes, D)) return;
+  const now = Date.now(), d = (ROUND - 3000) - now % CYCLE + (now % CYCLE > ROUND - 3000 ? CYCLE : 0);
+  await Promise.all([A, B].map(T => T.eval(`(() => { const o = Date.now; Date.now = () => o() + ${d}; return true; })()`)));
+  await A.until(`Date.now() % ${CYCLE} >= ${ROUND} + 500`, 10000);
+  const st = await Promise.all([A.eval('({ prot: __HC.box().prot, hittable: __HC.box().hittable, inv: __G.player.invulnerable })'), B.eval('({ inv: __G.player.invulnerable, enabled: __G.player.enabled })')]);
+  const c0 = await A.eval('__HC.calls.length'), d0 = await B.eval('__HC.dmg.length');
+  const res = await A.eval(`${GEOM_SHOTS}(4, ['head', 'body'])`, 60000);
+  await sleep(1500);
+  const hits = (await A.eval(`__HC.calls.slice(${c0})`)).filter(c => c.part).length, got = (await B.eval(`__HC.dmg.slice(${d0})`)).length;
+  ok(hits === 0 && got === 0, `${map}: in the break, ${res ? res.length : 0} rays at B register ${hits} hits, B takes ${got} (A sees B ${JSON.stringify(st[0])}, B ${JSON.stringify(st[1])})`);
+  await A.until(`Date.now() % ${CYCLE} < 5000`, 15000); await sleep(3000);
   await B.eval('__HC.god = false');
 }
 
@@ -788,7 +890,7 @@ async function probe() {
 try {
   if (part('probe')) await probe();
   // the per-map parts on every map; the rest on the first map (barrels where the map has them)
-  const once = ['damage', 'guns', 'net', 'lag', 'frag', 'cpu', 'fire'];
+  const once = ['damage', 'guns', 'net', 'lag', 'frag', 'cpu', 'fire', 'break'];
   for (const map of MAPS) {
     const run = [...['geom', 'states'], ...(map === MAPS[0] ? once : []), 'barrel'].filter(part);
     if (!run.length) continue;
@@ -806,6 +908,7 @@ try {
         if (p === 'frag') await frag(map, lane);
         if (p === 'cpu') await cpu(map, lane);
         if (p === 'fire') await fire(map);
+        if (p === 'break') await brk(map, lane);
         if (p === 'barrel' && await A.eval('((__G.explosives && __G.explosives.items) || []).length')) await barrel(map);
       } catch (e) { console.error(`${p} on ${map}:`, e); failed++; }
     }
