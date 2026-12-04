@@ -35,6 +35,14 @@
 // 7. The indoor sky lighting. A map that marks its level `noInteriorProbe: true` (an air box that is not a room) is not
 //    drawn once more from inside that box while it loads, for a picture nobody would use.
 //
+// 8. The quality the game starts on. The game started every load (every map change is one) on the quality it picked
+//    for the device and only applied the one chosen in Settings once its interface was up, after the map was built
+//    and its programs made. It now starts on the chosen one, or on an automatic drop remembered on this device
+//    (web/perf.js, startQuality). The card is asked for as the renderer asks for its own, the fast one of a laptop with two.
+//
+// 9. The frame rate. The game's own judge of it (average frame time, 46 frames a second before it acted) is replaced
+//    by web/perf.js (adapt), which holds 60 frames a second: see the rules there.
+//
 // 10. The post chain at the qualities below. Its volumetric light and its shade (AO) passes build the quality's step
 //     counts into their programs: the warm-up makes them for every quality an automatic drop can reach, so a drop does
 //     not stop the game while the browser makes them (web/perf.js, post).
@@ -84,12 +92,24 @@ export function applyPerfHooks(html) {
     'Radeon ?(\\(TM\\))? (RX )?(Vega \\d+ |\\d{3}M )?Graphics|Radeon ?(\\(TM\\))? R[5-9]\\b|Radeon (HD|Pro [45]\\d\\dX?\\b)|RX (4|5)\\d\\d\\b|RX 5[3-5]00\\b|RX 6[45]00\\b/i';
   hook(new RegExp(`return\\{\\.\\.\\./SwiftShader\\|llvmpipe\\|Software\\|Mali\\|Adreno\\|PowerVR/i\\.test\\((${V})\\)\\|\\|/Intel/i\\.test\\(\\1\\)&&!/Arc/i\\.test\\(\\1\\)\\?(${V})\\.medium:\\2\\.high\\}`),
     (m, t, q) => `return{...(${LOW}.test(${t})?${q}.low:${WEAK}.test(${t})||/Intel/i.test(${t})&&!/Arc/i.test(${t})?${q}.medium:${q}.high)}`, 'the starting quality');
+  //    The card is asked for the way the renderer asks for its own (the fast one, where a laptop has two), or a laptop
+  //    with Intel and NVIDIA graphics would be judged by the Intel ones while the game draws on the NVIDIA card.
+  hook(new RegExp(`try\\{let (${V})=document\\.createElement\\("canvas"\\),(${V})=\\1\\.getContext\\("webgl2"\\)\\|\\|\\1\\.getContext\\("webgl"\\);if\\(\\2\\)\\{let (${V})=\\2\\.getExtension\\("WEBGL_debug_renderer_info"\\);`),
+    (m, c, gl) => m.replace(`${c}.getContext("webgl2")||${c}.getContext("webgl")`, () => `${c}.getContext("webgl2",{powerPreference:"high-performance"})||${c}.getContext("webgl",{powerPreference:"high-performance"})`), 'the card the game asks about');
+  hook(/new [\w$]+\(\{canvas:[\w$]+,antialias:!1,powerPreference:"high-performance",/, m => m, "the renderer's own request");
   // 10. the post chain's programs for the qualities an automatic drop can reach (web/perf.js, post): its volumetric light
   //     and shade passes build the quality's step counts into their programs, so a drop made two of them mid-match
   const presets = (html.match(new RegExp(`(${V})=\\{test:\\{name:"test",`, 'g')) || []).map(m => m.slice(0, m.indexOf('=')));
   if (presets.length !== 1) throw new Error(`perf hooks: expected exactly one match for the quality presets, found ${presets.length}`);
   hook(new RegExp(`let (${V})=\\{readAdapt:${V},run:${V},resize:${V},copyDepth:${V},ensureDepthCopy:${V},applyQuality:${V},dispose:${V},materials:${V},[^{}]*?quad:${V},fsCam:${V}\\};return \\1\\}`),
     (m, fe) => m.slice(0, -(`return ${fe}}`).length) + `${PERF}&&${PERF}.post&&${PERF}.post(${fe},${presets[0]});return ${fe}}`, 'the post chain');
+  // 8. the quality chosen in Settings (or remembered from an automatic drop) is the one the game starts on
+  hook(new RegExp(`quality:(${V})\\((${V})\\.q\\|\\|\\(\\2\\.shot\\?"test":""\\)\\)`),
+    (m, pick, p) => `quality:${pick}(${p}.q||(${p}.shot?"test":"")||${PERF}&&${PERF}.startQuality&&${PERF}.startQuality()||"")`, 'the saved quality');
+  // 9. the frame rate: web/perf.js judges it in place of the game's own (which stays, for when perf.js is missing)
+  hook(new RegExp(`function ${V}\\((${V})\\)\\{if\\(!(${V})\\.enabled\\|\\|!(${V})\\|\\|\\1>1500\\)return;[^]*?\\[(${V})\\.quality\\.name\\];[^]*?` +
+    `try\\{(${V})\\.setQuality\\(\\{\\.\\.\\.(${V})\\[(${V})\\]\\}\\),\\4\\.events\\.emit\\("quality:auto",\\{name:\\7\\}\\)\\}catch\\{\\}return\\}\\}else \\2\\.floorHits=0;(${V})!==\\2\\.scale&&\\(\\2\\.scale=\\8,\\2\\.settle=1,\\5\\.resize\\(\\)\\)\\}`),
+    (m, dt, S, adv, game, render, presets) => m.replace(`){if(!${S}.enabled`, () => `){if(${PERF}&&${PERF}.adapt){${PERF}.adapt(${dt},${S},${adv},${game},${render},${presets});return}if(!${S}.enabled`), 'the frame rate');
   return html;
 }
 
