@@ -49,8 +49,11 @@
     endMark = new T.Sprite(new T.SpriteMaterial({ map: target(), transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false, toneMapped: false, fog: false }));
     endMark.scale.set(0.11, 0.11, 1);
     for (const m of [dots, ring, fill, endMark]) { m.frustumCulled = false; m.renderOrder = m === dots ? 50 : m === endMark ? 61 : 60; m.visible = false; G.scene.add(m); }
-    // hide when the game stops asking (paused, menus, down)
-    dots.onBeforeRender = () => { if (performance.now() - lastStep > 150) hide(); };
+    // hide when the game stops asking (paused, menus, down). The target keeps watch as well as the dots: a throw that
+    // lands within two metres has no dots (they start two metres out), and nothing drawn means nobody watching, so
+    // its ring and target stayed on the screen through a pause. A change of the game's state hides them at once
+    dots.onBeforeRender = endMark.onBeforeRender = () => { if (performance.now() - lastStep > 150) hide(); };
+    try { G.events.on('game:state', e => { if (!e || e.state !== 'playing') hide(); }); } catch { /* the watch above is enough */ }
   }
   function hide() { if (dots) dots.visible = ring.visible = fill.visible = endMark.visible = false; }
 

@@ -2,8 +2,9 @@
 // In a match a player carries two things (a gun and the knife to start with), drops every gun when they go down, and
 // can pick up a gun from the ground in exchange for what is in their hands; B opens the bag, G picks up. These hooks
 // are the only edits to the game for it. Like the other hooks, each finds its place by exact text (or a pattern that
-// captures the minified names around it) and fails loudly unless it matches exactly once. They run last, after the
-// score hooks, so their anchors are the game as every other hook leaves it.
+// captures the minified names around it) and fails loudly unless it matches exactly once. They run after the score
+// hooks, so their anchors are the game as the map, gun, perf and score hooks leave it (the fair-play and host hooks
+// come after them).
 //
 //   import { applyBagHooks } from './bag-hooks.mjs'     (scripts/import.mjs runs it on every import)
 //   node scripts/bag-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
@@ -34,8 +35,9 @@ export function applyBagHooks(html) {
 
   // 2. a gun put away and drawn again: two guns of one kind are one gun to the game (one magazine per kind), so taking
   //    the other rifle is the game's own holster and draw of the rifle, with the other rifle's rounds put in as it comes up
-  const start = html.match(rx('function (§)\\(§,§,§\\)\\{§\\(\\),§\\.autoReload=-1,'));
-  if (!start) throw new Error('bag hooks: the start of a weapon switch was not found');
+  const startRe = rx('function (§)\\(§,§,§\\)\\{§\\(\\),§\\.autoReload=-1,'), starts = html.match(new RegExp(startRe.source, 'g')) || [];
+  if (starts.length !== 1) throw new Error(`bag hooks: expected exactly one start of a weapon switch, found ${starts.length}`);
+  const start = html.match(startRe);
   hook(rx('swap\\(\\)\\{return (§)\\(\\((§)\\.active\\?\\2\\.to:(§)\\)\\.id==="pistol"\\?this\\.primary\\|\\|"rifle":"pistol"\\)\\},'),
     (m, go, sw, cur) => `${m}redraw(){return ${sw}.active?!1:(${start[1]}(${cur},${cur},0),!0)},`, 'the swap between guns');
 

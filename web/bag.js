@@ -38,6 +38,16 @@
   const shortOf = g => (g === 'knife' ? 'Knife' : GUNS() ? GUNS().short(g) : g);
   const iconOf = g => { const I = window.__SALTLINE_ICONS || {}; return I[g] || I.rifle || ''; };
   const defOf = g => { const w = W(); return w && w.rigs[g] ? w.rigs[g].def : { magSize: 0, reserve: 0 }; };
+  /* How many rounds there can honestly be. A magazine holds magSize. The spare of a kind is at most one full reserve
+     for each gun of that kind carried: a life starts with one, an ammo pile fills up to one, a gun leaving takes its
+     share (all of it, or half when its twin stays) and a gun arriving brings its own. So a gun on the ground carries
+     at most one reserve (rifle 150, shotgun 64, sniper 25); GROUND_SPARE allows two, which a page from before the
+     death-mid-swap fix could put down. The room holds what pages send it to these limits too (src/worker.js); here they are
+     applied to whatever is taken from the ground or read back after a reload, so rounds that never existed are not
+     picked up, whoever put them there. */
+  const GROUND_SPARE = 2;
+  const magMax = g => defOf(g).magSize | 0;
+  const spareMax = g => (defOf(g).reserve | 0) * bag.slots.filter(s => s && s.g === g).length;
 
   /* ------------------------------------------------------------------ what this player carries */
   const bag = {
@@ -111,7 +121,8 @@
   function keep() {
     const m = M(); if (!bag.active || bag.dead || !m || !room) return;
     save();
-    try { sessionStorage.setItem(KEEP, JSON.stringify({ code: room.code, peer: m.peer, rd: m.round, md: m.mode, slots: bag.slots, held: bag.held, pool: bag.pool, t: Date.now() })); } catch { /* private mode: a reload starts fresh */ }
+    const p = P(), hp = p && p.alive !== false && p.health >= 1 ? Math.round(p.health) : null;      // the health goes with the bag: see restore
+    try { sessionStorage.setItem(KEEP, JSON.stringify({ code: room.code, peer: m.peer, rd: m.round, md: m.mode, slots: bag.slots, held: bag.held, pool: bag.pool, hp, t: Date.now() })); } catch { /* private mode: a reload starts fresh */ }
   }
   const forget = () => { try { sessionStorage.removeItem(KEEP); } catch { /* fine */ } };
   function restore() {
@@ -122,7 +133,9 @@
     const slots = k.slots.map(s => (s && (KINDS.includes(s.g) || s.g === 'knife') ? { g: s.g, m: s.g === 'knife' ? 0 : clamp(s.m | 0, 0, defOf(s.g).magSize) } : null));
     if (slots.some(s => !s)) return false;
     bag.slots = slots; bag.held = k.held === 1 ? 1 : 0; bag.loaded = -1; bag.want = -1;
-    bag.pool = { rifle: 0, shotgun: 0, sniper: 0 }; for (const g of KINDS) bag.pool[g] = clamp((k.pool && k.pool[g]) | 0, 0, 9999);
+    bag.pool = { rifle: 0, shotgun: 0, sniper: 0 }; for (const g of KINDS) bag.pool[g] = clamp((k.pool && k.pool[g]) | 0, 0, spareMax(g));
+    // the health it had: a reload in the middle of a fight is not a free heal
+    const p = P(); if (p && typeof k.hp === 'number' && k.hp >= 1 && k.hp < p.health) p.health = Math.round(k.hp);
     return true;
   }
 
@@ -260,6 +273,10 @@
     const guns = bag.slots.map((s, i) => ({ s, i })).filter(({ s, i }) => isGun(s) && !(bag.pending && i === bag.pending.i));
     if (!guns.length) return;
     const pool = { ...bag.pool }, count = {};
+    // the gun in the middle of the swap already has its share of the spare (it went with the take, or goes down with
+    // the gun when the room answers): what is left is for the others. Without this its twin took the whole spare, and
+    // with two guns of one kind half of it lay on the ground twice
+    if (bag.pending && bag.pending.put && KINDS.includes(bag.pending.put.g)) pool[bag.pending.put.g] = Math.max(0, pool[bag.pending.put.g] - (bag.pending.put.r | 0));
     for (const { s } of guns) count[s.g] = (count[s.g] || 0) + 1;
     const at = spots(x, fy, z, yaw, guns.length), items = [];
     guns.forEach(({ s }, k) => {
@@ -272,7 +289,7 @@
   }
   function dropAtDeath(p, item) {     // after a death in the middle of a swap: whatever ended up ours goes down where we fell
     const d = p && p.dead, m = M(); if (!d || !room || !m || !item) return;
-    if (item.g !== 'knife') room.drop([{ g: item.g, m: item.m | 0, r: item.r | 0, x: d.x + 0.2, y: d.y, z: d.z, yw: d.yaw + 1.1, rd: m.round, md: m.mode }]);
+    if (KINDS.includes(item.g)) room.drop([{ g: item.g, m: clamp(item.m | 0, 0, magMax(item.g)), r: clamp(item.r | 0, 0, GROUND_SPARE * (defOf(item.g).reserve | 0)), x: d.x + 0.2, y: d.y, z: d.z, yw: d.yaw + 1.1, rd: m.round, md: m.mode }]);
   }
 
   /* ------------------------------------------------------------------ picking up */
@@ -313,30 +330,37 @@
     if (!canPick() || !room || !e) return;
     const put = putFor(bag.held); if (!put) return;
     bag.pending = { id: e.it.id, i: bag.held, it: { ...e.it }, put, t0: performance.now(), asked: false };
-    noFire(true);
+    noFire();
     if (!room.take(e.it.id, put)) settle(false);
   }
   function settle(ok, item) {
     const p = bag.pending; if (!p) return;
-    bag.pending = null; noFire(false); prog = 0;
+    bag.pending = null; noFire(); prog = 0;
     if (p.stale) return;                                    // a new life began meanwhile: what it was about belongs to the last one
     if (p.dead) { if (ok) dropAtDeath(p, item || p.it); else dropAtDeath(p, { ...p.put }); return; }
     if (!ok) { flash = { t: performance.now(), text: 'Too late: it is gone' }; return; }
     const got = item || p.it, i = p.i, old = bag.slots[i];
     if (isGun(old)) { bag.pool[old.g] = Math.max(0, bag.pool[old.g] - (p.put.r | 0)); if (bag.loaded === i) bag.loaded = -1; }
-    const inMag = isGun(got) ? clamp(got.m | 0, 0, defOf(got.g).magSize) : 0;
-    bag.slots[i] = got.g === 'knife' ? { g: 'knife', m: 0 } : { g: got.g, m: inMag };
-    if (isGun(got)) bag.pool[got.g] = clamp(bag.pool[got.g] + (got.r | 0) + Math.max(0, (got.m | 0) - inMag), 0, 9999);     // rounds that would not fit the magazine go with the spare
+    // no more rounds than the gun and its carrier can hold (see spareMax): a full magazine at most, and a spare that
+    // stays within one reserve for each gun of the kind now carried
+    const inMag = isGun(got) ? clamp(got.m | 0, 0, magMax(got.g)) : 0;
+    bag.slots[i] = isGun(got) ? { g: got.g, m: inMag } : { g: 'knife', m: 0 };
+    if (isGun(got)) bag.pool[got.g] = clamp(bag.pool[got.g] + clamp(got.r | 0, 0, GROUND_SPARE * (defOf(got.g).reserve | 0)), 0, spareMax(got.g));
     mirror();                         // the old gun's spare left with it: the game hears it before anything reads it back
     bag.held = i; apply(true);
     try { G.audio.play('reload_magin', { gain: 0.7, pitch: 1.1 }); } catch { /* fine */ }
     keep(); renderDrawer(true);
   }
-  let noFireWas = null;
-  function noFire(onIt) {
-    const w = W(); if (!w || !w.debug) return;
-    if (onIt) { if (noFireWas === null) noFireWas = !!w.debug.noFire; w.debug.noFire = true; }
-    else if (noFireWas !== null && !(drawerOpen || bag.pending)) { w.debug.noFire = noFireWas; noFireWas = null; }
+  /* The gun cannot fire while the bag is open or a swap is on its way, nor during a vault (web/vault.js), and both use
+     the weapon's one switch for it (debug.noFire). Neither remembers what the switch was: it is held while either wants
+     it and let go when neither does, worked out afresh on every change here and every frame in vault.js (the same rule
+     there). The bag used to put back what it found, and what it found in the middle of a vault was the vault's hold:
+     the gun then stayed dead until the page was reloaded. `saltHeld` marks a hold of ours; any other is left alone. */
+  function noFire() {
+    const w = W(), d = w && w.debug; if (!d) return;
+    const V = window.__SALTLINE_VAULT, want = !!(drawerOpen || bag.pending) || !!(V && V.active && V.active());
+    if (want) { if (!d.noFire) { d.noFire = true; d.saltHeld = true; } }
+    else if (d.saltHeld) { d.noFire = false; d.saltHeld = false; }
   }
 
   /* ------------------------------------------------------------------ the drawer (B) and the pick-up panel: the look */
@@ -477,7 +501,7 @@
     const app = document.getElementById('app'); if (app) app.classList.add('bag-open');
     // the cursor starts in the middle of the drawer
     const r = drawer.getBoundingClientRect(), hr = drawer.parentNode.getBoundingClientRect(); cx = r.left - hr.left + r.width * 0.5; cy = r.top - hr.top + r.height * 0.45;
-    showCursor(); noFire(true);
+    showCursor(); noFire();
   }
   function closeDrawer() {
     if (!drawer || !drawerOpen) return;
@@ -485,7 +509,7 @@
     drawer.classList.remove('on'); drawer.setAttribute('aria-hidden', 'true'); bagBtn.setAttribute('aria-expanded', 'false');
     cursor.classList.remove('on', 'grab');
     const app = document.getElementById('app'); if (app) app.classList.remove('bag-open');
-    noFire(false);
+    noFire();
   }
   function reorder() {
     if (bag.pending || bag.slots.length !== 2) return false;
@@ -708,14 +732,13 @@
       G = g || G; if (!G) return;
       if (bag.pending) bag.pending.stale = true;
       bag.pending = null; prog = 0; armed = false;
-      { const w = W(); if (w && w.debug && noFireWas !== null) { w.debug.noFire = noFireWas; noFireWas = null; } }
-      closeDrawer(); bag.dead = false;
+      closeDrawer(); noFire(); bag.dead = false;
       const m = M(); if (!m || !m.live) { bag.active = false; return; }
       bag.active = true;
       if (!(first && restore())) fresh(GUNS() ? GUNS().choice() : 'rifle');
       mirror(); apply(false); keep();
     },
-    left() { closeDrawer(); clearGround(); bag.active = false; bag.dead = false; if (bag.pending) bag.pending.stale = true; bag.pending = null; forget(); noFire(false); },
+    left() { closeDrawer(); clearGround(); bag.active = false; bag.dead = false; if (bag.pending) bag.pending.stale = true; bag.pending = null; forget(); noFire(); },
     refill() {      // an ammo pile: every kind of gun carried back to at least a full spare
       if (!on()) return false;
       save(); for (const it of bag.slots) if (isGun(it)) bag.pool[it.g] = Math.max(bag.pool[it.g], defOf(it.g).reserve);
@@ -743,6 +766,8 @@
   const wait = setInterval(() => {
     if (!window.__G || !window.__G.weapon) return;
     clearInterval(wait); G = window.__G;
+    try { G.events.on('player:hit', () => { if (on() && !bag.dead) setTimeout(keep, 0); }); } catch { /* the frame keeps it every second and a half */ }
+    window.addEventListener('pagehide', () => { try { if (on()) keep(); } catch { /* fine */ } });
     try { G.events.on('weapon:switch', ev => { if (ev && ev.phase === 'draw' && bag.want >= 0 && bag.slots[bag.want] && bag.slots[bag.want].g === ev.to) { load(bag.want); bag.want = -1; } }); } catch { /* the frame does it */ }
     requestAnimationFrame(frame);
     if (typeof window.__SALTLINE_ROOM !== 'function') return;

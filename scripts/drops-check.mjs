@@ -86,7 +86,8 @@ function ghost(code) {
   g.send = (d, full) => ws.send(JSON.stringify({ t: 'p', d, ...(full ? { full: true } : {}) }));
   g.raw = m => ws.send(JSON.stringify(m));
   g.join = mode => g.send({ m: mode || 'dm', tm: mode === 'tdm' ? 1 : -1, p: [60, 0, 60], r: [0, 0], st: 1, hp: 100, w: 0, n: 'Ghost ' + n, k: 0, d: 0, sh: null, h: [], dl: [], bx: [], g: [], c: '#9fd66b', uid, ld: 'ghostload' + n }, true);
-  g.kill = tab => { g.hits = [...g.hits, [Date.now() + Math.floor(Math.random() * 50), tab, 150, 0, 0]].slice(-6); g.send({ h: g.hits }); };
+  // a shot and its hit go out in one message, as a real page sends them (the tab takes a gun's hit only with a shot)
+  g.kill = tab => { const n = Date.now() + Math.floor(Math.random() * 50); g.hits = [...g.hits, [n, tab, 150, 0, 0]].slice(-6); g.send({ sh: [n, 60, 1.2, 59, 0], h: g.hits }); };
   // the room's own list, asked for and waited on
   g.list = async () => { const from = g.msgs.length; g.raw({ t: 'drops', d: {} }); for (let i = 0; i < 100; i++) { const m = g.msgs.slice(from).find(x => x.t === 'drops' && x.list); if (m) return m.list; await sleep(40); } return null; };
   g.next = async (pred, ms = 4000) => { const from = g.msgs.length; for (let i = 0; i < ms / 40; i++) { const m = g.msgs.slice(from).find(pred); if (m) return m; await sleep(40); } return null; };
@@ -370,9 +371,13 @@ async function deathMidSwap() {
   console.log('\nGoing down in the middle of a swap');
   await setupTab();
   const T = T1, g = G1;
-  for (const outcome of ['won', 'lost']) {
+  // twin: the gun in the hands has a twin of its own kind, so it goes with half the shared spare and the twin keeps the rest
+  for (const [outcome, twin] of [['won', false], ['lost', false], ['won', true], ['lost', true]]) {
+    const label = outcome + (twin ? ', two rifles' : '');
     await T.until('!window.__SALTLINE_BAG.state().dead', 8000); await roomInRound(T, 30000); await unprotected(T);
-    await T.eval(`window.__SALTLINE_BAG.put({ slots: [{ g: 'shotgun', m: 5 }, { g: 'rifle', m: 22 }], held: 0, pool: { shotgun: 30, rifle: 90 } })`); await settled(T);
+    if (twin) await T.eval(`window.__SALTLINE_BAG.put({ slots: [{ g: 'rifle', m: 22 }, { g: 'rifle', m: 10 }], held: 0, pool: { rifle: 90 } })`);
+    else await T.eval(`window.__SALTLINE_BAG.put({ slots: [{ g: 'shotgun', m: 5 }, { g: 'rifle', m: 22 }], held: 0, pool: { shotgun: 30, rifle: 90 } })`);
+    await settled(T);
     const it = await dropBy(g, T, { g: 'sniper', m: 2, r: 8 });
     const rd = await T.eval('__SALTLINE_MATCH.round');
     const before = carried(await T.state()) + onGround(await g.list(), rd);
@@ -389,10 +394,14 @@ async function deathMidSwap() {
     const list = await g.list(), mine = list.filter(i => i.by === tabPeer && i.rd === rd);
     const tookByGhost = g.msgs.some(m => m.t === 'drops' && m.took && m.took.id === it.id && m.took.by === g.peer) ? 2 + 8 : 0;   // what the other player walked off with
     const after = onGround(list, rd) + tookByGhost;                                     // the tab is down: everything it had is on the ground
-    ok(!!pend && dead, `(${outcome}) the swap was on its way when the player went down`);
-    ok(before === after, `(${outcome}) no rounds made or lost: ${before} -> ${after} ` + JSON.stringify(mine.map(i => [i.g, i.m, i.r])));
+    ok(!!pend && dead, `(${label}) the swap was on its way when the player went down`);
+    ok(before === after, `(${label}) no rounds made or lost: ${before} -> ${after} ` + JSON.stringify(mine.map(i => [i.g, i.m, i.r])));
     const shot = mine.find(i => i.g === 'shotgun'), rif = mine.find(i => i.g === 'rifle'), sni = mine.find(i => i.g === 'sniper');
-    if (outcome === 'won') ok(shot && rif && sni && shot.tk === tabPeer && sni.m === 2 && sni.r === 8 && rif.r === 90 && shot.r === 30, '(won) the shotgun lies where the sniper was, the sniper and the rifle where the player fell');
+    if (twin) {
+      const rifles = mine.filter(i => i.g === 'rifle'), held = rifles.find(i => i.m === 22), other = rifles.find(i => i.m === 10);
+      ok(rifles.length === 2 && held && other && held.r === 45 && other.r === 45 && (outcome === 'won' ? held.tk === tabPeer && sni && sni.m === 2 && sni.r === 8 : !sni),
+        `(${label}) the rifle in the hands went with half the spare, its twin lies with the other half: ` + JSON.stringify(mine.map(i => [i.g, i.m, i.r])));
+    } else if (outcome === 'won') ok(shot && rif && sni && shot.tk === tabPeer && sni.m === 2 && sni.r === 8 && rif.r === 90 && shot.r === 30, '(won) the shotgun lies where the sniper was, the sniper and the rifle where the player fell');
     else ok(shot && rif && !sni && shot.r === 30 && rif.r === 90, '(lost) the shotgun and the rifle lie where the player fell');
     await cleanGround(g);
   }
