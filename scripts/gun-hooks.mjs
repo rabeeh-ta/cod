@@ -217,8 +217,10 @@ export function applyGunHooks(html) {
   swap(`      if (rnd !== mp.round) roundOver(rnd);\n      else {`, `      if (rnd !== mp.round) roundOver(rnd);
       else if (inBreak()) {
         if (mp.breakOf !== rnd) { mp.breakOf = rnd; try { G.input.setGameplay(false); } catch { /* fine */ } const f = roundEnd(breakLeft() + 200); try { hud.warn(f.title, 4); } catch { /* fine */ } try { G.audio.play('objective', { gain: .8 }); } catch { /* fine */ } mp.dirty = true; }
-        P.invulnerable = true; P.enabled = false;
+        P.invulnerable = true; P.enabled = false; try { G.input.setGameplay(false); } catch { /* fine */ } // every frame: leaving the pause screen gives the controls back
       } else {`, 'the break between rounds');
+  //     a page that joins (or joins again) during a break has seen no break yet: the result and the hold come again
+  swap(`      mp.round = roundNow(); mp.last = {}; mp.final = null;`, `      mp.round = roundNow(); mp.last = {}; mp.final = null; mp.breakOf = -1;`, 'joining forgets the break last seen');
   swap(`if (now >= mp.respawnAt) respawn(false);`, `if (now >= mp.respawnAt && !inBreak()) respawn(false);`, 'nobody comes back during the break');
   swap(`boardHint.textContent = fin ? fin.hint :`, `boardHint.textContent = fin ? (inBreak() ? 'Next round in ' + Math.max(1, Math.ceil(breakLeft() / 1000)) : fin.hint) :`, 'the countdown on the board');
   swap(`mp.tally = \`\${clock(roundLeft())} · Gate`, `mp.tally = \`\${inBreak() ? 'Next round ' + clock(breakLeft()) : clock(roundLeft())} · Gate`, 'the countdown in team play');
