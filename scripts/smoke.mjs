@@ -117,6 +117,14 @@ ok(bad.msgs.some(m => m.t === 'error' && m.code === 'not_found'), 'joining an un
   const ij = await ice.json();
   ok(ice.ok && ij.iceServers.some(s => [].concat(s.urls).some(u => u.includes('cloudflare.com'))), 'ICE servers come from Cloudflare');
   ok((await fetch(`${base}/api/ice?room=ZZZZZ2`)).status === 404, 'ICE servers are only handed out for real rooms');
+  ok(!ij.iceServers.some(s => [].concat(s.urls).some(u => /^turns?:/.test(u))), 'anyone with a room code gets STUN only: no TURN credentials over plain HTTP');
+  // a player in the room asks the room itself (TURN credentials, when a key is set, go only this way); once in a few seconds
+  const asks = () => p1.msgs.filter(m => m.t === 'ice').length;
+  p1.send({ t: 'ice', d: {} }); await sleep(300);
+  const first = p1.msgs.find(m => m.t === 'ice');
+  p1.send({ t: 'ice', d: {} }); await sleep(300);
+  ok(first && Array.isArray(first.iceServers) && first.iceServers.length && asks() === 1 && !p2.msgs.some(m => m.t === 'ice'),
+    `a player in the room gets voice servers over its socket (${first && first.ttl ? 'TURN for ' + first.ttl + ' s' : 'STUN: no TURN key here'}), only the one who asked, once in a few seconds`);
   for (const c of [p1, p2, p3]) c.ws.close();
 }
 

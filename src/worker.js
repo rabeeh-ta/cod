@@ -18,7 +18,9 @@
 //   GET  /api/rooms/:code/ws     -> WebSocket upgrade            join (?peer=…&uid=…&k=…; k is the tab's own secret:
 //                                   while a socket that came with one is in the room, its peer id is only given
 //                                   to the same k. Pages from before k send none and work as they did)
-//   GET  /api/ice?room=CODE      -> 200 { iceServers }           STUN/TURN for voice (TURN when a key is configured)
+//   GET  /api/ice?room=CODE      -> 200 { iceServers }           STUN for voice, for pages from before the room's own
+//                                   answer below. TURN credentials (when a key is configured) go only to a player
+//                                   connected to the room, over its socket: {t:'ice'}
 //   GET  /api/online             -> 200 { online, dm:{players, matches}, rooms:{players, rooms} }
 //                                                                 players connected right now: in quick-play
 //                                                                 Deathmatch (public rooms) and in private rooms
@@ -31,7 +33,10 @@
 //                     {t:'error', code}  followed by a close (4000 bad request, 4001 full, 4003 taken: that peer id
 //                                        belongs to a tab with another key, 4004 no such room)
 //                     other closes: 4008 flooding, 4009 replaced by a newer socket of the same peer id
+//                     {t:'ice', iceServers, ttl?}   voice servers, to the one who asked; ttl: seconds the TURN
+//                                                   credentials in it stay good (none: STUN only, no end)
 //   client -> server  {t:'p', d:{…changed presence keys…}, full?:true} · {t:'sig', to, d}
+//                     {t:'ice', d:{}}         voice servers for this player
 //                     {t:'map', d:{map}}      change a private room's map (public rooms keep theirs: quick play finds them by map)
 //
 // Guns on the ground. A player who goes down drops their guns, and anyone can pick one up in exchange for what they hold.
@@ -93,6 +98,11 @@ const GUN_ROUNDS = { rifle: [30, 300], shotgun: [6, 128], sniper: [5, 50], knife
 const MAX_KEYS = 64;
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/;
 const STUN_ONLY = [{ urls: ["stun:stun.cloudflare.com:3478"] }];
+// TURN credentials: how long they stay good, and how long a room hands out the same set before it asks for new ones
+// (a page asks again before what it holds runs out). One ask per socket in ICE_ASK_MS; more are not answered
+const ICE_TTL_S = 2 * 3600;
+const ICE_REUSE_MS = 30 * 60 * 1000;
+const ICE_ASK_MS = 5000;
 const CENSUS_AUDIT_MS = 60 * 1000; // how often the census re-checks rooms that have been quiet
 const CENSUS_STALE_MS = 2 * 60 * 1000; // a room quiet this long is asked for its real count
 const STATS_CACHE_S = 5; // the numbers on the home screen may be this many seconds old
@@ -203,7 +213,7 @@ async function iceServers(env) {
     const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
       method: "POST",
       headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ttl: 4 * 3600 }),
+      body: JSON.stringify({ ttl: ICE_TTL_S }),
     });
     if (!r.ok) return STUN_ONLY;
     const { iceServers } = await r.json();
@@ -266,10 +276,12 @@ export default {
     }
 
     if (path === "/api/ice") {
-      // only for rooms that exist, so the endpoint can't be used as a free TURN credential mint
+      // STUN only. Anyone who knows a room code can ask here, so this is no place to hand out TURN credentials (four
+      // hours of a relay, to anyone): a player in the room gets those from the room itself, over its socket ({t:'ice'}).
+      // Pages from before that still ask here; their voice works as before except behind the strictest networks
       const code = String(url.searchParams.get("room") || "").toUpperCase();
       if (!CODE_RE.test(code) || !(await env.ROOMS.getByName(code).info()).exists) return json({ error: "not_found" }, 404);
-      return json({ iceServers: await iceServers(env) });
+      return json({ iceServers: STUN_ONLY });
     }
 
     const m = path.match(/^\/api\/rooms\/([A-Za-z0-9]{6})(\/ws)?$/);
@@ -493,6 +505,12 @@ export class Room extends DurableObject {
       this.broadcast({ t: "drops", now, took: { id: item.id, by: a.peer, item }, add: put ? [put] : [] });
     } else if (m.t === "drops") {
       try { ws.send(JSON.stringify({ t: "drops", now: Date.now(), list: await this.drops() })); } catch { /* gone */ }
+    } else if (m.t === "ice") {
+      // voice servers for a player connected here (the only way to TURN credentials, see /api/ice)
+      if (r.ice && now - r.ice < ICE_ASK_MS) return;
+      r.ice = now;
+      const got = await this.iceSet();
+      try { ws.send(JSON.stringify({ t: "ice", iceServers: got.v, ...(got.t ? { ttl: Math.floor(ICE_TTL_S - (Date.now() - got.t) / 1000) } : {}) })); } catch { /* gone */ }
     } else if (m.t === "sig" && typeof m.to === "string") {
       // voice chat: offers, answers and ICE candidates go to one peer only
       const out = JSON.stringify({ t: "sig", from: a.peer, d: m.d });
@@ -500,6 +518,22 @@ export class Room extends DurableObject {
         if (s.deserializeAttachment().peer === m.to) { try { s.send(out); } catch { /* gone */ } }
       }
     }
+  }
+
+  // the room's voice servers: one set of TURN credentials shared by its players and renewed every ICE_REUSE_MS, so a
+  // full room asks Cloudflare once instead of ten times. {v, t}: t is when the credentials were made (0: STUN only,
+  // which is not kept, so the next ask tries again)
+  iceSet() {
+    const now = Date.now();
+    if (this.ice && this.ice.t && now - this.ice.t < ICE_REUSE_MS) return Promise.resolve(this.ice);
+    if (!this.iceAsk) {
+      this.iceAsk = iceServers(this.env).then((v) => {
+        const got = { v, t: v === STUN_ONLY ? 0 : Date.now() };
+        if (got.t) this.ice = got;
+        return got;
+      }).finally(() => { this.iceAsk = null; });
+    }
+    return this.iceAsk;
   }
 
   async webSocketClose(ws) { await this.gone(ws); }
