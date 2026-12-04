@@ -260,6 +260,10 @@
     const guns = bag.slots.map((s, i) => ({ s, i })).filter(({ s, i }) => isGun(s) && !(bag.pending && i === bag.pending.i));
     if (!guns.length) return;
     const pool = { ...bag.pool }, count = {};
+    // the gun in the middle of the swap already has its share of the spare (it went with the take, or goes down with
+    // the gun when the room answers): what is left is for the others. Without this its twin took the whole spare, and
+    // with two guns of one kind half of it lay on the ground twice
+    if (bag.pending && bag.pending.put && KINDS.includes(bag.pending.put.g)) pool[bag.pending.put.g] = Math.max(0, pool[bag.pending.put.g] - (bag.pending.put.r | 0));
     for (const { s } of guns) count[s.g] = (count[s.g] || 0) + 1;
     const at = spots(x, fy, z, yaw, guns.length), items = [];
     guns.forEach(({ s }, k) => {
