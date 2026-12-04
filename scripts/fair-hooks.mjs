@@ -123,7 +123,9 @@ export function applyFairHooks(html) {
       const now = performance.now();
       if (now - (mp.frameAt || 0) > 400) { // no frame is doing it
         const dt = Math.min(2, (now - beatAt) / 1000); beatAt = now;
-        try { syncRemotes(Math.min(.25, dt)); } catch (e) { if (!hiddenBeat.err) { hiddenBeat.err = 1; console.error('[mp] hidden: ' + (e && e.stack || e)); } }
+        // once away nobody can hit this player, so the others are left alone: in drag or touch play the game is not
+        // paused by a hidden tab, and their shots and steps would sound from it every second
+        if (!mp.away) try { syncRemotes(Math.min(.25, dt)); } catch (e) { if (!hiddenBeat.err) { hiddenBeat.err = 1; console.error('[mp] hidden: ' + (e && e.stack || e)); } }
         try { for (let t = dt; t > 1e-4; t -= .25) stepFrags(Math.min(.25, t)); } catch { /* fine */ }
       } else beatAt = Math.max(beatAt, mp.frameAt || 0); // frames are still drawn (a browser that hides a tab without stopping it): they do it
       if (!mp.away && now - hiddenAt >= AWAY_MS) mp.away = true;
