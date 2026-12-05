@@ -116,7 +116,8 @@ function ghost(code, name, color) {
   g.join = (mode, rd, tm = -1) => { g.dl = []; g.hits = []; g.send({ m: mode, tm, p: [40 + n * 3, 0, 40], r: [0, 0], st: 1, hp: 100, w: 0, n: name, k: 0, d: 0, sh: null, h: [], dl: [], bx: [], g: [], c: color, uid, ld: 'ghostload' + n, rd, kt: mode === 'tdm' ? [[0, 0], [0, 0]] : null }, true); };
   // this scripted player goes down: killer '' is nobody (a fall)
   g.die = async (killer, cause = 'rifle', rd) => { g.dl = [...g.dl, [seq(), killer, cause, 0]].slice(-4); g.deaths++; g.send({ st: 0, d: g.deaths, dl: g.dl, rd }); await sleep(900); g.send({ st: 1 }); await sleep(250); };
-  g.hit = tabPeer => { g.hits = [...g.hits, [seq(), tabPeer, 150, 0, 0]].slice(-6); g.send({ h: g.hits }); };
+  // a shot and its hit go out in one message, as a real page sends them (fair play takes a gun's hit only with a shot)
+  g.hit = tabPeer => { const n = seq(); g.hits = [...g.hits, [n, tabPeer, 150, 0, 0]].slice(-6); g.send({ sh: [n, 60, 1.2, 59, 0], h: g.hits }); };
   return g;
 }
 
