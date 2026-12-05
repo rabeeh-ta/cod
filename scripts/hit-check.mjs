@@ -122,7 +122,7 @@ const HELPER = `(() => {
     if (!R) return null;
     const drop = R.crouchT * .45, x = R.pos.x + (R.lsx || 0), y = R.pos.y, z = R.pos.z + (R.lsz || 0);
     let hx = x + Math.cos(R.yaw) * R.lean * .7, hy = y + 1.63 - drop, hz = z - Math.sin(R.yaw) * R.lean * .7, bone = false;
-    try { const hb = R.av && R.av.J && R.av.J.head; if (hb) { const v = V(); hb.bone.getWorldPosition(v); hx = v.x; hy = v.y + .09; hz = v.z; bone = true; } } catch { /* the estimate */ }
+    try { const hb = R.av && R.av.J && R.av.J.head; if (hb) { const v = V(); hb.bone.getWorldPosition(v); hx = v.x; hy = v.y + .09; hz = v.z; bone = true; if (hb.rwi) { const o = V(0, .09, 0).applyQuaternion(hb.bone.getWorldQuaternion(new T.Quaternion()).multiply(hb.rwi)); hx = v.x + o.x; hy = v.y + o.y; hz = v.z + o.z; } } } catch { /* the estimate */ }
     const g = R.av && R.av.group ? R.av.group.position : null;
     return { x, y, z, y0: y + .3, y1: y + 1.17 - drop, r: .3, hx, hy, hz, hr: .18, bone, alive: R.alive, hittable: R.hittable, prot: !!R.prot, crouchT: R.crouchT, lean: R.lean, lo: R.lo || 0, yaw: R.yaw,
       drawn: g ? [g.x, g.y, g.z] : null, tpos: [R.tx, R.ty, R.tz], hp: R.hp, k: R.k, d: R.d, peer: R.peer };
@@ -270,6 +270,7 @@ async function enter(map) {
   ok(seen, 'each tab sees the other player');
   // wait for the other tab's avatar to be drawn with its bones (head bone), and both to be past spawn protection
   await A.until('(() => { const b = __HC.box(); return b && b.bone; })()', 20000);
+  await A.until('__HC.frames > 10', 60000); await B.until('__HC.frames > 10', 60000); // on a fast machine the helper is read before its second frame
   info(`frame rate: A ${(await A.eval('__HC.fps()')).toFixed(0)} fps, B ${(await B.eval('__HC.fps()')).toFixed(0)} fps; quality A ${await A.eval('__G.quality && __G.quality.name')}`);
   return seen;
 }
