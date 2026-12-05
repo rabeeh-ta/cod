@@ -25,7 +25,10 @@ npm install
 npm run dev        # serves on http://localhost:8787 (add -- --port 8799 if 8787 is taken)
 npm test           # protocol smoke test against the dev server (pass a URL to test another port or a deployment)
 node scripts/score-check.mjs   # kills, deaths and team scores over five rounds with a real game tab (needs the dev server and Chrome)
+node scripts/hit-check.mjs     # shooting and hit registration: two real tabs in one room, one shooting the other (needs the dev server and Chrome)
 ```
+
+`hit-check.mjs` takes the server's URL as its argument and these settings: `ONLY=geom,states,damage,guns,knife,net,lag,frag,cpu,fire,break,barrel` (the parts to run; all of them by default; `probe` prints what the harness sees), `MAPS=terminal,colosseum,alpine,maram,area51` (the maps for `geom`, `states` and `barrel`; the other parts run on the first one), `N=20` (tries per cell), `DISTS=5,10,25,50,100`, `STANCES=stand,crouch,leanL,leanR` and `STANCE_D=10,25` (where `geom` also tries the other stances) and `JSON=out.json` (every measured row). It prints each tab's frame rate: read it before trusting anything timed. A page under 20 frames a second runs its game clock slower than real time, so every timed step stretches with it; under `taskpolicy -b` on a busy Mac the pages ran at 1 to 20 frames a second (60 under `nice`).
 
 ## Deploy
 
