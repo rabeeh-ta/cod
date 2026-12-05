@@ -48,7 +48,7 @@
     sniper: {
       name: 'PAC-98 Lookout', short: 'Sniper', line: 'One shot, one bolt. Kills with a single hit; slow to aim and to fire again.',
       def: {
-        magSize: 5, reserve: 25, rpm: 120, damage: 105, range: 400, auto: false, adsTime: 0.22, inspect: false,
+        magSize: 5, reserve: 25, rpm: 75, damage: 105, range: 400, auto: false, adsTime: 0.22, inspect: false,
         flashLight: 85, flashScale: 1.7, smoke: true, ownShell: true, adsFov: 15, reloadAfter: 0.3,     // after the last round: straight to the magazine; the bolt is worked at the end
         spread: { hip: 0.055, ads: 0.0002, moveHip: 0.03, moveAds: 0.007, bloomHip: 0.02, bloomAds: 0.004, air: 0.09, crouch: 0.006, shot: 1, decay: 1.2 },
       },
@@ -227,10 +227,13 @@
         const ramp = Math.min(ease(t / 0.3), 1 - ease((t - (R.T - 0.42)) / 0.36));
         S.reloadW = ramp;
         if (id === 'shotgun') {
-          const n = R.shells || (R.shells = Math.max(1, Math.min(def.magSize - slot.ammo, slot.reserve)));
-          if (!R.f.go) { R.f.go = 1; R.in = 0; }
-          // fire is pressed and there is a shell in it: stop loading and shoot
-          if (d.G.input && d.G.input.fire && slot.ammo > 0 && t > 0.25 && t < R.T - 0.2 && !R.empty) { R.t = R.T; return; }
+          // R is the game's one reload, used again for every reload: count the shells afresh at the start of each
+          if (!R.f.go) { R.f.go = 1; R.in = 0; R.shells = Math.max(1, Math.min(def.magSize - slot.ammo, slot.reserve)); }
+          const n = R.shells;
+          // fire is pressed and there is a shell in it: stop loading and shoot. Only at the press itself, and only when the gun
+          // may fire: a trigger still held from the last shot, or pulled mid-vault (noFire), stopped the reload with no shot
+          const pull = !!(d.G.input && d.G.input.fire) && !(d.G.weapon && d.G.weapon.debug && d.G.weapon.debug.noFire), fresh = pull && R.f.held === false; R.f.held = pull;
+          if (fresh && slot.ammo > 0 && t > 0.25 && t < R.T - 0.2 && !R.empty) { R.t = R.T; return; }
           const k = Math.floor((t - r.start) / r.each), u = (t - r.start) - k * r.each;           // which shell, and how far into it
           if (k >= 0 && k < n && u >= r.insert && R.in <= k && slot.reserve > 0 && slot.ammo < def.magSize) { R.in = k + 1; slot.ammo++; slot.reserve--; play('shotgun_shell'); S.bump.v += 0.35; S.kR.v -= 0.35; if (d.arms) d.arms.left.impulse(0.6); }
           const loading = t >= r.start && k < n;
