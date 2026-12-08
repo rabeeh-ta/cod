@@ -19,7 +19,8 @@
     { id: 'bag', sel: '.bag-btn', name: 'Bag', label: 'BAG', w: 42, r: 162, t: 12, sq: true },
     { id: 'pause', sel: '.touch .t-pause', name: 'Pause', label: 'II', w: 42, r: 12, t: 12, sq: true },
     { id: 'score', sel: '.mp-scorebtn', name: 'Scores', label: 'SCORE', w: 42, r: 62, t: 12, sq: true },
-    { id: 'mic', sel: '.mp-micbtn', name: 'Mic', label: 'MIC', w: 42, r: 112, t: 12, sq: true },
+    { id: 'mic', sel: '.mp-micbtn:not(.all)', name: 'Mic (to your team in Team deathmatch)', label: 'MIC', w: 42, r: 112, t: 12, sq: true },
+    { id: 'micall', sel: '.mp-micbtn.all', name: 'Mic to everyone (Team deathmatch)', label: 'ALL', w: 42, r: 112, t: 62, sq: true },
   ];
   const SIZE = [0.6, 1.6], OPACITY = [0.2, 1];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));

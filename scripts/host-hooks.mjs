@@ -3,7 +3,8 @@
 // claude.ai's permission dialogs, profile names and colours, speech-to-text radio and read-aloud. None of that exists
 // here. These hooks make the game talk to window.__SALTLINE_HOST instead, which web/net.js provides:
 //   { uid: string, room: Promise<room>, mic: Promise<mic | null> }
-//   mic: { state(), request(), start(), stop(), onState(fn) }   (the browser's microphone, sent as WebRTC voice chat)
+//   mic: { state(), request(), start(channel), stop(), onState(fn), channel, setChannel(c) }   (the browser's microphone,
+//        sent as WebRTC voice chat; channel 'team' (V) or 'all' (T), one at a time)
 // and drop what has no counterpart: the permissions flow and its notes and button, profile lookups, the diagnostics
 // written to the artifact database, text-to-speech, the speech-to-text radio lines, and claude.ai's viewport meta tag.
 // Like the other hooks, each edit finds its place by exact text (or a pattern) and fails loudly unless it matches the
@@ -93,6 +94,15 @@ export function applyHostHooks(html) {
 
   swap('my, lean, radio, say, sfxName,', 'my, lean, radio, sfxName,', 'the radio line in the console handle');
 
+  // two mic keys, one channel at a time: V to your team, T to everyone in the match (in Deathmatch both reach everyone).
+  // T comes after V in the list, so a T kept in storage for another action leaves this one without a key
+  swap("{ id: 'mic', label: 'Mic on / off', def: 'KeyV' },", "{ id: 'mic', label: 'Mic: team', def: 'KeyV' }, { id: 'micall', label: 'Mic: everyone', def: 'KeyT' },", 'the mic keys');
+  swap("d2.textContent = 'Voice chat'; dd.innerHTML = '<kbd>V</kbd> mic on / off';",
+    "d2.textContent = 'Voice chat'; dd.innerHTML = '<kbd>V</kbd> your team · <kbd>T</kbd> everyone';", 'the voice row in Controls');
+  // the touch ALL button (Team deathmatch only), under MIC; on, it and the mic line take the signal colour, since the other team hears
+  swap('.mp-micbtn.active { background: #5fd3dc; color: var(--ink); border-color: #5fd3dc; }',
+    '.mp-micbtn.active { background: #5fd3dc; color: var(--ink); border-color: #5fd3dc; }\n.mp-micbtn.all { right: calc(112px + var(--sar)); top: calc(62px + var(--sat)); } .mp-ui .mp-micbtn.all[hidden] { display: none !important; }\n.mp-micbtn.all.active { background: var(--signal); border-color: var(--signal); }\n.mp-mic.on.all { color: var(--signal); }', 'the mic button styles');
+
   /* ---------------------------------------------------------------- the status line: no diagnostics written anywhere */
   swap(/    const uaBrief = \(\) => [^\n]*\n    const micPolicy = [^\n]*\n    function status\(\) \{\n[\s\S]*?\n    setInterval\(report, 4000\); setTimeout\(report, 1500\);\n/, `    function status() {
       let linked = false; try { linked = !!(net.room && net.room.connected()); } catch { linked = false; }
@@ -111,12 +121,23 @@ export function applyHostHooks(html) {
 }
 
 // the voice chat block, kept apart so the pattern above stays readable; the mic HUD elements in between are the game's own
-const VOICE = (hudEls) => `    const radio = { mic: null, perm: '', state: 'idle', down: false };
-${hudEls}    function micHud() {
-      micEl.hidden = !radio.mic; micBtn.hidden = !radio.mic;
-      const live = radio.state === 'listening', busy = radio.state === 'starting' || radio.state === 'finishing';
-      micEl.classList.toggle('on', live); micEl.classList.toggle('wait', busy); micBtn.classList.toggle('active', live || busy);
-      const t = live ? 'On' : radio.state === 'starting' ? 'Opening' : radio.state === 'finishing' ? 'Closing' : radio.perm === 'granted' ? 'Off' : radio.perm === 'denied' ? 'Blocked' : 'Press to allow';
+const VOICE = (hudEls) => `    const radio = { mic: null, perm: '', state: 'idle', down: false, chan: 'team' };
+${hudEls}    // the ALL button (touch, Team deathmatch): the mic to everyone, the other team too
+    const micAll = el('button', 'mp-micbtn all', 'ALL'); micAll.type = 'button'; micAll.hidden = true; micAll.setAttribute('aria-label', 'Mic to everyone on or off');
+    micAll.addEventListener('pointerdown', ev => { ev.preventDefault(); micToggle('all'); });
+    const micTeam = micBtn; micTeam.setAttribute('aria-label', 'Mic on or off (to your team in Team deathmatch)'); // the game's own MIC button: micToggle() is the team channel
+    mpui.append(micAll);
+    let hudMode = null;
+    setInterval(() => { if (mp.mode !== hudMode) micHud(); }, 500); // the ALL button shows only in Team deathmatch
+    function micHud() {
+      hudMode = mp.mode;
+      const tdm = mp.mode === 'tdm';
+      micEl.hidden = !radio.mic; micTeam.hidden = !radio.mic; micAll.hidden = !radio.mic || !tdm;
+      const live = radio.state === 'listening', busy = radio.state === 'starting' || radio.state === 'finishing', on = live || busy, all = tdm && radio.chan === 'all';
+      micEl.classList.toggle('on', live); micEl.classList.toggle('wait', busy); micEl.classList.toggle('all', all);
+      micTeam.classList.toggle('active', on && !all); micAll.classList.toggle('active', on && all);
+      const k = kn(all && on ? 'micall' : 'mic'); if (micKey.textContent !== k) micKey.textContent = k;
+      const t = live ? (tdm ? (all ? 'Everyone' : 'Team') : 'On') : radio.state === 'starting' ? 'Opening' : radio.state === 'finishing' ? 'Closing' : radio.perm === 'granted' ? 'Off' : radio.perm === 'denied' ? 'Blocked' : 'Press to allow';
       if (micText.textContent !== t) micText.textContent = t;
       const mb = lobby.querySelector('[data-mp="mic"]');
       if (mb) { mb.hidden = !radio.mic; mb.textContent = radio.perm === 'granted' ? 'Mic allowed · ' + kn('mic') + ' switches it on in a match' : radio.perm === 'denied' ? 'Mic blocked · allow it in the browser’s site settings' : 'Allow mic'; }
@@ -125,12 +146,20 @@ ${hudEls}    function micHud() {
       if (!radio.mic) return Promise.resolve('');
       return radio.mic.request().then(st => { radio.perm = st || radio.perm; micHud(); return radio.perm; }, () => radio.perm);
     }
-    // the mic is the player's switch: V turns it on, V turns it off. It opens only once the browser allows it
-    function micToggle() {
+    // the mic is the player's switch: V turns it on to your team, T to everyone; the same key again turns it off, the
+    // other key moves it to the other channel and keeps it on. In Deathmatch both reach everyone (either key turns it
+    // off). It opens only once the browser allows it
+    const chanNote = c => c === 'all' ? 'Mic to everyone: both teams hear you' : 'Mic to your team';
+    const offHow = c => mpui.classList.contains('touch') ? 'Tap ' + (c === 'all' && mp.mode === 'tdm' ? 'ALL' : 'MIC') : 'Press ' + kn(c === 'all' ? 'micall' : 'mic'); // the way to switch it off
+    function micToggle(chan) {
+      chan = chan === 'all' ? 'all' : 'team';
       if (!mp.live || game.state !== 'playing') return;
       const tell = (t, n) => { try { hud.message(t, n); } catch { /* fine */ } };
-      if (radio.down || radio.state === 'listening' || radio.state === 'starting') { pttUp(true); tell('Mic off', 2); return; }
-      const m = radio.mic;
+      const tdm = mp.mode === 'tdm', m = radio.mic;
+      if (radio.down || radio.state === 'listening' || radio.state === 'starting') {
+        if (tdm && chan !== radio.chan && m && m.setChannel) { radio.chan = chan; m.setChannel(chan); micHud(); tell(chanNote(chan) + '. ' + offHow(chan) + ' to switch it off', 3); return; }
+        pttUp(true); tell('Mic off', 2); return;
+      }
       if (!m) { tell('Voice chat is not available in this browser', 4.5); return; }
       if (radio.perm !== 'granted') { // not allowed yet: ask, or say where to switch it back on. Nothing is heard until the answer is yes
         m.state().then(st => {
@@ -141,9 +170,9 @@ ${hudEls}    function micHud() {
         }, () => {});
         return;
       }
-      radio.down = true;
-      let p; try { p = m.start(); } catch (e) { p = Promise.reject(e); }
-      Promise.resolve(p).then(() => { if (radio.down) tell('Mic on. Press ' + kn('mic') + ' to switch it off', 3); }, e => {
+      radio.down = true; radio.chan = chan; micHud();
+      let p; try { p = m.start(chan); } catch (e) { p = Promise.reject(e); }
+      Promise.resolve(p).then(() => { if (radio.down) tell((tdm ? chanNote(chan) : 'Mic on') + '. ' + offHow(chan) + ' to switch it off', 3); }, e => {
         radio.down = false; const c = e && e.code;
         if (c === 'not_granted') radio.perm = 'denied';
         if (c && c !== 'stopped' && c !== 'dismissed') tell(c === 'not_granted' ? 'The mic is blocked for this site' : 'The mic did not start. Try again', 3.5);
@@ -155,8 +184,11 @@ ${hudEls}    function micHud() {
       radio.down = false;
       try { const p = radio.mic && radio.mic.stop(); if (p && p.catch) p.catch(() => {}); } catch { /* fine */ }
     }
-    addEventListener('keydown', ev => { if (ev.code && ev.code === kb.mic && !ev.repeat && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !(ev.target && ev.target.tagName === 'INPUT')) micToggle(); }, true);
-    keyWatch.push(() => { micKey.textContent = kn('mic'); try { micHud(); } catch { /* not built yet */ } });
+    addEventListener('keydown', ev => {
+      if (!ev.code || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey || (ev.target && ev.target.tagName === 'INPUT')) return;
+      if (ev.code === kb.mic) micToggle('team'); else if (ev.code === kb.micall) micToggle('all');
+    }, true);
+    keyWatch.push(() => { try { micHud(); } catch { micKey.textContent = kn('mic'); } });
     function closeChat() { /* typed radio is gone; leaving a match still calls this */ }
     function initRadio(host) {
       Promise.resolve(host.mic).then(m => {

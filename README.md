@@ -10,7 +10,7 @@ The first screen has three ways to play:
 
 Above them is the **Map** picker: **Saltline Terminal** (the harbour), **Colosseum** (the arena of the Colosseum under restoration, an hour after a storm), **Alpine** (a war-ruined mountain village on a clear morning, with the Alps all round), **Maram** (a walled desert town under rocky hills in the morning sun, with two sites, a long road and tunnels) or **Area 51** (a fenced military motor pool in the open desert at noon: two long barracks, a radio block and tower, two hangars, a loading dock and a yard of trucks, containers and stores). Quick play matches you with players on the same map, a room keeps the map it was made with, and a room link loads that room's map for whoever opens it. Solo is set in the harbour.
 
-Voice chat works in every online match. Press **V** (or the MIC button on touch) to talk. You hear the players in your match, and in Team play only your own team. **Settings → Voice chat volume** sets how loud other players are, from 0 to 400% (200% to start).
+Voice chat works in every online match. Press **V** (or the MIC button on touch) to talk. In Team play V talks to your own team and **T** (the ALL button on touch) to everyone in the match, both teams; one at a time, the other key moves the mic across and the same key switches it off. In Deathmatch both keys talk to everyone. **Settings → Voice chat volume** sets how loud other players are, from 0 to 400% (200% to start).
 
 The pause screen shows the whole map in its top right corner: where you are and the way you face, your team in Team play, the two ammo sets, and an opponent for a few seconds after they fire (as the minimap does). It needs room beside the pause menu, so a screen under about 720 px wide does not get it.
 

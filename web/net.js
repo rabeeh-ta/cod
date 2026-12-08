@@ -282,7 +282,12 @@
      (vm in the presence) and they may hear each other, and only through Cloudflare's relay when the room hands out TURN
      credentials, so nobody's address goes to the other players. A page from before this (no vm in its presence) is
      connected to as it always was, so voice with it keeps working. Either way the mic goes only to the players who may
-     hear it (the other side in Team play gets nothing). */
+     hear it.
+     Two channels in a match: team (V) and all (T), one at a time. Team reaches your own team in Team play; all reaches
+     everyone in the match, the other team too. In Deathmatch and in the room lobby both reach everyone. The channel goes
+     out with the presence (vc: 1 all, 0 team); a page from before channels sends none and counts as team. Who gets the
+     mic follows the speaker's own channel, so the other team is sent nothing on team (the hearing gate is only a second
+     check). */
   const voice = (() => {
     const conns = new Map(); // peer -> {pc, sender, audio, cands, src, gain, track, idle, t0}
     const chains = new Map(); // peer -> promise, so each peer's signalling runs in order
@@ -291,7 +296,7 @@
     const calling = new Set(); // peers an offer is being made to
     const noVm = new Map(); // peer -> when this page first saw their presence without vm (see want)
     const log = []; const note = (...a) => { log.push([Math.round(performance.now()), ...a]); if (log.length > 40) log.shift(); }; // the last steps, for __net.voice()
-    let room = null, pub = false, ice = null, iceUntil = 0, iceAsk = null, mic = null, micOn = false, upkeepT = 0;
+    let room = null, pub = false, ice = null, iceUntil = 0, iceAsk = null, mic = null, micOn = false, upkeepT = 0, chan = 'team';
     const LINGER_MS = 20000; // a connection no longer wanted is closed after this long (a mic switched off and on again keeps it)
     const blocked = new Set(); // audio elements waiting for a user gesture before they may play
     const STUN = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
@@ -390,7 +395,7 @@
     // the mic goes to this connection only while the other player may hear it
     async function attach(c, peer) {
       if (!c.sender) return;
-      const track = micOn && mic && audible(peer) ? mic.getAudioTracks()[0] || null : null;
+      const track = micOn && mic && reaches(peer) ? mic.getAudioTracks()[0] || null : null;
       if (track === c.track) return;
       c.track = track;
       await c.sender.replaceTrack(track).catch(() => { c.track = undefined; }); // (tried again on the next upkeep)
@@ -453,14 +458,17 @@
       });
     }
 
-    // who you hear: everyone while you're both in the room lobby; in a match, the players in the same match
-    // (and in Team play only your own team, like the game's radio)
-    function audible(peer) {
-      const mine = room.mine() || {}, p = (room.get(peer) || {}).presence || {};
+    // whether a voice on a channel gets from one player to another: everyone while both are in the room lobby; in a
+    // match, the players in the same match, and in Team play on the team channel only the speaker's own team
+    function carries(from, to, all) {
       const live = x => (x.m === 'dm' || x.m === 'tdm') && Array.isArray(x.p);
-      if (!live(mine)) return !live(p);
-      return live(p) && p.m === mine.m && (mine.m !== 'tdm' || p.tm === mine.tm);
+      if (!live(from)) return !live(to);
+      return live(to) && to.m === from.m && (from.m !== 'tdm' || all || to.tm === from.tm);
     }
+    const presenceOf = peer => (room.get(peer) || {}).presence || {};
+    // my mic reaches them (on my channel); their mic reaches me (on theirs)
+    const reaches = peer => carries(room.mine() || {}, presenceOf(peer), chan === 'all');
+    const hears = peer => { const p = presenceOf(peer); return carries(p, room.mine() || {}, p.vc === 1); };
     // whether this page holds a voice connection with that player (see the note at the top)
     function want(peer) {
       const p = room && room.get(peer); if (!p) return false;
@@ -474,7 +482,7 @@
         return performance.now() - noVm.get(peer) > 3000;
       }
       noVm.delete(peer); // (the wait starts over if a full state without vm comes later: a reload of a page of today)
-      return audible(peer) && (micOn || pr.vm === 1);
+      return (micOn && reaches(peer)) || (pr.vm === 1 && hears(peer));
     }
     // a few times a second: make the connections that are wanted, close the ones that have not been for a while, and
     // send the mic where it may be heard
@@ -483,7 +491,8 @@
       const now = performance.now(), mine = room.mine() || {};
       // the mic's state goes out with this page's presence once the game has sent its own (not before: a page that sends
       // presence before the game does replaces, in the room, what it had sent before a reload)
-      if (room.connected() && 'uid' in mine && mine.vm !== (micOn ? 1 : 0)) room.presence({ vm: micOn ? 1 : 0 }).catch(() => {});
+      const vc = chan === 'all' ? 1 : 0;
+      if (room.connected() && 'uid' in mine && (mine.vm !== (micOn ? 1 : 0) || mine.vc !== vc)) room.presence({ vm: micOn ? 1 : 0, vc }).catch(() => {});
       for (const x of room.peers()) {
         if (x.sameTab) continue;
         const peer = x.peer, c = conns.get(peer);
@@ -518,10 +527,18 @@
       onJoin(peer) { if (supported && offerer(peer) && want(peer)) call(peer); },
       onLeave(peer) { close(peer); chains.delete(peer); offers.delete(peer); latest.delete(peer); noVm.delete(peer); },
       onSig,
-      async micOn() {
+      async micOn(c) {
+        if (c) chan = c === 'all' ? 'all' : 'team';
         if (!mic) mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
         micOn = true;
         for (const [peer, c] of conns) attach(c, peer);
+        upkeep();
+      },
+      // team or all; switched while the mic is on, the other side's connections are cut off from it at once
+      get channel() { return chan; },
+      setChannel(c) {
+        chan = c === 'all' ? 'all' : 'team';
+        for (const [peer, c2] of conns) attach(c2, peer);
         upkeep();
       },
       micOff() {
@@ -539,21 +556,23 @@
         if (master) master.gain.value = vol;
         for (const c of conns.values()) if (!c.gain) c.audio.volume = Math.min(1, vol);
       },
-      debug: () => ({ log: log.slice(), mic: micOn, volume: vol, boosted: !!actx, open: pub, turn: !!ice && hasTurn(ice), waiting: [...offers.keys()],
+      debug: () => ({ log: log.slice(), mic: micOn, channel: chan, volume: vol, boosted: !!actx, open: pub, turn: !!ice && hasTurn(ice), waiting: [...offers.keys()],
         wanted: room ? room.peers().filter(x => !x.sameTab && want(x.peer)).map(x => x.peer) : [],
-        peers: [...conns].map(([peer, c]) => ({ peer, state: c.pc.connectionState, signal: c.pc.signalingState, relay: c.pc.getConfiguration().iceTransportPolicy === 'relay', sending: !!c.track, muted: c.gain ? c.gain.gain.value === 0 : c.audio.muted, hearing: !!c.audio.srcObject })) }),
-      // runs a few times a second: mute who you shouldn't hear, report who is talking
+        peers: [...conns].map(([peer, c]) => ({ peer, state: c.pc.connectionState, reaches: reaches(peer), hears: hears(peer), signal: c.pc.signalingState, relay: c.pc.getConfiguration().iceTransportPolicy === 'relay', sending: !!c.track, muted: c.gain ? c.gain.gain.value === 0 : c.audio.muted, hearing: !!c.audio.srcObject })) }),
+      // runs a few times a second: mute who you shouldn't hear, report who is talking ({n: name, all: on the all
+      // channel in Team play, so the other team hears it too})
       tick() {
         const talking = [];
         if (!room) return talking;
+        const mine = room.mine() || {}, tdm = mine.m === 'tdm' && Array.isArray(mine.p);
         for (const [peer, c] of conns) {
-          const on = audible(peer);
+          const on = hears(peer);
           if (c.gain) { const g = on ? 1 : 0; if (c.gain.gain.value !== g) c.gain.gain.value = g; }
           else if (c.audio.muted === on) c.audio.muted = !on;
           if (!on) continue;
           try {
             const r = c.pc.getReceivers()[0], s = r && r.getSynchronizationSources && r.getSynchronizationSources()[0];
-            if (s && s.audioLevel > 0.04 && performance.timeOrigin + performance.now() - s.timestamp < 500) talking.push(nameOf(peer));
+            if (s && s.audioLevel > 0.04 && performance.timeOrigin + performance.now() - s.timestamp < 500) talking.push({ n: nameOf(peer), all: tdm && presenceOf(peer).vc === 1, foe: tdm && presenceOf(peer).tm !== mine.tm });
           } catch { /* not connected yet */ }
         }
         return talking;
@@ -585,9 +604,9 @@
     const emit = e => { for (const f of fns) try { f(e); } catch { /* fine */ } };
     return {
       state: micState, request: micRequest, onState(f) { fns.push(f); },
-      async start() {
+      async start(channel) {
         emit({ state: 'starting' });
-        try { await voice.micOn(); } catch (e) {
+        try { await voice.micOn(channel); } catch (e) {
           const code = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'not_granted' : 'error';
           emit({ state: 'idle', reason: code });
           throw { code };
@@ -595,6 +614,9 @@
         emit({ state: 'listening' });
       },
       async stop() { voice.micOff(); emit({ state: 'idle' }); },
+      // the channel: 'team' (V) or 'all' (T); switching keeps the mic on
+      get channel() { return voice.channel; },
+      setChannel(c) { voice.setChannel(c); },
     };
   }
 
@@ -893,6 +915,8 @@
       .net-talk div { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; background: var(--plate, rgba(11,13,15,.6)); border-left: 2px solid var(--signal, #ffb347);
         font: 600 15px/1 var(--f-label, sans-serif); letter-spacing: .04em; color: var(--bone, #e8e4da); text-shadow: var(--shadow); }
       .net-talk i { width: 10px; height: 10px; border-radius: 50%; background: var(--signal, #ffb347); animation: net-pulse .7s ease-in-out infinite; }
+      .net-talk b { margin-left: 2px; padding: 2px 5px; border: 1px solid currentColor; font: 600 10px/1 var(--f-label, 'Arial Narrow', sans-serif); letter-spacing: .16em; text-transform: uppercase; opacity: .8; }
+      .net-talk div.foe { border-left-color: #ff5a4e; } .net-talk div.foe i { background: #ff5a4e; }
 
       /* players online: a line under the match tally in the objective box */
       .net-online { display: flex; align-items: center; gap: 7px; margin-top: 7px; font: 600 11px/1 var(--f-label, sans-serif); letter-spacing: .22em;
@@ -1068,6 +1092,7 @@
     /* The update log: what changed in the game and when, newest first. It sits folded at the very bottom of Settings, for
        whoever goes looking (the "what's new" card for players is news.js). Add a new entry at the top with each release. */
     const UPDATES = [
+      ['8 Dec 2026', ['Voice chat has two channels in Team deathmatch: V talks to your team, T talks to everyone in the match, both teams. One at a time: the other key moves your mic across, the same key switches it off. The mic line says Team or Everyone, and a player talking to everyone is tagged All (red when they are on the other team). On touch screens, MIC is your team and ALL is everyone. In Deathmatch both keys talk to everyone', 'Sniper: 0.9 seconds between shots (it was 1.4)']],
       ['24 Nov 2026', ['A fifth map: Area 51, a fenced motor pool in the open desert at noon. Every flat roof can be walked on: steel stairs climb the barracks and the east wing, and the lower roofs beside them are there to drop onto. Trucks, containers, a turning radar, and canopies and a camo net that move in the wind', 'The first time you come into a match, seven seconds over the whole map with its name and the mode. Press Space twice (or tap twice) to skip it', 'What\'s new comes up once after an update, and again from Latest updates! beside the name on the first screen', 'Guns drop when a player goes down, and lie there for a minute. Walk up to one and hold G to swap it for what is in your hands: you can carry two guns, two of the same gun, or a gun and the knife, and the gun keeps its rounds (two of a kind share their spare). B opens your bag at the bottom right: drag (or the arrow keys) to change which is 1 and which is 2. The gun to come back with is chosen on the card shown when you are down', 'Kills and deaths stay right all evening: a kill on a player whose connection drops and comes back still counts, a reload (or a page the browser reloads by itself, or a map change) brings back your kills for the round, and a new round starts at zero even for anyone who was in the menus when it began', 'Team deathmatch: kills stay with the team they were made for. Change sides and your old team keeps them, as a row of their own', 'The kill feed says when someone is back, reloaded, or joined the other team', 'Ctrl+R no longer reloads the page in the middle of play (Ctrl is a crouch key); pause first to reload']],
       ['20 Nov 2026', ['Grenades: while you hold F, red dots show where it will fly up to the first thing it hits, a ring marks that spot and a small mark shows where it ends up; the two marks show through walls. Aim (right click) while holding it puts the grenade back', 'Grenades bounce less, and fly the same at any frame rate', 'Alpine: a grenade thrown high no longer ends up on top of a roof', 'A grenade thrown in at a window stays on that floor: near the ceiling it used to jump to the floor above', 'Deathmatch: choose your colour on the Quick play screen, in the room lobby and on the pause screen. A colour someone else has is crossed out and says who has it; whoever was in the room first keeps it', 'Settings → Peek: Hold, Mixed or Toggle. Crouch gets Mixed too: a tap toggles, a press held half a second works as hold', 'Team play: a player who leaves and comes back is one row on the board, and every round starts with nobody left over', 'Teammates\' footsteps are much quieter', 'The sniper scope comes up faster: 0.22 s, down from 0.34', 'Back works again on the team screen after leaving a match', 'Alpine: walk through the bushes; the garden fence behind the corner house on the north-west, the bush beside it and the back door of the ruin on the street are gone']],
       ['19 Nov 2026', ['A fourth map: Maram, a walled desert town under rocky hills in the morning sun, with two sites, a long road and tunnels', 'The whole map in the top right corner of the pause screen: where you are and the way you face, your team in Team deathmatch, the ammo sets, and anyone who has just fired', 'Settings → Crouch: hold the key, or press it once to go down and again to stand', 'The mouse wheel changes weapon while you sprint', 'Maram: smooth over slopes and stairs, the gun included', 'Typed radio (T) is gone; voice chat (V) stays']],
@@ -1668,10 +1693,15 @@
       online((session.kind === 'public' || session.kind === 'private') && (st === 'playing' || st === 'paused'));
       gateStats();
       const names = st === 'playing' || st === 'paused' || onTitle ? voice.tick() : [];
-      const sig = names.join('|');
+      const sig = names.map(t => t.n + (t.all ? '+' : '') + (t.foe ? '!' : '')).join('|');
       if (sig !== talkSig) {
         talkSig = sig; talk.textContent = '';
-        for (const n of names) { const d = document.createElement('div'); d.append(document.createElement('i'), n); talk.appendChild(d); }
+        for (const t of names) {
+          const d = document.createElement('div'); d.append(document.createElement('i'), t.n);
+          if (t.all) { const b = document.createElement('b'); b.textContent = 'All'; d.appendChild(b); d.classList.add('all'); }
+          if (t.foe) d.classList.add('foe');
+          talk.appendChild(d);
+        }
       }
     }, 250);
 
