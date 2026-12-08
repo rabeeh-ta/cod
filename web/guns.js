@@ -48,7 +48,7 @@
     sniper: {
       name: 'PAC-98 Lookout', short: 'Sniper', line: 'One shot, one bolt. Kills with a single hit; slow to aim and to fire again.',
       def: {
-        magSize: 5, reserve: 25, rpm: 60 / 1.4, damage: 105, range: 400, auto: false, adsTime: 0.22, inspect: false,
+        magSize: 5, reserve: 25, rpm: 60 / 0.9, damage: 105, range: 400, auto: false, adsTime: 0.22, inspect: false,
         flashLight: 85, flashScale: 1.7, smoke: true, ownShell: true, adsFov: 15, reloadAfter: 0.3,     // after the last round: straight to the magazine; the bolt is worked at the end
         spread: { hip: 0.055, ads: 0.0002, moveHip: 0.03, moveAds: 0.007, bloomHip: 0.02, bloomAds: 0.004, air: 0.09, crouch: 0.006, shot: 1, decay: 1.2 },
       },
@@ -565,7 +565,7 @@
 
      The turning guns are the real models, drawn by the game's own renderer into a small picture that is copied onto
      each card (one card a frame, and only while the cards are on screen). The rifle is the game's own model. */
-  const STATS = { rifle: [['Damage', '26'], ['Rate', '720'], ['Rounds', '30']], shotgun: [['Damage', '9 x 13'], ['Rate', '300'], ['Rounds', '6']], sniper: [['Damage', '105'], ['Rate', '120'], ['Rounds', '5']] };
+  const STATS = { rifle: [['Damage', '26'], ['Rate', '720'], ['Rounds', '30']], shotgun: [['Damage', '9 x 13'], ['Rate', '300'], ['Rounds', '6']], sniper: [['Damage', '105'], ['Rate', '67'], ['Rounds', '5']] };
   const picked = [];                                                             // told when a card is chosen
   let cardsEl = null;
   function cards() {

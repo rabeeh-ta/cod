@@ -523,7 +523,7 @@ async function states(map, lanes) {
 }
 
 /* ---------------------------------------------------------------- guns, kills */
-const GUN = { rifle: { dmg: 26, rpm: 720, mag: 30, auto: true }, pistol: { dmg: 34, rpm: 420, mag: 15 }, shotgun: { dmg: 13, rpm: 300, mag: 6, pellets: 9 }, sniper: { dmg: 105, rpm: 120, mag: 5 } };
+const GUN = { rifle: { dmg: 26, rpm: 720, mag: 30, auto: true }, pistol: { dmg: 34, rpm: 420, mag: 15 }, shotgun: { dmg: 13, rpm: 300, mag: 6, pellets: 9 }, sniper: { dmg: 105, rpm: 60 / 0.9, mag: 5 } };
 const perHit = (g, head) => Math.max(1, Math.min(150, Math.round(GUN[g].dmg * (head ? 2.2 : 1))));
 // A gets a gun the way a player does in a match: it lies on the ground in front of A (put there through the room, as a
 // player who went down leaves one; the same message drops-check uses) and A holds the pick-up key over it. The pistol is
