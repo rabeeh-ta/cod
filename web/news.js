@@ -4,7 +4,7 @@
    Loaded by net.js. */
 (() => {
   'use strict';
-  const NEWS = { id: '2026-11-24-area51-pickup', date: '24 Nov 2026' };
+  const NEWS = { id: '2026-12-08-voice-sniper', date: '8 Dec 2026' };
   const KEY = 'saltline.news.seen';
   // net.js wipes the address's ?query as the page mounts, before this file runs, so read the address the page was opened at
   const opened = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return n && n.name ? new URL(n.name).search : ''; } catch { return ''; } })();
@@ -64,14 +64,14 @@
     const st = document.createElement('style'); st.id = 'news-style'; st.textContent = css; document.head.appendChild(st);
     box = document.createElement('div'); box.className = 'news';
     box.innerHTML = `<div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
-      <div class="news-head"><h2 id="news-title">New Map!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
-      <section class="news-page" data-title="New Map!">
-        <div class="news-pic"><img src="/maps/cards/area51.jpg" alt="Area 51 from above: hangars, a comm tower and containers inside a fenced desert base" width="800" height="450" decoding="async"></div>
-        <p><b>Area 51</b>: a desert base behind the wire, with hangars, a comm tower, flat roofs you can walk and jump between, and cover everywhere. Pick it from the map cards.</p>
+      <div class="news-head"><h2 id="news-title">Team Voice!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
+      <section class="news-page" data-title="Team Voice!">
+        <div class="news-pic"><img src="/news/voice.jpg" alt="Team play on Area 51: a teammate, Marlow, and a player of the other team, Vesper, tagged All, talking at the top left; the mic at the bottom right says Everyone" width="768" height="432" decoding="async"></div>
+        <p>In Team deathmatch, <kbd>V</kbd> talks to <b>your team</b> and <kbd>T</kbd> talks to <b>everyone</b>, both teams. One at a time: the other key moves your mic across, the same key turns it off. Someone talking to everyone is tagged <b>All</b>. On touch screens: <b>MIC</b> and <b>ALL</b>.</p>
       </section>
-      <section class="news-page" data-title="Pick Up Guns!" hidden>
-        <div class="news-pic"><img src="/news/pickup.jpg" alt="A sniper rifle lying on the sand with the pick-up panel over it: PAC-98 Lookout, 5 + 25, hold G to swap for Rifle" width="768" height="432" decoding="async"></div>
-        <p>Players drop their guns when they go down. Walk up to one and hold <kbd>G</kbd> to swap it for what's in your hands: carry two guns, or a gun and the knife. <kbd>B</kbd> opens your bag.</p>
+      <section class="news-page" data-title="Faster Sniper!" hidden>
+        <div class="news-pic"><img src="/news/sniper.jpg" alt="The PAC-98 Lookout sniper rifle held in the yard at Area 51, five rounds loaded" width="768" height="432" decoding="async"></div>
+        <p>The <b>PAC-98 Lookout</b> is ready to fire again <b>0.9 seconds</b> after a shot, down from 1.4. Still one hit, one kill.</p>
       </section>
       <div class="news-foot"><span class="news-step" aria-live="polite">1 / 2</span><button type="button" class="news-ok">Next</button></div>
     </div>`;
