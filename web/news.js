@@ -4,12 +4,13 @@
    Loaded by net.js. */
 (() => {
   'use strict';
-  const NEWS = { id: '2026-12-16-team-sides', date: '16 Dec 2026' };
+  const NEWS = { id: '2026-12-08-voice-sniper', date: '8 Dec 2026' };
   const KEY = 'saltline.news.seen';
   // net.js wipes the address's ?query as the page mounts, before this file runs, so read the address the page was opened at
   const opened = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return n && n.name ? new URL(n.name).search : ''; } catch { return ''; } })();
   const forced = /[?&]news=1\b/.test(opened + location.search);
-  const seen = () => { try { return localStorage.getItem(KEY) === NEWS.id; } catch { return false; } };
+  const ALSO = ['2026-12-16-team-sides'];   // a card taken back out (16 Dec): a device that saw it has seen this one
+  const seen = () => { try { const v = localStorage.getItem(KEY); return v === NEWS.id || ALSO.includes(v); } catch { return false; } };
   let seenThisVisit = false;
   const markSeen = () => { seenThisVisit = true; if (forced) return; try { localStorage.setItem(KEY, NEWS.id); } catch { /* private mode: once this visit */ } };
 
@@ -64,12 +65,16 @@
     const st = document.createElement('style'); st.id = 'news-style'; st.textContent = css; document.head.appendChild(st);
     box = document.createElement('div'); box.className = 'news';
     box.innerHTML = `<div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
-      <div class="news-head"><h2 id="news-title">Sides Switch!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
-      <section class="news-page" data-title="Sides Switch!">
-        <div class="news-pic"><img src="/news/sides.jpg" alt="Team deathmatch on Alpine: a player on Blue starting in the village's west lanes, the side Red always used to start on" width="768" height="432" decoding="async"></div>
-        <p>In Team deathmatch, Red and Blue no longer start on the same side every time. Each round the two bases are <b>drawn at random</b>, so your team may switch sides or keep the same base a round or two in a row.</p>
+      <div class="news-head"><h2 id="news-title">Team Voice!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
+      <section class="news-page" data-title="Team Voice!">
+        <div class="news-pic"><img src="/news/voice.jpg" alt="Team play on Area 51: a teammate, Marlow, and a player of the other team, Vesper, tagged All, talking at the top left; the mic at the bottom right says Everyone" width="768" height="432" decoding="async"></div>
+        <p>In Team deathmatch, <kbd>V</kbd> talks to <b>your team</b> and <kbd>T</kbd> talks to <b>everyone</b>, both teams. One at a time: the other key moves your mic across, the same key turns it off. Someone talking to everyone is tagged <b>All</b>. On touch screens: <b>MIC</b> and <b>ALL</b>.</p>
       </section>
-      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 1</span><button type="button" class="news-ok">Got it</button></div>
+      <section class="news-page" data-title="Faster Sniper!" hidden>
+        <div class="news-pic"><img src="/news/sniper.jpg" alt="The PAC-98 Lookout sniper rifle held in the yard at Area 51, five rounds loaded" width="768" height="432" decoding="async"></div>
+        <p>The <b>PAC-98 Lookout</b> is ready to fire again <b>0.9 seconds</b> after a shot, down from 1.4. Still one hit, one kill.</p>
+      </section>
+      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 2</span><button type="button" class="news-ok">Next</button></div>
     </div>`;
     document.body.appendChild(box);
     box.querySelector('.news-ok').addEventListener('click', () => { if (page < pages().length - 1) go(page + 1); else close(); });
