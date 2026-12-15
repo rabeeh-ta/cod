@@ -56,7 +56,7 @@
      brought down: where, how far, how wide), damage.top (the height the walls are broken off at), damage.burnt (soot
      and charred timber); roof: intact, holed (with roofHoles [x, z, radius]), skeleton (the rafters a fire left), none.
      Edge houses (outside PLAY) are part of what keeps players in, so their walls stay whole below 3.2 m. */
-  const HOUSES = [
+  const LIVE_HOUSES = [
     // north of the street
     { id: 'n1', at: [-33, 4, -22, 13], floors: 3, ridge: 'x', kind: 'open', upstairs: true, noWin: ['w0', 'w1'], bigWin: 'n', tint: [1.12, 0.98, 0.74], quoins: true, roof: 'holed', roofHoles: [[-25.8, 6.6, 1.7]], damage: { blasts: [[-25.6, 7.4, 4, 1.25]] } },
     { id: 'n2', at: [-19, 4, -8, 13], floors: 2, ridge: 'x', kind: 'ruin', veranda: 'e', noDoor: ['s'], tint: [1.06, 1.0, 0.9], seed: 11, roof: 'none', damage: { collapse: { x: -13, z: 4, depth: 7.4, sigma: 3.0 }, rag: 0.8, blasts: [[-17.2, 1.6, 13.2, 1.5]], burnt: 0.45 } },
@@ -80,12 +80,51 @@
     { id: 'e-e2', at: [28, 10, 33, 20], floors: 2, ridge: 'z', kind: 'sealed', tint: [1.12, 0.99, 0.76], roof: 'skeleton', seed: 9, damage: { top: 6.8, rag: 0.8, burnt: 0.6 } },
   ];
   /* Garden walls that close the gaps in the edge: [x0, z0, x1, z1], 2.8 m high, half a metre thick. */
-  const EDGE_WALLS = [
+  const LIVE_EDGE_WALLS = [
     [-24, 18, -13, 18.5], [-1, 18, 9, 18.5], [21, 18, 28.5, 18.5],                 // north
     [-36.5, 5, -36, 18], [-36.5, -26.5, -36, -9],                                  // west
     [-36.5, -26.5, -31, -26], [-19, -26.5, -9, -26], [5, -26.5, 16, -26],          // south
     [28, -12, 28.5, -8], [28, 6, 28.5, 10], [28, 20, 28.5, 18.5],                  // east
   ];
+  /* ------------------------------------------------------------------ the beta (map id 'alpinebeta')
+     The same village with more of it open, for the players who asked for the beta (?beta=1; see web/maps.js). The live
+     Alpine is built from the lists above exactly as before; the beta changes copies of them (useBeta), so nothing here
+     touches a match on the live map. What the beta opens (Irfan, 14 Dec 2026):
+       - n1, s3 and e-n3: the top storey (floor at 5.8 m) is reached by a second flight from the first floor;
+       - e-n3, e-s1 and e-s2, sealed before: entered, with a stair to the first floor (e-n3 to the top as well);
+       - the balconies of n3 and s3: a deck at the first floor, through a doorway with no door, with rails that are jumped over;
+       - the two gardens behind the north row (between e-n1, e-n2 and e-n3): their walls on the back lane are gone, a wall
+         closes each at the back of the houses, and there is cover in them.
+     Up there the rule of the village holds, measured from the floor a player stands on: new floors, stair treads and decks
+     are marked walk and are never capped; the low wall tops round an upper floor (a window's sill, a breach's foot) stay
+     open so a player can vault out and drop; nothing else over 3.15 m becomes reachable. _debug.reach() checks it. */
+  let BETA = false, HOUSES = LIVE_HOUSES, EDGE_WALLS = LIVE_EDGE_WALLS;
+  const BETA_YARDS = [[-24, 18.5, -13, 26.5], [-1, 18.5, 9, 26.5]];                     // the two gardens behind the north row
+  const BETA_EXTRA = [[-31, -31, -19, -26.5], [-9, -31, 5, -26.5]];                     // e-s1 and e-s2, which stand past PLAY's south edge
+  function useBeta() {
+    if (BETA) return; BETA = true;
+    const mod = {
+      n1: { top: true }, n3: { balconyWalk: true },
+      // loft: a steep flight from the top storey up through a hatch into the loft, ending under a hole in the roof, to climb out onto it.
+      // s3's roof was whole: the beta gives it a hole for that (Irfan, 15 Dec 2026: every part of the map is to be reached)
+      s3: { top: true, balconyWalk: true, roof: 'holed', roofHoles: [[15.0, -9.6, 1.45]], loft: [12.7, -10.1, 16.0, -9.15] },
+      // n4's broken walls are walked on (the roof is only charred rafters, open to the sky): a running jump from e-n3's blast hole reaches them (Irfan, 15 Dec 2026)
+      n4: { openTop: true },
+      // e-n2 under its burnt rafters: opened, with a stair, so whoever drops in from its walls or the roofs gets down and out; no openings at its back (the edge)
+      'e-n2': { kind: 'open', upstairs: true, noWin: ['w0', 'w1'], blind: ['s'], noCeil: true, wallStair: true, noRafters: [[-11.95, -10.2, -1]] },   // the rafters over its second flight are burnt through
+      // e-n3's back looks over the edge of the world and its east side into a closed corner: no openings at the back, shutters closed and solid on the east
+      'e-n3': { kind: 'open', upstairs: true, top: true, noWin: ['w0', 'w1'], blind: ['s'], shut: ['e'], inside: true,
+        // its blast hole made wide and down to the top storey's floor, and a stone of the wall left jutting out at its foot, to run and jump from to n4 (Irfan, 15 Dec 2026)
+        // (no loft flight to its roof: Irfan, 15 Dec 2026, "we don't need to access this building's rooftop")
+        breach: [[10.4, 5.8, 17.9, 14.1, 7.6, 18.6]] },
+      // e-s1 and e-s2 are 5 m deep: their stair runs along the back wall
+      'e-s1': { kind: 'open', upstairs: true, stairX: true, inside: true }, 'e-s2': { kind: 'open', upstairs: true, stairX: true, inside: true, loft: [-6.8, -28.3, -3.5, -27.35], roofHoles: [[-4.0, -27.7, 2.2]] },   // its low roof: a hole wide enough over the loft flight to stand up in
+    };
+    HOUSES = LIVE_HOUSES.map(h => (mod[h.id] ? { ...h, ...mod[h.id] } : h));
+    const gone = w => (w[1] === 18 && (w[0] === -24 || w[0] === -1));
+    EDGE_WALLS = LIVE_EDGE_WALLS.filter(w => !gone(w)).concat([[-24, 26.5, -13, 27], [-1, 26.5, 9, 27]]);
+  }
+  const inPlayB = (x, z, pad = 0) => (x > PLAY.x0 - pad && x < PLAY.x1 + pad && z > PLAY.z0 - pad && z < PLAY.z1 + pad) || (BETA && BETA_EXTRA.some(r => x > r[0] - pad && x < r[2] + pad && z > r[1] - pad && z < r[3] + pad));
   /* Heaps of rubble: [x, z, radius, height]. Smooth hills, at most 1.15 m, that can be walked over. */
   const HEAPS = [[3.2, 0.3, 3.5, 1.15], [-13.2, 4.6, 2.6, 1.0], [-14.6, 9.2, 2.3, 0.8], [-17.4, 13.8, 1.5, 0.55], [15.4, 8.6, 2.6, 0.95], [14.0, 3.4, 1.7, 0.65],
     [-12.2, -5.0, 2.6, 1.05], [-16.4, -8.8, 2.1, 0.75], [-21.2, 1.2, 2.0, 0.55], [22.5, 6.5, 2.2, 0.6]];
@@ -118,11 +157,15 @@
   }
   function turfAt(x, z) {
     const d = Math.max(rectIn(x, z, -10.5, -28, 9.5, -4.2), rectIn(x, z, -39, 13.6, -24, 29), rectIn(x, z, -39, -29, -33, 29),   // the green, the west garden, the west verge
-      rectIn(x, z, -39, -29, -10.5, -13.6) - (0.55 - fbm2(x * 0.3 + 1, z * 0.3 + 7, 3)) * 9);                                    // the yard behind the south row, in patches
+      rectIn(x, z, -39, -29, -10.5, -13.6) - (0.55 - fbm2(x * 0.3 + 1, z * 0.3 + 7, 3)) * 9,                                     // the yard behind the south row, in patches
+      BETA ? Math.max(...BETA_YARDS.map(r => rectIn(x, z, r[0] + 0.4, r[1] + 1.2, r[2] - 0.4, r[3] - 0.4))) - (0.5 - fbm2(x * 0.4 + 3, z * 0.4 + 2, 3)) * 4 : -9);   // the beta's two gardens, worn bare near the lane
     return clamp(0.5 + (d + (fbm2(x * 1.1 + 11, z * 1.1 + 5, 3) - 0.5) * 1.6) / 0.8, 0, 1);
   }
   const groundKind = (x, z) => (cobbleAt(x, z) > 0.5 ? 'cobble' : turfAt(x, z) > 0.5 ? 'turf' : 'dirt');
   const VERANDAS = [];   // [x0, z0, x1, z1] of each veranda, filled as the houses are built
+  const UPPER = [];      // the beta: { at, y } for each upper floor players use, filled as the houses are built (the caps leave the low wall tops round it open)
+  const STAIRS = [];     // the beta: [x0, z0, x1, z1] of each flight on the ground or a floor, so nothing is set down on one
+  const OPENINGS = [];   // the beta: each opening of a house players go up in, for _debug.openings (the checks vault out of each)
   /* Bushes: [x, z, radius]. Leaves to look at, and nothing more: players walk through them and shots pass. */
   const BUSHES = [[-9.2, -7.5, 0.9], [8.2, -7, 0.8], [-9, -22, 1.0], [7.5, -17, 0.9], [-34.6, 20.5, 1.0], [-34.8, -15, 0.9], [-12.4, -24.6, 0.9], [2, -24.8, 0.8], [26.8, 3.4, 0.7], [-22.4, 12.4, 0.7], [20.2, -3.6, 0.6], [8.6, 12.5, 0.6]];
 
@@ -265,10 +308,13 @@
     const SURF = { glass: 'glass', plasterD: 'concrete', paint: 'wood', plaster: 'concrete', stone: 'concrete', cobble: 'concrete', tile: 'concrete', wood: 'wood', iron: 'metal', rust: 'metal', dark: 'glass', bark: 'wood' };
     function solid(mat, x0, y0, z0, x1, y1, z1, o = {}) {
       draw(mat, x0, y0, z0, x1, y1, z1, o);
-      ph.addBox([x0, y0, z0], [x1, y1, z1], { surface: o.surface || SURF[mat] || 'concrete', ...(o.only === 'shots' ? { bulletOnly: true } : o.only === 'people' ? { playerOnly: true } : {}), ...(o.noNav ? { noNav: true } : {}) });
+      return ph.addBox([x0, y0, z0], [x1, y1, z1], { surface: o.surface || SURF[mat] || 'concrete', ...(o.only === 'shots' ? { bulletOnly: true } : o.only === 'people' ? { playerOnly: true } : {}), ...(o.noNav ? { noNav: true } : {}) });
     }
     // every drawn thing is solid, thin things too: shutters, frames, rails and beams stop people as well as shots
     const thin = solid;
+    // the beta: a floor, tread or deck players stand on (never capped, and reach() measures from it), and a rail (jumped over, never stood on)
+    const walked = (...a) => { const k = solid(...a); if (k) k.walk = true; return k; };
+    const railed = (...a) => { const k = solid(...a); if (k) { k.rail = true; k.noCap = true; } return k; };
 
     /* ================================================================== houses
        Built the way Valle Morta builds its houses (github.com/Leonxlnx/valle-morta, src/world/bld/house.js, MIT): thick
@@ -360,6 +406,8 @@
         for (let k = 0; k < n; k++) for (let r = 0; r < R; r++) {
           if (C[r][k] !== WALLc || (r + 1 < R && C[r + 1][k] === WALLc)) continue;
           const y = ys[r + 1]; if (y <= LO + 1e-6 || y >= HI_Y - 1e-6) continue;
+          // the beta: the wall under a balcony doorway is its sill, and stays (it is also the lintel of the door below)
+          if (BETA) { const uc = a + (k + 0.5) * CELL; if (holes.some(h => h.up && h.kind === 'door' && Math.abs(h.v0 - y) < 1e-6 && uc > h.u0 && uc < h.u1)) continue; }
           let fill = y >= 2.2; for (let q = r + 1; q < R && ys[q] < HI_Y - 1e-6; q++) if (C[q][k] === HOLE || C[q][k] === OUT) fill = false;
           if (fill) { for (let q = r + 1; q < R && ys[q] < HI_Y - 1e-6; q++) C[q][k] = WALLc; }
           else for (let q = r; q >= 0 && ys[q + 1] > LO + 1e-6; q--) if (C[q][k] === WALLc) C[q][k] = GONE;
@@ -396,13 +444,13 @@
        reveal, and in it shutters, glass or a door, as the house's fate has left them. Only an opening the wall still
        stands round is dressed; one the damage has broken into is a breach. */
     function dressOpening(g, h, c) {
-      const { axis, side, at, kind, ruin, paint, r, soot, upstairs } = c, out = side === 'n' || side === 'w' ? -1 : 1, face = out < 0 ? at : at + WALL, back = out < 0 ? at + WALL : at;
+      const { axis, side, at, kind, ruin, paint, r, soot, upstairs, reach = false, shut = false } = c, out = side === 'n' || side === 'w' ? -1 : 1, face = out < 0 ? at : at + WALL, back = out < 0 ? at + WALL : at;
       const yM = (h.v0 + h.v1) / 2, um = (h.u0 + h.u1) / 2;
       const whole = g.cellAt(h.u0 - 0.25, yM) === WALLc && g.cellAt(h.u1 + 0.25, yM) === WALLc && (h.v0 < 0.01 || g.cellAt(um, h.v0 - 0.05) === WALLc) && g.cellAt(um, h.v1 + 0.05) === WALLc;
       if (!whole) return;
       // B(fn, mat, along0, y0, across0, along1, y1, across1): a box in the wall's own terms, `across` as world coordinates
       const B = (fn, mat, a0, y0, c0, a1, y1, c1, o = {}) => (axis === 'x' ? fn(mat, a0, y0, Math.min(c0, c1), a1, y1, Math.max(c0, c1), o) : fn(mat, Math.min(c0, c1), y0, a0, Math.max(c0, c1), y1, a1, o));
-      const put = h.v0 < HI_Y ? part : deco, face0 = h.v0 < HI_Y ? trim : deco, high = h.v0 >= HI_Y, tr = { tint: TRIM_T, soot }, wd = { tint: ruin ? CHAR_T : WOOD_T, soot };
+      const put = h.v0 < HI_Y ? part : reach || BETA ? solid : deco, face0 = h.v0 < HI_Y ? trim : deco, high = h.v0 >= HI_Y, tr = { tint: TRIM_T, soot }, wd = { tint: ruin ? CHAR_T : WOOD_T, soot };
       if (h.arch) archFill(h, c, out, face, back);
       else {
         // the stone surround
@@ -422,15 +470,16 @@
       if (h.big) return;   // the wide opening: frame and surround only
       const sh = { tint: paint, soot }, shDim = { tint: vscale(paint, 0.84), soot };
       if (h.kind === 'door') {
-        if (kind === 'sealed' || h.church) B(put, 'wood', h.u0 + 0.07, 0, face - out * 0.12, h.u1 - 0.07, h.v1 - 0.07, face - out * 0.17, { tint: vscale(paint, 0.75), soot });
-        else if (kind === 'open') B(solid, 'wood', h.u0 + 0.08, 0, back, h.u0 + 0.13, h.v1 - 0.09, back - out * 0.82, { tint: vscale(paint, 0.75), soot });       // open, folded back against the wall inside
+        if (h.up) return;   // a doorway onto a balcony: no door in it (Irfan, 14 Dec 2026)
+        if ((kind === 'sealed' && !h.church) || (h.church && !BETA)) B(put, 'wood', h.u0 + 0.07, 0, face - out * 0.12, h.u1 - 0.07, h.v1 - 0.07, face - out * 0.17, { tint: vscale(paint, 0.75), soot });
+        else if (kind === 'open' || h.church) B(solid, 'wood', h.u0 + 0.08, 0, back, h.u0 + 0.13, h.v1 - 0.09, back - out * 0.82, { tint: vscale(paint, 0.75), soot });       // open, folded back against the wall inside   // (the beta's church too: open, so whoever drops in through its roof walks out)
         return;
       }
       if (h.church) return;
-      const w2 = (h.u1 - h.u0) / 2, state = upstairs && high ? 'flat' : ruin ? (high && r() < 0.35 ? 'hanging' : r() < 0.3 && !high ? 'flat' : 'none') : kind === 'sealed' && !high ? 'closed' : !high ? 'flat' : ['closed', 'angled', 'angled', 'flat'][Math.floor(r() * 4)];
+      const w2 = (h.u1 - h.u0) / 2, state = shut ? 'closed' : upstairs && high ? 'flat' : ruin ? (high && r() < 0.35 ? 'hanging' : r() < 0.3 && !high ? 'flat' : 'none') : kind === 'sealed' && !high ? 'closed' : !high ? 'flat' : ['closed', 'angled', 'angled', 'flat'][Math.floor(r() * 4)];
       // glass, in a window that still has its frame and is not shuttered
       if (!ruin && state !== 'closed' && high && !upstairs) {
-        B(deco, 'glass', h.u0 + 0.07, h.v0 + 0.06, f0 - out * 0.03, h.u1 - 0.07, h.v1 - 0.07, f0 - out * 0.05, { flat: true, tint: [1, 1, 1] });
+        B(BETA ? solid : deco, 'glass', h.u0 + 0.07, h.v0 + 0.06, f0 - out * 0.03, h.u1 - 0.07, h.v1 - 0.07, f0 - out * 0.05, { flat: true, tint: [1, 1, 1] });
         B(deco, 'wood', um - 0.03, h.v0 + 0.06, f0 - out * 0.02, um + 0.03, h.v1 - 0.07, f0 - out * 0.07, wd);
         B(deco, 'wood', h.u0 + 0.07, yM + 0.1, f0 - out * 0.02, h.u1 - 0.07, yM + 0.16, f0 - out * 0.07, wd);
       }
@@ -470,8 +519,14 @@
       const [x0, z0, x1, z1] = spec.at, { H, alongX, mid, halfIn, rk, r, burnt, walls } = c, t = 0.5, over = 0.45, verge = 0.3, half = halfIn + over;
       const ry = H + 0.14 + halfIn * t, A0 = (alongX ? x0 : z0) - verge, A1 = (alongX ? x1 : z1) + verge, Ai0 = (alongX ? x0 : z0) + WALL, Ai1 = (alongX ? x1 : z1) - WALL;
       const pt = (A, d, sg, lift = 0) => (alongX ? [A, ry - d * t + lift, mid + sg * d] : [mid + sg * d, ry - d * t + lift, A]);
-      const holes = spec.roofHoles || [], sk = rk === 'skeleton';
-      const gone = (A, d, sg) => { const p = pt(A, d, sg); if (sk) return !(d > half - 1.1 && noise2(A * 0.9 + sg * 7, 3.3) > 0.62); let v = -1; for (const [hx, hz, hr] of holes) v = Math.max(v, 1 - Math.hypot(p[0] - hx, p[2] - hz) / hr); return v + 0.35 * (noise2(p[0] * 1.7, p[2] * 1.7) - 0.5) > 0; };
+      const holes = spec.roofHoles || [], sk = rk === 'skeleton', deco0 = deco;
+      const walkTop = BETA;      // the beta: every roof is walked on; a skeleton keeps only its rafters, and they stop players (rafters and beams as stepped boxes)
+      // a rafter for players: boxes 25 cm along it, each as high as the beam is over that stretch, so it is stepped up like a stair
+      const rafterBoxes = (p, q, w) => { const L = Math.hypot(q[0] - p[0], q[2] - p[2]), n = Math.max(1, Math.ceil(L / 0.25));
+        for (let k = 0; k < n; k++) { const a = k / n, b = (k + 1) / n, P = [lerp(p[0], q[0], a), lerp(p[1], q[1], a), lerp(p[2], q[2], a)], Q = [lerp(p[0], q[0], b), lerp(p[1], q[1], b), lerp(p[2], q[2], b)];
+          const wx = Math.abs(q[0] - p[0]) < Math.abs(q[2] - p[2]) ? w / 2 : 0, wz = wx ? 0 : w / 2;       // its width lies across its length
+          const bx = ph.addBox([Math.min(P[0], Q[0]) - wx, Math.min(P[1], Q[1]) - 0.09, Math.min(P[2], Q[2]) - wz], [Math.max(P[0], Q[0]) + wx, Math.max(P[1], Q[1]) + 0.08, Math.max(P[2], Q[2]) + wz], { surface: 'wood' }); if (bx) bx.walk = true; } };
+      const gone = (A, d, sg) => { const p = pt(A, d, sg); if (sk) return walkTop || !(d > half - 1.1 && noise2(A * 0.9 + sg * 7, 3.3) > 0.62); let v = -1; for (const [hx, hz, hr] of holes) v = Math.max(v, 1 - Math.hypot(p[0] - hx, p[2] - hz) / hr); return v + 0.35 * (noise2(p[0] * 1.7, p[2] * 1.7) - 0.5) > 0; };
       const tileT = vscale([1, 1, 1], 0.82 + 0.24 * r()), na = Math.round((A1 - A0) / 0.6), nd = Math.ceil(half / 0.55);
       const supported = A => walls.every(w => !w.long || w.g.cellAt(Math.min(Ai1 - 0.01, Math.max(Ai0 + 0.01, A)), H - 0.1) === WALLc);      // the roof needs the eaves walls under it
       for (const sg of [-1, 1]) {
@@ -486,15 +541,36 @@
             i = i1 + 1;
           }
         }
+        if (BETA) {
+          /* The beta: the tiles are walked on. Under them, a box for each 25 cm down the slope, as long as the tiles run
+             unbroken along it, its top on the tiles' line at its middle (so a foot is never more than 6 cm off them) and
+             its foot overlapping the next one down, so the slope is stepped up and down like a stair and nothing falls
+             through but at a hole, where the tiles are gone. */
+          const nr = Math.ceil(half / 0.25);
+          for (let j = 0; j < nr; j++) {
+            const d0 = half * j / nr, d1 = half * (j + 1) / nr, dm = (d0 + d1) / 2, ok = i => { const Ac = A0 + (i + 0.5) * (A1 - A0) / na; return !gone(Ac, dm, sg) && supported(Ac); };
+            const y1 = ry - dm * t, y0 = ry - d1 * t - 0.14, q0 = Math.min(mid + sg * d0, mid + sg * d1), q1 = Math.max(mid + sg * d0, mid + sg * d1);
+            for (let i = 0; i < na;) {
+              if (!ok(i)) { i++; continue; } let i1 = i; while (i1 + 1 < na && ok(i1 + 1)) i1++;
+              const As = A0 + i * (A1 - A0) / na, Ae = A0 + (i1 + 1) * (A1 - A0) / na;
+              const k = alongX ? ph.addBox([As, y0, q0], [Ae, y1, q1], { surface: 'concrete' }) : ph.addBox([q0, y0, As], [q1, y1, Ae], { surface: 'concrete' }); if (k) k.walk = true;
+              i = i1 + 1;
+            }
+          }
+        }
         // rafters under it all, where they can be seen, and their ends under the eaves
         for (let A = Ai0 + 0.25; A < Ai1 - 0.1; A += 0.6) {
           if (!supported(A)) continue;
-          if (rk !== 'intact' && !(sk && r() < 0.18)) { const brk = sk && r() < 0.3 ? 0.25 + 0.5 * r() : 0; beamPQ('wood', pt(A, halfIn - 0.05, sg, -0.14), pt(A, brk ? halfIn * (1 - brk) : 0.06, sg, -0.14), 0.1, 0.16, { tint: sk || burnt > 0.3 ? CHAR_T : [0.56, 0.48, 0.42] }); }
+          if (BETA && (spec.noRafters || []).some(([a0, a1, s0]) => s0 === sg && A + 0.05 > a0 && A - 0.05 < a1)) continue;
+          // the beta: a rafter under a hole in the roof is broken with the tiles, so a body gets through the hole (they stood 60 cm apart: bars)
+          if (BETA && rk === 'holed' && holes.some(([hx, hz, hr]) => { const ha = alongX ? hx : hz, hq = alongX ? hz : hx; return Math.abs(A - ha) < hr + 0.35 && (hq - mid) * sg > -hr; })) continue;
+          if (rk !== 'intact' && !(sk && r() < 0.18)) { const brk = sk && r() < 0.3 ? 0.25 + 0.5 * r() : 0, p0 = pt(A, walkTop ? halfIn - WALL - 0.03 : halfIn - 0.05, sg, -0.14), p1 = pt(A, brk ? halfIn * (1 - brk) : 0.06, sg, -0.14); beamPQ('wood', p0, p1, 0.1, 0.16, { tint: sk || burnt > 0.3 ? CHAR_T : [0.56, 0.48, 0.42] }); if (walkTop) rafterBoxes(pt(A, Math.min(halfIn - WALL - 0.3, brk ? halfIn * (1 - brk) : halfIn), sg, -0.14), p1, 0.1); }   // (for players from 30 cm in from the wall, so the wall head stays a clear walk)
           if (!sk) beamPQ('wood', pt(A, halfIn - 0.3, sg, -0.12), pt(A, half - 0.03, sg, -0.12), 0.08, 0.12, { tint: [0.62, 0.55, 0.48] });
         }
         if (sk) continue;
         // fascia and gutter along the eaves, a downpipe at each end
         const ye = ry - half * t, ec = mid + sg * half;
+        const deco = BETA ? solid : deco0;      // the beta: fascia and gutter stop players too
         if (alongX) { deco('wood', A0, ye - 0.22, Math.min(ec, ec + sg * 0.03), A1, ye + 0.02, Math.max(ec, ec + sg * 0.03), { tint: [0.6, 0.54, 0.48] }); deco('iron', A0 + 0.1, ye - 0.3, Math.min(ec + sg * 0.03, ec + sg * 0.15), A1 - 0.1, ye - 0.2, Math.max(ec + sg * 0.03, ec + sg * 0.15), { flat: true, tint: [0.62, 0.6, 0.58] }); }
         else { deco('wood', Math.min(ec, ec + sg * 0.03), ye - 0.22, A0, Math.max(ec, ec + sg * 0.03), ye + 0.02, A1, { tint: [0.6, 0.54, 0.48] }); deco('iron', Math.min(ec + sg * 0.03, ec + sg * 0.15), ye - 0.3, A0 + 0.1, Math.max(ec + sg * 0.03, ec + sg * 0.15), ye - 0.2, A1 - 0.1, { flat: true, tint: [0.62, 0.6, 0.58] }); }
         if (!spec.church) for (const Ap of [Ai0 - WALL + 0.25, Ai1 + WALL - 0.34]) {
@@ -502,12 +578,13 @@
           if (alongX) part('iron', Ap, 0, p0, Ap + 0.09, ye - 0.25, p1, { flat: true, tint: [0.55, 0.53, 0.5] }); else part('iron', p0, 0, Ap, p1, ye - 0.25, Ap + 0.09, { flat: true, tint: [0.55, 0.53, 0.5] });
         }
         // verge boards along the gable edges
-        for (const Ae of [A0 + 0.02, A1 - 0.02]) beamPQ('wood', pt(Ae, 0, sg, -0.02), pt(Ae, half, sg, -0.02), 0.04, 0.22, { tint: [0.6, 0.54, 0.48] });
+        for (const Ae of [A0 + 0.02, A1 - 0.02]) { beamPQ('wood', pt(Ae, 0, sg, -0.02), pt(Ae, half, sg, -0.02), 0.04, 0.22, { tint: [0.6, 0.54, 0.48] }); if (BETA) rafterBoxes(pt(Ae, 0, sg, -0.02), pt(Ae, half, sg, -0.02), 0.04); }
       }
       // the ridge: the tiles over it, or the bare beam
-      if (sk) { if (r() < 0.8) beamPQ('wood', pt(Ai0 + 0.2, 0.02, 1, -0.2), pt(Ai1 - 0.6 - 2 * r(), 0.02, 1, -0.2), 0.16, 0.2, { tint: CHAR_T }); return; }
-      if (rk !== 'intact') beamPQ('wood', pt(Ai0, 0.02, 1, -0.22), pt(Ai1, 0.02, 1, -0.22), 0.16, 0.2, { tint: [0.56, 0.5, 0.44] });
+      if (sk) { if (r() < 0.8) { const p0 = pt(Ai0 + 0.2, 0.02, 1, -0.2), p1 = pt(Ai1 - 0.6 - 2 * r(), 0.02, 1, -0.2); beamPQ('wood', p0, p1, 0.16, 0.2, { tint: CHAR_T }); if (walkTop) rafterBoxes(p0, p1, 0.16); } return; }
+      if (rk !== 'intact') { beamPQ('wood', pt(Ai0, 0.02, 1, -0.22), pt(Ai1, 0.02, 1, -0.22), 0.16, 0.2, { tint: [0.56, 0.5, 0.44] }); if (BETA) rafterBoxes(pt(Ai0, 0.02, 1, -0.22), pt(Ai1, 0.02, 1, -0.22), 0.16); }
       beamPQ('tile', pt(A0, 0, 1, 0.04), pt(A1, 0, 1, 0.04), 0.26, 0.12, { tint: vscale(tileT, 0.8) });
+      if (BETA) { const k = alongX ? ph.addBox([A0, ry - 0.04, mid - 0.13], [A1, ry + 0.1, mid + 0.13], { surface: 'concrete' }) : ph.addBox([mid - 0.13, ry - 0.04, A0], [mid + 0.13, ry + 0.1, A1], { surface: 'concrete' }); if (k) k.walk = true; }   // the ridge tiles
       // gables: the wall goes on up under the roof, as the triangle it is, inside and out
       for (const [e, dir] of [[alongX ? x0 : z0, -1], [alongX ? x1 : z1, 1]]) {
         for (const [fx, nd2] of [[e, dir], [e - dir * WALL, -dir]]) {
@@ -515,11 +592,15 @@
           tri[0][1] = tri[1][1] = H;
           bld.face(c.mat, tri, alongX ? [nd2, 0, 0] : [0, 0, nd2], tri.map(p => [alongX ? p[2] : p[0], p[1]]), tri.map(p => tone(p[0], p[1], p[2], nd2 === dir ? c.tint : vscale(c.tint, 0.8))), 'cr'); hiTri(tri[0], tri[1], tri[2], 'concrete');
         }
+        // the beta: the gable stops players too, in columns of 25 cm up to the roof's underside, so nobody walks through it into the loft
+        if (BETA) { const a0 = Math.min(e, e - dir * WALL), a1 = Math.max(e, e - dir * WALL);
+          for (let q = mid - halfIn; q < mid + halfIn - 1e-6; q += 0.25) { const q1 = Math.min(mid + halfIn, q + 0.25), top = ry - Math.max(Math.abs(q - mid), Math.abs(q1 - mid)) * t - 0.1; if (top <= H + 0.02) continue;
+            alongX ? ph.addBox([a0, H, q], [a1, top, q1], { surface: 'concrete' }) : ph.addBox([q, H, a0], [q1, top, a1], { surface: 'concrete' }); } }
       }
       // a chimney
       const ca = lerp(Ai0 + 1, Ai1 - 1, 0.25 + 0.5 * r()), cp = pt(ca, 0.9, 1), cyb = ry - 0.9 * t - 0.6;
-      deco('stone', cp[0] - 0.32, cyb, cp[2] - 0.32, cp[0] + 0.32, ry + 0.75, cp[2] + 0.32, { tint: c.tint });
-      deco('stone', cp[0] - 0.4, ry + 0.75, cp[2] - 0.4, cp[0] + 0.4, ry + 0.87, cp[2] + 0.4, { tint: TRIM_T });
+      (BETA ? solid : deco)('stone', cp[0] - 0.32, cyb, cp[2] - 0.32, cp[0] + 0.32, ry + 0.75, cp[2] + 0.32, { tint: c.tint });
+      (BETA ? solid : deco)('stone', cp[0] - 0.4, ry + 0.75, cp[2] - 0.4, cp[0] + 0.4, ry + 0.87, cp[2] + 0.4, { tint: TRIM_T });
     }
 
     /* A house. */
@@ -532,11 +613,13 @@
       const broken = D.top != null || !!D.collapse, blasts = D.blasts || [];
       const hb = (x, z) => { let h = D.top ?? H * 1.2 + 1.5; if (D.collapse) { const q = D.collapse, dx = x - q.x, dz = z - q.z; h -= q.depth * Math.exp(-(dx * dx + dz * dz) / (2 * q.sigma * q.sigma)); }
         return h + rag * (3 * (noise2(x * 0.33 + sx, z * 0.33) - 0.5) + 1.2 * (noise2(x * 1.1, z * 1.1 + sx) - 0.5)); };
-      const field = broken || blasts.length ? (x, y, z) => {
+      const field0 = broken || blasts.length ? (x, y, z) => {
         let v = broken ? (y - hb(x, z)) / 1.3 : -9;
         for (const [bx, by, bz, br] of blasts) { const q = 1 - Math.hypot(x - bx, y - by, z - bz) / br; if (q > v) v = q; }
         return v + amp * ((noise3(x * 0.8 + sx, y * 0.8, z * 0.8) - 0.5) + 0.48 * (noise3(x * 2.3, y * 2.3 + sx, z * 2.3) - 0.5));
       } : null;
+      // the beta: a breach is wall the war took away, as a blast takes it, but square to the storey's floor so it can be walked out of
+      const field = spec.breach && BETA ? (x, y, z) => (spec.breach.some(q => x > q[0] && x < q[3] && y > q[1] && y < q[4] && z > q[2] && z < q[5]) ? 1 : field0 ? field0(x, y, z) : -1) : field0;
       const burnt = D.burnt || 0;
       const soot = burnt || blasts.length ? (x, y, z) => { let s = burnt * smooth(H * 0.2, H, y) * (0.5 + 0.5 * noise3(x * 0.6, y * 0.6, z * 0.6));
         for (const [bx, by, bz, br] of blasts) s = Math.max(s, 0.9 * (1 - Math.hypot(x - bx, y - by, z - bz) / (br * 2.0)));
@@ -548,7 +631,9 @@
       for (const [axis, a, b, at, side, innerSide] of [['x', x0, x1, z0, 'n', 's'], ['x', x0, x1, z1 - WALL, 's', 'n'], ['z', z0 + WALL, z1 - WALL, x0, 'w', 'e'], ['z', z0 + WALL, z1 - WALL, x1 - WALL, 'e', 'w']]) {
         const len = b - a, long = (axis === 'x') === alongX, holes = [];
         // an edge house has openings only on the side that looks in over the village
-        const faces = !edge || (side === 'n' && z0 >= 17) || (side === 's' && z1 <= -25) || (side === 'e' && x1 <= -35) || (side === 'w' && x0 >= 27);
+        const faces = (!edge || (side === 'n' && z0 >= 17) || (side === 's' && z1 <= -25) || (side === 'e' && x1 <= -35) || (side === 'w' && x0 >= 27)) && !(spec.blind && spec.blind.includes(side));
+        // the beta: the first-floor bay nearest a walked balcony's middle is a doorway onto it
+        const balDoor = BETA && spec.balconyWalk && spec.balcony === side ? Math.round(((x0 + x1) / 2 - a) / ((b - a) / Math.max(1, Math.floor((b - a - 1.5) / 2.75))) - 0.5) : -1;
         const bays = Math.max(1, Math.floor((len - 1.5) / 2.75)), step = len / bays;
         const doorBay = spec.church ? (side === 'w' ? Math.floor(bays / 2) : -1) : long && (side === 'n' || side === 's') ? Math.floor(bays / 2) : -1;
         if (faces) for (let i = 0; i < bays; i++) {
@@ -557,15 +642,17 @@
           if (spec.church) { if (i === doorBay) holes.push({ u0: cu - 0.5, u1: cu + 0.5, v0: 0, v1: 3.0, kind: 'door', arch: true, church: true }); else if (long) holes.push({ u0: cu - 0.5, u1: cu + 0.5, v0: 3.4, v1: 6.2, kind: 'win', arch: true, church: true }); continue; }
           if (i === doorBay && spec.noDoor && spec.noDoor.includes(side)) { /* this doorway is walled up: the bay stays plain wall */ }
           else if (!(spec.noWin && spec.noWin.includes(side + i))) holes.push(i === doorBay ? { u0: cu - 0.5, u1: cu + 0.5, v0: 0, v1: 2.1, kind: 'door' } : { u0: cu - 0.5, u1: cu + 0.5, v0: 1.0, v1: 2.2, kind: 'win' });
-          for (let f = 1; f < floors; f++) if (!(f === 1 && spec.bigWin === side)) holes.push({ u0: cu - 0.5, u1: cu + 0.5, v0: levels[f] + 0.9, v1: levels[f] + 2.1, kind: 'win', up: true });
+          for (let f = 1; f < floors; f++) if (!(f === 1 && spec.bigWin === side)) holes.push(f === 1 && i === balDoor ? { u0: cu - 0.5, u1: cu + 0.5, v0: F1, v1: F1 + 2.1, kind: 'door', up: true } : { u0: cu - 0.5, u1: cu + 0.5, v0: levels[f] + 0.9, v1: levels[f] + 2.1, kind: 'win', up: true });
         }
         // a first floor that looks out through one wide opening; a doorway more
         if (faces && spec.bigWin === side) { const mu = Math.round((a + b) / 2 / CELL) * CELL; holes.push({ u0: mu - 2.5, u1: mu + 2.5, v0: F1 + 0.9, v1: F1 + 2.1, kind: 'win', up: true, big: true }); }
         for (const [sd, u] of spec.extraDoors || []) if (sd === side) holes.push({ u0: u - 0.5, u1: u + 0.5, v0: 0, v1: 2.1, kind: 'door' });
         const gable = !long && (rk === 'none' || rk === 'skeleton') && spec.ridge !== 'spire' ? { mid, half: halfIn, rise: halfIn * 0.5 + 0.14 } : null;
-        const g = gridWall({ axis, a, b, at, H, gable, holes, field, low: ruin, mat, tint, soot, innerSide, breaks: levels });
+        const nb = ph.boxes.length, g = gridWall({ axis, a, b, at, H, gable, holes, field, low: ruin, mat, tint, soot, innerSide, breaks: levels });
+        if (BETA && spec.openTop) for (let k = nb; k < ph.boxes.length; k++) if (ph.boxes[k].max.y >= 3.15) ph.boxes[k].walk = true;      // the beta: the tops of this ruin's walls are walked on
         walls.push({ g, axis, a, b, at, side, long, holes });
-        for (const h of holes) dressOpening(g, h, { axis, side, at, kind, ruin, paint, r, soot, upstairs: !!spec.upstairs });
+        if (BETA && spec.upstairs) for (const h of holes) OPENINGS.push({ id: spec.id, side, axis, at, u0: h.u0, u1: h.u1, v0: h.v0, v1: h.v1, kind: h.kind, big: !!h.big, whole: g.cellAt(h.u0 - 0.25, (h.v0 + h.v1) / 2) === WALLc && g.cellAt(h.u1 + 0.25, (h.v0 + h.v1) / 2) === WALLc });
+        for (const h of holes) dressOpening(g, h, { axis, side, at, kind, ruin, paint, r, soot, upstairs: !!spec.upstairs, reach: BETA && !!spec.upstairs, shut: !!(spec.shut && spec.shut.includes(side)) });
       }
       // stone quoins at the corners, where the corner still stands
       if (spec.quoins) for (const [cx, cz, sxn, szn, wi] of [[x0, z0, 1, 1, 0], [x1, z0, -1, 1, 0], [x0, z1, 1, -1, 1], [x1, z1, -1, -1, 1]]) {
@@ -591,7 +678,50 @@
       }
       // inside: floors and ceilings where there are storeys
       const ix0 = x0 + WALL, ix1 = x1 - WALL, iz0 = z0 + WALL, iz1 = z1 - WALL;
-      if (spec.upstairs) {
+      if (spec.upstairs && BETA) {
+        /* The beta's houses to fight from. The first flight as before: against the blind west wall going north, or, in a
+           house only 5 m deep (stairX), against the back wall going east. In a three-storey house with `top`, a second flight
+           stands beside the first on the first floor and climbs back the other way to the top storey, through a well in its
+           floor; the top storey has a ceiling under the roof (so it is a room, not a roof to stand on). No handrails, as
+           before: a rail up here was a step to the window heads. Every floor, tread and deck is `walked`. */
+        const run = 0.3, n = Math.round(F1 / 0.25), rise = F1 / n, fl = { tint: [0.62, 0.56, 0.5] }, jt = { tint: [0.56, 0.5, 0.44] };
+        const tone2 = k => ({ tint: k % 2 ? [0.7, 0.63, 0.55] : [0.64, 0.58, 0.51] });
+        const S1 = spec.stairX ? [ix0 + 0.7, iz0, ix0 + 0.7 + n * run, iz0 + 0.95] : [ix0, iz0 + 0.7, ix0 + 0.95, iz0 + 0.7 + n * run];
+        for (let k = 0; k < n; k++) spec.stairX ? walked('wood', S1[0] + k * run, 0, S1[1], S1[0] + (k + 1) * run, rise * (k + 1), S1[3], tone2(k)) : walked('wood', S1[0], 0, S1[1] + k * run, S1[2], rise * (k + 1), S1[1] + (k + 1) * run, tone2(k));
+        STAIRS.push([S1[0] - 0.9, S1[1] - 0.9, S1[2] + 0.9, S1[3] + 0.9]);
+        // a slab with one well in it: the pieces round the well
+        const slab = (y0, y1, hole, o) => { const [hx0, hz0, hx1, hz1] = hole, P = [[ix0, iz0, ix1, hz0], [ix0, hz1, ix1, iz1], [ix0, hz0, hx0, hz1], [hx1, hz0, ix1, hz1]];
+          for (const [a0, b0, a1, b1] of P) if (a1 - a0 > 0.02 && b1 - b0 > 0.02) walked('wood', a0, y0, b0, a1, y1, b1, o); };
+        // joists under a floor, along z, broken where the well is
+        const joists = (y, hole) => { for (let x = ix0 + 0.7; x < ix1 - 0.4; x += 1.4) {
+          const cross = x + 0.16 > hole[0] && x < hole[2], segs = cross ? [[iz0, hole[1]], [hole[3], iz1]] : [[iz0, iz1]];
+          for (const [za, zb] of segs) if (zb - za > 0.3) solid('wood', x, y - 0.4, za, x + 0.16, y - 0.22, zb, jt); } };
+        slab(F1 - 0.22, F1, S1, fl); joists(F1, S1);
+        UPPER.push({ at: spec.at, y: F1 });
+        // the loft flight (beta): eleven steep treads east from the top storey's floor to the ceiling's top, through a hatch as long as the flight
+        const L = spec.loft, zDown = L && L[4] === 'z-', base = spec.top && floors > 2 ? F2 : F1, ceilT = { tint: [0.5, 0.46, 0.42] };
+        const hatch = L ? (zDown ? [L[0] - 0.1, L[1] - 0.4, L[2] + 0.1, L[3] + 0.05] : [L[0] - 0.05, L[1] - 0.1, L[2] + 0.4, L[3] + 0.1]) : null;
+        if (L) { const nL = 11, rL = (H - base) / nL, runL = ((zDown ? L[3] - L[1] : L[2] - L[0])) / nL;
+          for (let k = 0; k < nL; k++) zDown ? walked('wood', L[0], base, L[3] - (k + 1) * runL, L[2], base + rL * (k + 1), L[3] - k * runL, tone2(k)) : walked('wood', L[0] + k * runL, base, L[1], L[0] + (k + 1) * runL, base + rL * (k + 1), L[3], tone2(k));
+          STAIRS.push([L[0] - 0.9, L[1] - 0.9, L[2] + 0.9, L[3] + 0.9]); }
+        if (spec.top && floors > 2) {
+          const n2 = Math.round((F2 - F1) / 0.25), rise2 = (F2 - F1) / n2, S2 = [S1[2], S1[3] - n2 * run, S1[2] + 0.95, S1[3]];
+          for (let k = 0; k < n2; k++) walked('wood', S2[0], F1, S2[3] - (k + 1) * run, S2[2], F1 + rise2 * (k + 1), S2[3] - k * run, tone2(k));
+          STAIRS.push([S2[0] - 0.9, S2[1] - 0.9, S2[2] + 0.9, S2[3] + 0.9]);
+          const well = [S2[0], S2[1], S2[2] + 0.25, S2[3]];       // a hand wider than the flight, so a head going up never meets the floor's edge
+          slab(F2 - 0.22, F2, well, { tint: [0.6, 0.55, 0.49] }); joists(F2, well);
+          if (hatch) slab(H - 0.22, H, hatch, ceilT); else solid('wood', ix0, H - 0.22, iz0, ix1, H, iz1, { tint: [0.5, 0.46, 0.42], faces: 'b' });      // the top storey's ceiling: within 2.6 m of its floor, as a room's ceiling is; the loft's floor above it
+          UPPER.push({ at: spec.at, y: F2 });
+        } else if (floors > 2) solid('wood', ix0, F2 - 0.22, iz0, ix1, F2, iz1, { tint: [0.5, 0.46, 0.42], faces: 'tb' });
+        else if (!spec.noCeil) { if (hatch) slab(H - 0.12, H, hatch, ceilT); else solid('wood', ix0, H - 0.06, iz0, ix1, H, iz1, { tint: [0.5, 0.46, 0.42], faces: 'b' }); }
+        if (spec.wallStair) {
+          // e-n2 (beta): a second flight beside the first, from the first floor up to the head of its north wall (its roof is only burnt rafters)
+          const n2 = Math.round((H - F1) / 0.25), rise2 = (H - F1) / n2, S2 = [S1[2], S1[3] - n2 * run, S1[2] + 0.95, S1[3]];
+          for (let k = 0; k < n2; k++) walked('wood', S2[0], F1, S2[3] - (k + 1) * run, S2[2], F1 + rise2 * (k + 1), S2[3] - k * run, tone2(k));
+          STAIRS.push([S2[0] - 0.9, S2[1] - 0.9, S2[2] + 0.9, S2[3] + 0.9]);
+        }
+        if (spec.inside) draw('wood', ix0, -0.05, iz0, ix1, 0.02, iz1, { faces: 't', tint: [0.6, 0.54, 0.47] });     // boards on the ground floor of a house that was shut
+      } else if (spec.upstairs) {
         /* A house to fight from: a stair against its blind west wall, the upper floor open over it, and a room whose
            windows look over the street and the back lane. A player can vault out of them and drop to the street.
            Up here the same rule holds as below, measured from this floor: nothing to stand on within reach above it
@@ -613,14 +743,14 @@
         const lo = alongX ? ix0 : iz0, hiA = alongX ? ix1 : iz1, qlo = alongX ? iz0 : ix0, qhi = alongX ? iz1 : ix1;
         for (let A = lo + 0.3; A < hiA - 0.2; A += 0.6) {
           if (!ok(A) || !ok(A + 0.16)) continue;
-          if (alongX) solid('wood', A, F1 - 0.24, iz0, A + 0.16, F1 - 0.04, iz1, { tint: CHAR_T }); else solid('wood', ix0, F1 - 0.24, A, ix1, F1 - 0.04, A + 0.16, { tint: CHAR_T });
+          if (alongX) (BETA ? walked : solid)('wood', A, F1 - 0.24, iz0, A + 0.16, F1 - 0.04, iz1, { tint: CHAR_T }); else (BETA ? walked : solid)('wood', ix0, F1 - 0.24, A, ix1, F1 - 0.04, A + 0.16, { tint: CHAR_T });
         }
         const board = (A, q) => { const x = alongX ? A + 0.3 : q + 0.12, z = alongX ? q + 0.12 : A + 0.3; return ok(A + 0.3) && noise2(x * 0.7 + 5, z * 0.7) < 0.55 && heap(x, z) < 0.15; };
         for (let q = qlo; q < qhi - 0.01; q += 0.25) {
           const q1 = Math.min(q + 0.25, qhi) - 0.01;
           for (let A = lo; A < hiA - 0.01;) {
             if (!board(A, q)) { A += 0.6; continue; } let A1 = A + 0.6; while (A1 < hiA - 0.01 && board(A1, q)) A1 += 0.6; A1 = Math.min(A1, hiA);
-            if (alongX) solid('wood', A, F1 - 0.04, q, A1, F1 + 0.01, q1, { tint: [0.4, 0.36, 0.33] }); else solid('wood', q, F1 - 0.04, A, q1, F1 + 0.01, A1, { tint: [0.4, 0.36, 0.33] });
+            if (alongX) (BETA ? walked : solid)('wood', A, F1 - 0.04, q, A1, F1 + 0.01, q1, { tint: [0.4, 0.36, 0.33] }); else (BETA ? walked : solid)('wood', q, F1 - 0.04, A, q1, F1 + 0.01, A1, { tint: [0.4, 0.36, 0.33] });
             A = A1;
           }
         }
@@ -646,15 +776,15 @@
         if (spec.veranda === 'e') {
           const xa = ix1 - dep;
           VERANDAS.push([xa, iz0, ix1, iz1]);   // the caps leave the low wall tops round the boards open (below)
-          solid('wood', xa, F1 - 0.06, iz0, ix1, F1, iz1, wd);
+          (BETA ? walked : solid)('wood', xa, F1 - 0.06, iz0, ix1, F1, iz1, wd);
           for (let z = iz0 + 0.4; z < iz1 - 0.2; z += 1.2) solid('wood', xa, F1 - 0.3, z, ix1, F1 - 0.06, z + 0.16, { tint: CHAR_T });
-          for (let k = 0; k < n; k++) { const a0 = xa - (n - k) * run; solid('wood', a0, 0, iz1 - 0.95, a0 + run, 0.25 * (k + 1), iz1, tone(k)); }   // up along the back wall
+          for (let k = 0; k < n; k++) { const a0 = xa - (n - k) * run; (BETA ? walked : solid)('wood', a0, 0, iz1 - 0.95, a0 + run, 0.25 * (k + 1), iz1, tone(k)); }   // up along the back wall
         } else {
           const south = spec.veranda === 's', za = south ? iz1 - dep : iz0, zb = south ? iz1 : iz0 + dep;
           VERANDAS.push([ix0, za, ix1, zb]);
-          solid('wood', ix0, F1 - 0.06, za, ix1, F1, zb, wd);
+          (BETA ? walked : solid)('wood', ix0, F1 - 0.06, za, ix1, F1, zb, wd);
           for (let x = ix0 + 0.4; x < ix1 - 0.2; x += 1.2) solid('wood', x, F1 - 0.3, za, x + 0.16, F1 - 0.06, zb, { tint: CHAR_T });
-          for (let k = 0; k < n; k++) { const a0 = south ? za - (n - k) * run : zb + (n - k - 1) * run; solid('wood', ix0, 0, a0, ix0 + 0.95, 0.25 * (k + 1), a0 + run, tone(k)); }   // up along the west wall
+          for (let k = 0; k < n; k++) { const a0 = south ? za - (n - k) * run : zb + (n - k - 1) * run; (BETA ? walked : solid)('wood', ix0, 0, a0, ix0 + 0.95, 0.25 * (k + 1), a0 + run, tone(k)); }   // up along the west wall
         }
       }
       if (rk !== 'none' && spec.ridge !== 'spire') roof(spec, { H, alongX, mid, halfIn, rk, r, burnt, walls, mat, tint });
@@ -669,7 +799,24 @@
         deco('iron', cx - 0.03, tip, cz - 0.03, cx + 0.03, tip + 1.0, cz + 0.03, { flat: true, tint: [0.4, 0.4, 0.4] }); deco('iron', cx - 0.3, tip + 0.6, cz - 0.03, cx + 0.3, tip + 0.66, cz + 0.03, { flat: true, tint: [0.4, 0.4, 0.4] });
       }
       // a wooden balcony on the first floor
-      if (spec.balcony) {
+      if (spec.balcony && BETA && spec.balconyWalk) {
+        /* The beta's balcony (Irfan, 14 Dec 2026): a deck flush with the first floor (3.0 m), out through the doorway in the
+           middle bay, on brackets out of the wall; a rail along its front and both ends, a metre high, that can be jumped
+           and vaulted over to drop to the street but not stood on (railed, and installPhysics moves a player off it). */
+        const south = spec.balcony === 's', zf = south ? z1 : z0, out = south ? 1 : -1, bx0 = lerp(x0, x1, 0.22), bx1 = lerp(x0, x1, 0.78), bm = { tint: WOOD_T }, D = 1.1, RH = F1 + 1.0;
+        const zr = (p, q) => [Math.min(zf + out * p, zf + out * q), Math.max(zf + out * p, zf + out * q)];
+        { const [za, zb] = zr(0, D); walked('wood', bx0, F1 - 0.12, za, bx1, F1, zb, bm); }
+        for (let x = bx0; x <= bx1 + 0.01; x += (bx1 - bx0) / 4) { const [ka, kb] = zr(0, 0.9), xa = clamp(x - 0.06, bx0, bx1 - 0.12); solid('wood', xa, F1 - 0.7, ka, xa + 0.12, F1 - 0.12, kb, bm); }     // the brackets under it
+        // the rail: posts, a top rail and pickets along the front, and the same across each end
+        const [fa, fb] = zr(D - 0.12, D);
+        for (let x = bx0; x <= bx1 + 0.01; x += (bx1 - bx0) / 4) { const xa = clamp(x - 0.06, bx0, bx1 - 0.12); railed('wood', xa, F1, fa, xa + 0.12, RH, fb, bm); }
+        railed('wood', bx0, RH - 0.08, fa, bx1, RH, fb, bm);
+        for (let x = bx0 + 0.18; x < bx1 - 0.12; x += 0.22) { const [ba, bb] = zr(D - 0.08, D - 0.04); railed('wood', x, F1, ba, x + 0.07, RH - 0.08, bb, bm); }
+        for (const xe of [bx0, bx1 - 0.12]) {
+          const [ea, eb] = zr(0, D - 0.12); railed('wood', xe, RH - 0.08, ea, xe + 0.12, RH, eb, bm);
+          for (let p = 0.22; p < D - 0.2; p += 0.22) { const [pa, pb] = zr(p, p + 0.07); railed('wood', xe + 0.025, F1, pa, xe + 0.095, RH - 0.08, pb, bm); }
+        }
+      } else if (spec.balcony) {
         const south = spec.balcony === 's', zf = south ? z1 : z0, out = south ? 1 : -1, bx0 = lerp(x0, x1, 0.22), bx1 = lerp(x0, x1, 0.78), bm = { tint: WOOD_T };
         const zr = (p, q) => [Math.min(zf + out * p, zf + out * q), Math.max(zf + out * p, zf + out * q)];
         { const [za, zb] = zr(0, 1.1); part('wood', bx0, F1 + 0.3, za, bx1, F1 + 0.42, zb, bm); }
@@ -677,9 +824,37 @@
         { const [ra, rb] = zr(1.0, 1.12); part('wood', bx0, F1 + 1.32, ra, bx1, F1 + 1.4, rb, bm); }
         for (let x = bx0 + 0.18; x < bx1; x += 0.22) { const [ba, bb] = zr(1.04, 1.08); part('wood', x, F1 + 0.42, ba, x + 0.07, F1 + 1.32, bb, bm); }
       }
+      if (BETA && spec.upstairs && (spec.inside || spec.top)) {
+        /* The beta: something to take cover behind in the rooms that were shut, and in each top storey: crates and a table,
+           against the walls, never on a stair, in a well or in front of a doorway. All under 1.2 m, so from their tops nothing
+           comes within reach that a floor does not already give. */
+        const levelsIn = [...(spec.inside ? [0, F1] : []), ...(spec.top ? [F2] : [])], rk = rng(Math.floor(hash(x0 * 11, z0 * 17) * 1e9));
+        // the floor in front of every doorway and window is kept clear (1.5 m deep at a door, 1.2 m at a window): a crate under a window left no room to stand up in it
+        const keepClear = walls.flatMap(w => w.holes.map(h => { const into = w.side === 'n' || w.side === 'w' ? 1 : -1, inner = into > 0 ? w.at + WALL : w.at, dd = h.kind === 'door' ? 1.5 : 1.2, n0 = Math.min(inner, inner + into * dd), n1 = Math.max(inner, inner + into * dd);
+          return { y: h.v0, r: w.axis === 'x' ? [h.u0 - 0.4, n0, h.u1 + 0.4, n1] : [n0, h.u0 - 0.4, n1, h.u1 + 0.4] }; })).concat((spec.breach || []).map(q => ({ y: q[1], r: [q[0] - 0.3, iz0, q[3] + 0.3, iz1] })));   // and the run-up to a breach, across the whole room
+        const free = (a0, b0, a1, b1, y) => a0 >= ix0 && a1 <= ix1 && b0 >= iz0 && b1 <= iz1 && !STAIRS.some(q => a1 > q[0] && a0 < q[2] && b1 > q[1] && b0 < q[3])
+          && !keepClear.some(k => k.y > y - 0.1 && k.y < y + 2.0 && a1 > k.r[0] && a0 < k.r[2] && b1 > k.r[1] && b0 < k.r[3]);
+        for (const y of levelsIn) {
+          const spots = [[ix0 + 0.15, iz1 - 0.15, 1, -1], [ix1 - 0.15, iz1 - 0.15, -1, -1], [ix1 - 0.15, iz0 + 0.15, -1, 1], [ix0 + 0.15, iz0 + 0.15, 1, 1]];
+          for (let f = 0.2; f < 0.85; f += 0.15) spots.push([lerp(ix0, ix1, f), iz1 - 0.15, 1, -1], [lerp(ix0, ix1, f), iz0 + 0.15, 1, 1], [ix1 - 0.15, lerp(iz0, iz1, f), -1, 1], [ix0 + 0.15, lerp(iz0, iz1, f), 1, 1]);
+          spots.push([(ix0 + ix1) / 2 - 0.45, (iz0 + iz1) / 2 - 0.45, 1, 1]);      // and the middle of the room
+          let made = 0;
+          for (const [cx, cz, sx, sz] of spots) {
+            if (made >= 3) break;
+            const table = made === 1, w = table ? 1.5 : 0.9, d = table ? 0.85 : 0.9, a0 = sx > 0 ? cx : cx - w, a1 = a0 + w, b0 = sz > 0 ? cz : cz - d, b1 = b0 + d;
+            if (!free(a0, b0, a1, b1, y)) continue;
+            if (table) {
+              solid('wood', a0, y + 0.72, b0, a1, y + 0.8, b1, { tint: [0.66, 0.56, 0.46] });
+              for (const [lx, lz] of [[a0 + 0.05, b0 + 0.05], [a1 - 0.12, b0 + 0.05], [a0 + 0.05, b1 - 0.12], [a1 - 0.12, b1 - 0.12]]) solid('wood', lx, y, lz, lx + 0.07, y + 0.72, lz + 0.07, { tint: [0.56, 0.48, 0.4] });
+            } else { const h = 0.85 + 0.3 * rk(), t = 0.7 + 0.2 * rk(); solid('wood', a0, y, b0, a1, y + h, b1, { tint: [t * 1.05, t * 0.96, t * 0.84] }); }
+            made++;
+          }
+        }
+      }
       placed.push({ name: 'house:' + spec.id, x: (x0 + x1) / 2, y: 0, z: (z0 + z1) / 2, yaw: 0 });
     }
     for (const h of HOUSES) house(h);
+    if (BETA) walked('stone', 11.5, 5.42, 17.3, 13.4, 5.8, 18.0, { tint: [1.0, 0.98, 0.94] });      // the stone jutting out of e-n3's breach: its top is the storey's floor, 70 cm out over the lane
     const beam = (x0, y0, z0, x1, y1, z1, o = {}) => solid('wood', x0, y0, z0, x1, y1, z1, { tint: [0.7, 0.64, 0.58], ...o });
 
     /* ---- the rubble: on every heap broken blocks of masonry (the ground rises over each, see ROCKS), shards of roof
@@ -706,6 +881,19 @@
     }
     for (const [x0, z0, x1, z1] of EDGE_WALLS) { const a = Math.min(x0, x1), b = Math.max(x0, x1), c = Math.min(z0, z1), d = Math.max(z0, z1); solid('stone', a, 0, c, b, 3.2, d, { tint: [1.0, 0.98, 0.94] }); solid('stone', a - 0.06, 3.2, c - 0.06, b + 0.06, 3.32, d + 0.06, { tint: [0.85, 0.85, 0.83] }); }
 
+    if (BETA) {
+      /* The beta's two gardens behind the north row: a low wall to duck behind, a fallen block, crates and a woodpile against
+         the back wall. The block (1.75 to 1.8 m) and the crates (1.2 to 1.4 m) stand well clear of the houses, so from their
+         tops no window of a sealed house comes within reach; the back walls' tops are capped as every garden wall's is. */
+      const st = { tint: [0.95, 0.93, 0.9] }, wd = t => ({ tint: [0.74 * t, 0.68 * t, 0.6 * t] });
+      solid('stone', -22.5, 0, 21.0, -19.5, 0.8, 21.45, st); solid('stone', -17.3, 0, 23.3, -16.2, 1.75, 24.2, st);
+      solid('wood', -21.6, 0, 24.4, -20.6, 1.4, 25.4, wd(1)); solid('wood', -19.6, 0, 19.3, -18.8, 1.2, 20.1, wd(0.9));
+      for (let k = 0; k < 4; k++) solid('wood', -13.9 + (k % 2) * 0.02, k * 0.27, 22.0, -13.0, k * 0.27 + 0.27, 23.6, wd(0.8 + 0.1 * (k % 2)));     // a woodpile against e-n2, between its windows
+      solid('stone', 3.5, 0, 20.8, 6.5, 0.8, 21.25, st); solid('stone', 1.5, 0, 23.6, 2.5, 1.8, 24.6, st);
+      solid('wood', 6.0, 0, 24.6, 7.0, 1.4, 25.6, wd(1)); solid('wood', 0.0, 0, 19.4, 0.8, 1.2, 20.2, wd(0.9));
+      for (let k = 0; k < 4; k++) solid('wood', 3.2, k * 0.27, 25.7 + (k % 2) * 0.02, 5.2, k * 0.27 + 0.27, 26.5, wd(0.8 + 0.1 * (k % 2)));        // and one against the east garden's back wall
+      spawns.push([-19.2, 23.2], [4.2, 23.4]);
+    }
     /* ---- what stands in the streets: all of it boxes, none taller than 1.2 m, so nothing is a step to a roof */
     const post = (x, z, h = 1.1, w = 0.07) => solid('wood', x - w, 0, z - w, x + w, h, z + w, { tint: [0.5, 0.46, 0.42] });
     // a paling fence along x or z: posts and two rails stop people, shots go between the pales
@@ -735,7 +923,7 @@
        From their tops a player reaches 3.9 m (a vault), which is why everything over 3.15 m is capped for players (below). */
     const POSTS = [[-25, 3.2], [-9, -3.2], [9, 3.2], [22, -3.2], [-18, 13.9], [3, 17.3], [-31, 3.75], [-6.5, 3.75], [19.8, 3.75], [-6.5, 13.85]];
     const taken = [];
-    const fits = (x, z, w, d, pad = 0.35) => !HOUSES.some(hh => inRect(x, z, hh.at, Math.max(w, d) / 2 + pad)) && !EDGE_WALLS.some(([a, b, c, e]) => inRect(x, z, [Math.min(a, c), Math.min(b, e), Math.max(a, c), Math.max(b, e)], Math.max(w, d) / 2 + pad))
+    const fits = (x, z, w, d, pad = 0.35) => !HOUSES.some(hh => inRect(x, z, hh.at, Math.max(w, d) / 2 + pad)) && !LIVE_EDGE_WALLS.some(([a, b, c, e]) => inRect(x, z, [Math.min(a, c), Math.min(b, e), Math.max(a, c), Math.max(b, e)], Math.max(w, d) / 2 + pad))
       && heap(x, z) < 0.02 && heap(x - w / 2, z - d / 2) < 0.02 && heap(x + w / 2, z + d / 2) < 0.02 && heap(x - w / 2, z + d / 2) < 0.02 && heap(x + w / 2, z - d / 2) < 0.02
       && !POSTS.some(([px, pz]) => Math.hypot(px - x, pz - z) < Math.max(w, d) / 2 + 0.9) && !BUSHES.some(([bx, bz, br]) => Math.hypot(bx - x, bz - z) < br + Math.max(w, d) / 2 + 0.9) && !taken.some(([tx, tz, tr]) => Math.hypot(tx - x, tz - z) < tr + Math.max(w, d) / 2 + 1.6)
       && inRect(x, z, [PLAY.x0, PLAY.z0, PLAY.x1, PLAY.z1], -0.6);
@@ -769,13 +957,16 @@
       solid('wood', px - pw / 2, 0, pz - pd / 2, px + pw / 2, 1.35 + 0.1 * seeded(), pz + pd / 2, { tint: [0.74, 0.68, 0.6] });
     }
     // lamp posts
-    for (const [x, z] of [[-25, 3.2], [-9, -3.2], [9, 3.2], [22, -3.2], [-18, 13.9], [3, 17.3]]) { solid('iron', x - 0.06, 0, z - 0.06, x + 0.06, 3.4, z + 0.06, { flat: true, tint: [0.5, 0.48, 0.46] }); thin('iron', x - 0.06, 3.3, z - 0.06, x + 0.7, 3.38, z + 0.06, { flat: true, tint: [0.5, 0.48, 0.46] }); thin('rust', x + 0.5, 2.95, z - 0.14, x + 0.78, 3.3, z + 0.14, { flat: true, tint: [0.7, 0.62, 0.55] }); }
+    /* In the beta a lamp's and a signpost's top is not capped but slid off (railed, as the balcony rails): players now look
+       out of upper windows over the street, and a cap is a 12 m pole that stood 25 cm in front of n1's top windows. */
+    const pole = BETA ? railed : solid;
+    for (const [x, z] of [[-25, 3.2], [-9, -3.2], [9, 3.2], [22, -3.2], [-18, 13.9], [3, 17.3]]) { pole('iron', x - 0.06, 0, z - 0.06, x + 0.06, 3.4, z + 0.06, { flat: true, tint: [0.5, 0.48, 0.46] }); pole('iron', x - 0.06, 3.3, z - 0.06, x + 0.7, 3.38, z + 0.06, { flat: true, tint: [0.5, 0.48, 0.46] }); pole('rust', x + 0.5, 2.95, z - 0.14, x + 0.78, 3.3, z + 0.14, { flat: true, tint: [0.7, 0.62, 0.55] }); }
 
     /* ---- signposts at the junctions: where the piazza, the church and the well are. The post is tall enough that
        its top is out of reach; the boards stop shots only */
     const SIGNS = [];
     for (const [x, z, boards] of [[-31, 3.75, [['PIAZZA', 'x', 1], ['CHIESA', 'x', 1]]], [-6.5, 3.75, [['POZZO', 'z', -1], ['PIAZZA', 'x', 1]]], [19.8, 3.75, [['CHIESA', 'z', -1], ['PIAZZA', 'x', 1]]], [-6.5, 13.85, [['STRADA', 'z', -1], ['CHIESA', 'x', 1]]]]) {
-      solid('wood', x - 0.06, 0, z - 0.06, x + 0.06, 3.4, z + 0.06, { tint: [0.5, 0.44, 0.38] });
+      pole('wood', x - 0.06, 0, z - 0.06, x + 0.06, 3.4, z + 0.06, { tint: [0.5, 0.44, 0.38] });
       boards.forEach(([word, ax, dir], i) => SIGNS.push({ x, z, word, ax, dir, y: 2.55 - i * 0.42 }));
     }
     for (const sg of SIGNS) {
@@ -1154,8 +1345,94 @@ void main(){
     ph.groundHeight = function (x, z, maxY = 50) { const g = groundH.call(ph, x, z, maxY), h = heap(x, z); return h > g && h <= maxY ? h : g; };
     // outside the walls: solid all round, up to 9 m, and the walk grid knows it is not ground
     const B = ph.bounds || { min: { x: -40, z: -30 }, max: { x: 40, z: 30 } }, o = { surface: 'concrete', playerOnly: true };
-    ph.addBox([B.min.x - 4, 0, B.min.z - 6], [PLAY.x0 - 0.5, 9, B.max.z + 6], o); ph.addBox([PLAY.x1 + 0.5, 0, B.min.z - 6], [B.max.x + 4, 9, B.max.z + 6], o);
-    ph.addBox([PLAY.x0 - 0.5, 0, B.min.z - 6], [PLAY.x1 + 0.5, 9, PLAY.z0 - 0.5], o); ph.addBox([PLAY.x0 - 0.5, 0, PLAY.z1 + 0.5], [PLAY.x1 + 0.5, 9, B.max.z + 6], o);
+    const EDGE_H = BETA ? 24 : 9;      // the beta walks higher (n4's walls, the top storeys): its edge goes up to 24 m
+    ph.addBox([B.min.x - 4, 0, B.min.z - 6], [PLAY.x0 - 0.5, EDGE_H, B.max.z + 6], o); ph.addBox([PLAY.x1 + 0.5, 0, B.min.z - 6], [B.max.x + 4, EDGE_H, B.max.z + 6], o);
+    if (!BETA) ph.addBox([PLAY.x0 - 0.5, 0, B.min.z - 6], [PLAY.x1 + 0.5, EDGE_H, PLAY.z0 - 0.5], o);
+    else {
+      // the beta: the south edge stands back behind e-s1 and e-s2, whose own blind walls close them
+      ph.addBox([PLAY.x0 - 0.5, 0, B.min.z - 6], [PLAY.x1 + 0.5, EDGE_H, -31], o);
+      let x = PLAY.x0 - 0.5;
+      for (const r of [...BETA_EXTRA].sort((a, b) => a[0] - b[0])) { if (r[0] > x) ph.addBox([x, 0, -31], [r[0], EDGE_H, PLAY.z0 - 0.5], o); x = r[2]; }
+      ph.addBox([x, 0, -31], [PLAY.x1 + 0.5, EDGE_H, PLAY.z0 - 0.5], o);
+    }
+    ph.addBox([PLAY.x0 - 0.5, 0, PLAY.z1 + 0.5], [PLAY.x1 + 0.5, EDGE_H, B.max.z + 6], o);
+    if (BETA) {
+      /* The beta's balcony rails are jumped and vaulted over, never stood on (as Area 51's): the game's step puts a player on
+         any top within 22 cm of their middle, so whoever jumps a rail lands on it for a moment; here they go on over it the
+         way they were moving, or back off it if they were standing still, never into something. */
+      const move2 = ph.moveCapsule; let rails = [], seen = -1;
+      const onTop = (b, M, A) => Math.abs(b.max.y - M.y) < 1e-3 && M.x + A >= b.min.x && M.x - A <= b.max.x && M.z + A >= b.min.z && M.z - A <= b.max.z;
+      ph.moveCapsule = function (M, V, dt, w = 0.32, S = 1.8, step = true) {
+        const r = move2.call(this, M, V, dt, w, S, step), A = w * 0.7;
+        if (!r || !r.onGround) return r;
+        if (seen !== this.boxes.length) { seen = this.boxes.length; rails = this.boxes.filter(b => b.rail && !b.bulletOnly); }
+        const on = rails.find(b => onTop(b, M, A));
+        if (!on || this.boxes.some(b => !b.rail && !b.bulletOnly && onTop(b, M, A))) return r;
+        const k = on.max.x - on.min.x > on.max.z - on.min.z ? 'z' : 'x', c = (on.min[k] + on.max[k]) / 2, v = V[k], sg = Math.abs(v) > 0.2 ? Math.sign(v) : M[k] >= c ? 1 : -1, off = (on.max[k] - on.min[k]) / 2 + w + 0.02;
+        const clear = t => { const x = k === 'x' ? t : M.x, z = k === 'z' ? t : M.z; return !this.boxes.some(b => !b.bulletOnly && !b.rail && x + w > b.min.x && x - w < b.max.x && z + w > b.min.z && z - w < b.max.z && M.y + 0.1 < b.max.y && M.y + S > b.min.y); };
+        if (clear(c + sg * off)) M[k] = c + sg * off; else if (clear(c - sg * off)) M[k] = c - sg * off;
+        r.onGround = false; return r;
+      };
+    }
+  }
+
+  /* ------------------------------------------------------------------ the check: every top a player can reach (_debug.reach())
+     Tops are sampled every 25 cm (a box thinner than that at its middle). A top is a place to stand if nothing solid starts
+     between a step (42 cm) and a crouching player's height (1.15 m) over it; rails are not places to stand. A top is reached
+     from the ground when it is within this map's vault (1.95 m), and from another top within 2.2 m across and 1.95 m up (or
+     any height down). A reached top more than 3.15 m over its floor (the highest walked top or ground within 1.5 m round and
+     under it) is a fault, unless it is itself walked; so is one outside the play area, or a spawn inside a box. */
+  function reach(G, across = 2.2) {
+    const ph = G.physics, boxes = ph.boxes.filter(b => !b.bulletOnly), UP = 1.95, S = 0.25, spots = [];
+    const covered = (x, y, z) => boxes.some(c => c.min.y > y + 0.42 && c.min.y < y + 1.15 && x > c.min.x - 0.25 && x < c.max.x + 0.25 && z > c.min.z - 0.25 && z < c.max.z + 0.25);
+    const inside = (x, y, z) => boxes.some(c => y > c.min.y && y < c.max.y - 0.01 && x >= c.min.x - 1e-6 && x <= c.max.x + 1e-6 && z >= c.min.z - 1e-6 && z <= c.max.z + 1e-6);
+    const walks = boxes.filter(b => b.walk);
+    const floorAt = (x, y, z) => { let f = heap(x, z); for (const b of walks) if (b.max.y <= y + 1e-3 && b.max.y > f && x > b.min.x - 1.5 && x < b.max.x + 1.5 && z > b.min.z - 1.5 && z < b.max.z + 1.5) f = b.max.y; return f; };
+    for (const b of boxes) {
+      const y = b.max.y; if (y < 0.3 || y >= 12 || b.capOf || b.rail) continue;
+      const xs = b.max.x - b.min.x < S ? [(b.min.x + b.max.x) / 2] : [], zs = b.max.z - b.min.z < S ? [(b.min.z + b.max.z) / 2] : [];
+      if (!xs.length) for (let x = b.min.x + S / 2; x < b.max.x; x += S) xs.push(x);
+      if (!zs.length) for (let z = b.min.z + S / 2; z < b.max.z; z += S) zs.push(z);
+      for (const x of xs) for (const z of zs) if (!covered(x, y, z) && !inside(x, y + 0.05, z)) spots.push({ x, y, z, r: false, walk: !!b.walk });
+    }
+    const grid = new Map(), key = (x, z) => Math.floor(x / 2.5) + ',' + Math.floor(z / 2.5);
+    for (const s of spots) { const k = key(s.x, s.z); (grid.get(k) || grid.set(k, []).get(k)).push(s); }
+    // the way between two tops must be open for a crouched body (from just over the higher top to 1.1 m over it): no jump through a wall
+    const bgrid = new Map();
+    for (const c of boxes) for (let i = Math.floor(c.min.x / 2.5); i <= Math.floor(c.max.x / 2.5); i++) for (let j = Math.floor(c.min.z / 2.5); j <= Math.floor(c.max.z / 2.5); j++) { const k = i + ',' + j; (bgrid.get(k) || bgrid.set(k, []).get(k)).push(c); }
+    const clearWay = (a, b) => { const y0 = Math.max(a.y, b.y) + 0.05, y1 = y0 + 1.1, dx = b.x - a.x, dz = b.z - a.z, seen = new Set();
+      for (let i = Math.floor(Math.min(a.x, b.x) / 2.5); i <= Math.floor(Math.max(a.x, b.x) / 2.5); i++) for (let j = Math.floor(Math.min(a.z, b.z) / 2.5); j <= Math.floor(Math.max(a.z, b.z) / 2.5); j++) for (const c of bgrid.get(i + ',' + j) || []) {
+        if (seen.has(c) || c.max.y <= y0 || c.min.y >= y1) continue; seen.add(c);
+        let t0 = 0, t1 = 1; for (const [o, d, lo, hi] of [[a.x, dx, c.min.x, c.max.x], [a.z, dz, c.min.z, c.max.z]]) { if (Math.abs(d) < 1e-9) { if (o <= lo || o >= hi) { t0 = 2; break; } continue; } let p = (lo - o) / d, q = (hi - o) / d; if (p > q) [p, q] = [q, p]; t0 = Math.max(t0, p); t1 = Math.min(t1, q); }
+        if (t0 < t1 - 1e-6) return false; }
+      // the beta: going up, the head must have room over the take-off; going down, the way down onto the lower top must be open
+      if (BETA) { const col = (x, z, ya, yb) => { for (const c of bgrid.get(Math.floor(x / 2.5) + ',' + Math.floor(z / 2.5)) || []) if (c.max.y > ya && c.min.y < yb && x > c.min.x - 0.1 && x < c.max.x + 0.1 && z > c.min.z - 0.1 && z < c.max.z + 0.1) return true; return false; };
+        if (b.y > a.y + 0.05 && col(a.x, a.z, a.y + 1.75, b.y + 1.75)) return false;
+        if (b.y < a.y - 0.05 && col(b.x, b.z, b.y + 0.45, a.y + 0.05)) return false; }
+      return true; };
+    /* How far across one jump goes. The live check keeps its 2.2 m. The beta's uses the game's own running jump, at nine tenths:
+       sprint 6.4 m/s, a jump that rises 1.27 m (gravity 21, x1.22 falling), a landing up to the step (0.42 m) below a top, and
+       the 22 cm the feet may overhang an edge; a top more than a jump and a step above is reached only by a vault, from close. */
+    const far = (a, b) => { if (!BETA) return across; const dy = b.y - a.y; if (dy > 1.69) return 0.9;
+      const tUp = Math.sqrt(2 * 1.27 / 21), tDn = Math.sqrt(2 * (1.27 + 0.42 - dy) / (21 * 1.22)); return Math.min(7.5, 0.9 * 6.4 * (tUp + tDn) + 0.22); };
+    const queue = [];
+    for (const s of spots) if (s.y <= heap(s.x, s.z) + UP && inPlayB(s.x, s.z, -0.2)) { s.r = true; queue.push(s); }
+    while (queue.length) {
+      const a = queue.pop(), gx = Math.floor(a.x / 2.5), gz = Math.floor(a.z / 2.5);
+      const N = BETA ? 3 : 1;
+      for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) for (const b of grid.get((gx + i) + ',' + (gz + j)) || []) if (!b.r && b.y <= a.y + UP && Math.hypot(b.x - a.x, b.z - a.z) < far(a, b) && clearWay(a, b)) { b.r = true; b.from = a; queue.push(b); }
+    }
+    // the beta: everything inside the edge is to be reached; a fault is a place past the edge, or inside a house that stays shut
+    const shut = HOUSES.filter(h => h.kind === 'sealed' && !h.church).map(h => [h.at[0] + WALL, h.at[1] + WALL, h.at[2] - WALL, h.at[3] - WALL, h.tall || [0, F1, F2, F3][h.floors || 2]]);
+    const got = spots.filter(s => s.r), isBad = BETA ? s => !inPlayB(s.x, s.z, 0.55) || shut.some(q => s.x > q[0] && s.x < q[2] && s.z > q[1] && s.z < q[3] && s.y < q[4])
+      : s => (!s.walk && s.y > floorAt(s.x, s.y, s.z) + 3.15) || !inPlayB(s.x, s.z, 0.55);     // the edge stands 0.5 m outside PLAY
+    const bad = got.filter(isBad), route = [];
+    for (let s = bad[0]; s && route.length < 40; s = s.from) route.unshift([+s.x.toFixed(2), +s.y.toFixed(2), +s.z.toFixed(2)]);
+    const level = G.level || {}, spawnBad = (level.enemySpawns || []).filter(p => inside(p.pos.x, 0.9, p.pos.z) || (ph.nav && ph.nav.isWalkable && !ph.nav.isWalkable(p.pos.x, p.pos.z))).map(p => [p.pos.x, p.pos.z]);
+    const hi = got.reduce((m, s) => (!m || s.y > m.y ? s : m), null);
+    return { reachedAt: (x, y, z, rad = 0.5) => got.some(s => Math.abs(s.y - y) < 0.05 && Math.hypot(s.x - x, s.z - z) < rad), tops: spots.length, reached: got.length, walked: got.filter(s => s.walk).length, highest: hi ? +hi.y.toFixed(2) : 0, faultCount: bad.length, faults: bad.slice(0, 40).map(s => [+s.x.toFixed(2), +s.y.toFixed(2), +s.z.toFixed(2)]), route, spawnFaults: spawnBad,
+      // for the flying test camera (web/fly.js): every top reached, and the ground's height where a player can stand on it (null past the edge or inside a shut house)
+      fly: { spots: got.map(s => [s.x, s.y, s.z]), ground: (x, z) => (inPlayB(x, z, 0.18) && !shut.some(q => x > q[0] && x < q[2] && z > q[1] && z < q[3]) ? heap(x, z) : null) } };
   }
 
   /* ------------------------------------------------------------------ the level */
@@ -1188,7 +1465,7 @@ void main(){
        only partly covered is capped where it is open. Round a veranda (3.0 m) the wall tops up to 4.0 m are left open,
        so a player can jump or vault from it over the wall and drop outside; from there nothing higher is open.
        Shots, grenades and the walk grid do not see these. */
-    { const ph = G.physics, all = ph.boxes.filter(b => !b.bulletOnly && !b.capOf), list = all.filter(b => b.max.y >= 3.15 && b.max.y < 12), caps = [], C = 0.25;
+    if (!BETA) { const ph = G.physics, all = ph.boxes.filter(b => !b.bulletOnly && !b.capOf), list = all.filter(b => b.max.y >= 3.15 && b.max.y < 12), caps = [], C = 0.25;   // the beta has none: every part of it is to be reached (Irfan, 15 Dec 2026)
       // square by square (25 cm): a top only partly covered (a broken wall stepping up, a coping under the corner of a house) is capped where it is open
       for (const b of list) {
         const above = all.filter(c => c !== b && c.min.y >= b.max.y - 0.01 && c.min.y < b.max.y + 2.6 && c.min.x < b.max.x && c.max.x > b.min.x && c.min.z < b.max.z && c.max.z > b.min.z);
@@ -1197,7 +1474,8 @@ void main(){
           let run = -1;
           for (let i = 0; i <= nx; i++) {
             const x = b.min.x + (i + 0.5) * sx, z = b.min.z + (j + 0.5) * sz;
-            const open = i < nx && !above.some(c => x > c.min.x && x < c.max.x && z > c.min.z && z < c.max.z) && !(b.max.y <= F1 + 1.0 && b.max.x - b.min.x > 0.3 && b.max.z - b.min.z > 0.3 && VERANDAS.some(r => inRect(x, z, r, 2.5)));   // wall tops, not posts
+            const open = i < nx && !above.some(c => x > c.min.x && x < c.max.x && z > c.min.z && z < c.max.z) && !(b.max.y <= F1 + 1.0 && b.max.x - b.min.x > 0.3 && b.max.z - b.min.z > 0.3 && VERANDAS.some(r => inRect(x, z, r, 2.5)))   // wall tops, not posts
+              && !(BETA && UPPER.some(u => b.max.y > u.y + 0.01 && b.max.y <= u.y + 1.0 && inRect(x, z, u.at)));   // the beta: a sill or a breach's foot round an upper floor, to vault out of
             if (open && run < 0) run = i;
             if (!open && run >= 0) { caps.push([b.min.x + run * sx, b.max.y, b.min.z + j * sz, b.min.x + i * sx, 12, b.min.z + (j + 1) * sz]); run = -1; }
           }
@@ -1211,12 +1489,12 @@ void main(){
     const ENV = 0.42, hold = () => { if (G.scene.environmentIntensity !== ENV) G.scene.environmentIntensity = ENV; };
     hold(); { let n = 0; const tick = () => { hold(); if (++n < 600) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
     return {
-      root, name: 'Alpine',
+      root, name: BETA ? 'Alpine (beta)' : 'Alpine',
       playerStart: { pos: new T.Vector3(-34, 0, 0), yaw: -Math.PI / 2 },
       objectives: [], extraction: { pos: new T.Vector3(0, -50, 0), radius: 1 },
       enemySpawns: built.spawns.map(([x, z]) => sp(x, z)),
       vaultMax: 1.95,   // web/vault.js: the blocks are up to 1.95 m, and placed so nothing more comes within reach from their tops
-      zones: [{ name: 'village', min: [-40, -30], max: [40, 30] }], interiorBoxes: [], coverPoints: [], skylights: [], shedLights: [], placed: built.placed,
+      zones: [{ name: 'village', min: [-40, BETA ? -31.5 : -30], max: [40, 30] }], interiorBoxes: [], coverPoints: [], skylights: [], shedLights: [], placed: built.placed,
       cinematicPath: [
         { pos: [-33, 1.7, 0.5], look: [-10, 3, 0] }, { pos: [-22, 1.8, 1.5], look: [-6, 4, -3] }, { pos: [-9, 1.9, -2], look: [3, 2.5, -14] }, { pos: [-2, 2.2, -12], look: [16, 8, -18] },
         { pos: [9, 1.9, -6], look: [22, 6, -14] }, { pos: [21, 1.8, -2], look: [26, 9, -14] }, { pos: [23, 1.8, 8], look: [10, 4, 9] }, { pos: [8.5, 1.8, 15.5], look: [-8, 3.5, 15] },
@@ -1248,6 +1526,10 @@ void main(){
       g.isPuddle = () => false; g.puddleDepth = () => -0.2; g.wetnessAt = () => 0;
       return g;
     },
-    _debug: { PLAY, HOUSES, HEAPS, BUSHES, heap, groundKind, cobbleAt, turfAt },
+    _debug: { PLAY, get HOUSES() { return HOUSES; }, HEAPS, BUSHES, heap, groundKind, cobbleAt, turfAt, reach: () => reach(window.__G), openings: OPENINGS, get beta() { return BETA; } },
   };
+  // the beta: the same village with more of it open (see useBeta). A page builds one map, so the switch is made before the game reads anything of it
+  MAPS.alpinebeta = { ...MAPS.alpine, id: 'alpinebeta', name: 'Alpine (beta)',
+    pre(G) { useBeta(); return pre(G); },
+    level(G) { useBeta(); return level(G); } };
 })();

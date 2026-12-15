@@ -27,6 +27,9 @@
   ]) { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); document.head.appendChild(e); }
 
   for (const src of ['/touch.js', '/fullmap.js', '/fragpath.js', '/bag.js', '/news.js', '/hudstats.js', '/streak.js']) { const s = document.createElement('script'); s.src = src; s.async = true; document.head.appendChild(s); }
+  // a test tool, not a feature: the flying camera (web/fly.js) only on a page opened with ?fly=1, until ?fly=0
+  try { const f = new URLSearchParams(location.search).get('fly'); if (f === '1') localStorage.setItem('saltline.fly', '1'); else if (f === '0') localStorage.removeItem('saltline.fly');
+    if (localStorage.getItem('saltline.fly') === '1') { const s = document.createElement('script'); s.src = '/fly.js'; s.async = true; document.head.appendChild(s); } } catch {}
 
   const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
   const MAX = 10;
@@ -746,6 +749,7 @@
       .fe-map-t { position: absolute; left: 14px; right: 14px; bottom: 12px; z-index: 1; display: grid; gap: 5px; }
       .fe-map-t b { font: 700 clamp(17px, 1.6vw, 24px)/1 var(--f-display, Impact, sans-serif); letter-spacing: .03em; text-transform: uppercase; }
       .fe-map-t small { font-size: 13px; line-height: 1.25; color: var(--bone-dim, rgba(232,228,218,.64)); }
+      .fe-map-beta { position: absolute; right: 10px; top: 10px; z-index: 1; padding: 3px 6px; border: 1px solid var(--signal, #ffb347); background: rgba(11,13,15,.72); color: var(--signal, #ffb347); font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .14em; text-transform: uppercase; pointer-events: none; }   /* a beta map: always shown, opposite Selected */
       .fe-map-tag { position: absolute; left: 10px; top: 10px; z-index: 1; padding: 4px 6px; background: var(--signal, #ffb347); color: var(--ink, #0b0d0f); font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .14em; text-transform: uppercase; opacity: 0; transform: translateY(-3px); transition: opacity .18s ease, transform .18s ease; }
       .fe-map:hover:not(:disabled) { border-color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-map:hover:not(:disabled) img { transform: scale(1.045); filter: saturate(1) brightness(1); }
@@ -1152,11 +1156,11 @@
     /* Maps. The game builds one map per page load (see web/maps.js), so playing another reloads the page into it. Picking
        a map card only marks it; the reload comes with Find match (or with joining a room that plays another map). */
     const maps = window.__saltlineMaps || { list: [{ id: 'terminal', name: 'Saltline Terminal' }], id: 'terminal', ready: Promise.resolve('terminal'), name: () => 'Saltline Terminal', choose: () => false };
-    const mapId = () => maps.id, loadingText = () => ({ terminal: 'Loading the yard…', alpine: 'Loading the village…', maram: 'Loading the town…', area51: 'Loading the base…' }[mapId()] || 'Loading the arena…');   // a room link learns its map a moment after the page starts, so always ask
+    const mapId = () => maps.id, loadingText = () => ({ terminal: 'Loading the yard…', alpine: 'Loading the village…', alpinebeta: 'Loading the village…', maram: 'Loading the town…', area51: 'Loading the base…' }[mapId()] || 'Loading the arena…');   // a room link learns its map a moment after the page starts, so always ask
     const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     // reload into a map (and a path) without changing the one the player has chosen as theirs
     const visit = (id, path) => maps.choose(id, path, false) || (location.assign(path), true);
-    const MAP_INFO = { terminal: 'Container harbour at first light', colosseum: 'Sand floor of a ruined arena', alpine: 'War-torn village under the Alps', maram: 'Walled desert town under rocky hills', area51: 'Fenced motor pool in the open desert' };
+    const MAP_INFO = { terminal: 'Container harbour at first light', colosseum: 'Sand floor of a ruined arena', alpine: 'War-torn village under the Alps', alpinebeta: 'Beta: the village with more houses open', maram: 'Walled desert town under rocky hills', area51: 'Fenced motor pool in the open desert' };
     const MODE_LIST = [
       { id: 'tdm', name: 'Team deathmatch', blurb: 'Red against Blue. The team with the most kills in five minutes wins.' },
       { id: 'dm', name: 'Deathmatch', blurb: 'Everyone for themselves. Top of the board wins.' },
@@ -1212,11 +1216,13 @@
       if (onPick) { b.type = 'button'; b.addEventListener('click', () => { if (!busy) { onPick(id); paint(); } }); }
       b.innerHTML = '<img alt="" loading="lazy" decoding="async"><span class="fe-map-tag">Selected</span><span class="fe-map-t"><b></b><small></small></span>';
       b.querySelector('img').src = '/maps/cards/' + id + '.jpg';
-      b.querySelector('b').textContent = maps.name(id); b.querySelector('small').textContent = MAP_INFO[id] || '';
+      const m = maps.list.find(x => x.id === id), plain = m && m.replaces;    // a beta map: the name of the map it replaces, and a Beta tag
+      b.querySelector('b').textContent = maps.name(plain || id); b.querySelector('small').textContent = MAP_INFO[id] || '';
+      if (plain) b.insertAdjacentHTML('beforeend', '<span class="fe-map-beta">Beta</span>');
       return b;
     }
     function mapCards(host, get, set) {
-      if (!host.firstChild) for (const m of maps.list) host.appendChild(mapCard(m.id, set));
+      if (!host.firstChild) for (const m of maps.list) if ((maps.shown ? maps.shown(m) : !m.beta) || m.id === get()) host.appendChild(mapCard(m.id, set));    // beta mode lists a beta map instead of the one it replaces, and only beta mode lists it (maps.js); and always the one already chosen
       for (const b of host.children) b.setAttribute('aria-pressed', String(b.dataset.map === get()));
     }
 

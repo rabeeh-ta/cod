@@ -11,22 +11,40 @@
      the last map this player used
      terminal
 
-   For the rest of the page:  window.__saltlineMaps = { list, id, ready, name(id), choose(id, path, remember) }
+   Beta maps (Irfan, 14 Dec 2026): a map marked beta takes the place of the map it replaces, for a player in beta mode, and
+   only then (15 Dec: "when switched to beta mode, the old alpine will not be there, only the alpine map with the beta tag").
+   Beta mode is the Old | Beta switch of the test build (COD-tools, localStorage tpp.build, which wins wherever it is set),
+   else ?beta=1 (kept in localStorage until ?beta=0). In beta mode the menus list the beta map instead of the one it
+   replaces, and a pick of the replaced map (remembered, or ?map=) loads the beta one; out of it the beta map is not listed
+   and a remembered pick of it loads the map it replaces. A room plays its own map either way, and ?map=<beta id> always
+   loads the beta map, so room links and test links work for anyone. 'alpinebeta' is the Alpine village with more of it
+   open; its file is alpine.js, which registers both.
+
+   For the rest of the page:  window.__saltlineMaps = { list, id, ready, beta, name(id), choose(id, path, remember) }
    id is the best guess until ready resolves (a room link has to ask the server), and the final answer after.                                  */
 (() => {
   'use strict';
   const MAPS = (window.__SALTLINE_MAPS = window.__SALTLINE_MAPS || {});
-  const LAST = 'saltline.map', ONCE = 'saltline.map.once';
-  // every map there is, so the menus can list them before (and without) loading their scripts
-  const FILES = [['colosseum', 'Colosseum'], ['alpine', 'Alpine'], ['maram', 'Maram'], ['area51', 'Area 51']];
-  const list = [{ id: 'terminal', name: 'Saltline Terminal' }, ...FILES.map(([id, name]) => ({ id, name }))];
+  const LAST = 'saltline.map', ONCE = 'saltline.map.once', BETA = 'saltline.beta';
+  // every map there is, so the menus can list them before (and without) loading their scripts: [id, name, file (if not the id), the map a beta map replaces]
+  const FILES = [['colosseum', 'Colosseum'], ['alpine', 'Alpine'], ['alpinebeta', 'Alpine (beta)', 'alpine', 'alpine'], ['maram', 'Maram'], ['area51', 'Area 51']];
+  const list = [{ id: 'terminal', name: 'Saltline Terminal' }, ...FILES.map(([id, name, file, replaces]) => ({ id, name, file: file || id, beta: !!replaces, replaces: replaces || null }))];
   const valid = id => list.some(m => m.id === id);
   const read = (store, key) => { try { return store.getItem(key); } catch { return null; } };
   const write = (store, key, v) => { try { v == null ? store.removeItem(key) : store.setItem(key, v); } catch { /* private mode */ } };
 
   const qs = new URLSearchParams(location.search);
+  if (qs.get('beta') === '1') write(localStorage, BETA, '1'); else if (qs.get('beta') === '0') write(localStorage, BETA, null);
+  // the test build's Old | Beta switch (its boot.js reads the same ?beta=1 / ?old=1, maybe after this runs)
+  const TPP = 'tpp.build', tpp = /[?&]beta=1/.test(location.search) ? 'beta' : /[?&]old=1/.test(location.search) ? 'old' : read(localStorage, TPP);
+  const beta = tpp === 'beta' || tpp === 'old' ? tpp === 'beta' : read(localStorage, BETA) === '1';
+  const betaOf = mapId => list.find(m => m.replaces === mapId), plainOf = mapId => { const m = list.find(x => x.id === mapId); return m && m.replaces ? m.replaces : mapId; };
+  // the menus' list: in beta mode a beta map instead of the one it replaces; out of it, no beta maps
+  const shown = m => (beta ? !betaOf(m.id) : !m.beta);
   const once = read(sessionStorage, ONCE); write(sessionStorage, ONCE, null);
   let id = [qs.get('map'), once, read(localStorage, LAST)].find(valid) || 'terminal';
+  if (beta && betaOf(id)) id = betaOf(id).id;                                           // beta mode: Alpine is the beta Alpine
+  else if (!beta && id !== qs.get('map')) id = plainOf(id);                             // out of it: a remembered beta pick is the plain map
   if (qs.get('show')) id = 'terminal'; // the game's own asset showcases
 
   // a room link plays the room's map: ask while the renderer is still loading, and never wait long for the answer
@@ -38,7 +56,7 @@
   }
 
   const api = window.__saltlineMaps = {
-    list, id, ready: null,
+    list, id, ready: null, beta, shown,
     name: mapId => (list.find(m => m.id === mapId) || list[0]).name,
     // switch map: the page reloads into it, optionally at another path (a room link, /?play=dm). remember = false loads the map
     // for this visit only, e.g. to follow a friend into their room without changing the map you play by default
@@ -62,9 +80,9 @@
   const load = mapId => {
     if (mapId === 'terminal' || MAPS[mapId] || !valid(mapId)) return Promise.resolve();
     return loading[mapId] || (loading[mapId] = new Promise(done => {
-      const s = document.createElement('script'); s.src = '/maps/' + mapId + '.js';
-      s.onload = () => { if (!MAPS[mapId]) console.error('[maps] /maps/' + mapId + '.js loaded but did not register the map; building the harbour'); done(); };
-      s.onerror = () => { console.error('[maps] /maps/' + mapId + '.js did not load; building the harbour'); done(); };
+      const file = '/maps/' + list.find(m => m.id === mapId).file + '.js', s = document.createElement('script'); s.src = file;
+      s.onload = () => { if (!MAPS[mapId]) console.error('[maps] ' + file + ' loaded but did not register ' + mapId + '; building the harbour'); done(); };
+      s.onerror = () => { console.error('[maps] ' + file + ' did not load; building the harbour'); done(); };
       document.head.appendChild(s);
     }));
   };
