@@ -379,6 +379,12 @@ export function applyGunHooks(html) {
   swap(`        g.t -= dt;\n        if (g.t <= 0) burst(g);\n      }\n    }\n    function refillFrags()`,
     `        g.t -= dt;\n        if (g.t <= 0) burst(g);\n      }\n      }\n    }\n    function refillFrags()`, 'grenades in fixed steps, the end');
 
+  // 25. the Beta build (web/beta/, the home screen's Old | Beta switch, 16 Dec) adds a few keys of its own to the presence
+  //     (pn: lying down, 1). A Beta player only ever meets Beta players (the room's build), and their pages draw every
+  //     player as the new soldier from these keys and the game's own. An Old page has no __SALTLINE_WIRE and sends
+  //     exactly what it sent before.
+  swap(`vt: window.__SALTLINE_VAULT ? window.__SALTLINE_VAULT.wire() : null, c: myColor(),`, `vt: window.__SALTLINE_VAULT ? window.__SALTLINE_VAULT.wire() : null, ...(window.__SALTLINE_WIRE ? window.__SALTLINE_WIRE() : null), c: myColor(),`, 'the Beta build\'s keys in the presence');
+
   return html;
 }
 

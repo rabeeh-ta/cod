@@ -8,10 +8,10 @@
 //                     first screen and the HUD can show how many people are online and where.
 //
 // API
-//   POST /api/quick   {map?, mode?} -> 200 { code, map, mode }   quick play: an open public room near you, on that map,
+//   POST /api/quick   {map?, mode?, build?} -> 200 { code, map, mode, build }   quick play: an open public room near you, on that map,
 //                                                                 for that mode (Team deathmatch players meet only each other)
-//   POST /api/rooms   {map?, mode?} -> 201 { code, max, map, mode }  create a private room on that map
-//   GET  /api/rooms/:code        -> 200 { exists, players, max, map, mode }  check before joining (the page loads the room's map)
+//   POST /api/rooms   {map?, mode?, build?} -> 201 { code, max, map, mode, build }  create a private room on that map
+//   GET  /api/rooms/:code        -> 200 { exists, players, max, map, mode, build }  check before joining (the page loads the room's map)
 //                                   A room starts on the map it was made with; anyone in a private room can change it
 //                                   (the 'map' message below). No map, or one this server doesn't know, means the harbour ("terminal"). mode is 'dm' (Deathmatch) or 'tdm' (Team
 //                                   deathmatch): the mode a room opens on; players in a room can still pick either.
@@ -77,6 +77,7 @@ const FLOOD_SECONDS = 5;
 const FLOOD_BURST = 240;
 const MAP_GAP_MS = 2000; // a private room's map changes at most this often (every change reloads every page in it)
 const MAPS = ["terminal", "colosseum", "alpine", "maram", "area51", "alpinebeta"]; // the first is the game's own harbour; the others are the files in web/maps/
+const BUILDS = ["old", "beta"]; // the home screen's Old | Beta switch (16 Dec): a Beta player only ever meets Beta players, an Old one Old ones; the first is the default
 const MODES = ["dm", "tdm"]; // Deathmatch and Team deathmatch; the first is the default
 const DROP_GUNS = ["rifle", "shotgun", "sniper", "knife"];
 const DROP_TTL_MS = 60 * 1000; // a gun on the ground lasts a minute
@@ -189,7 +190,7 @@ async function smallBody(request) {
 async function choiceOf(request) {
   let body = null;
   try { body = JSON.parse(await smallBody(request)); } catch { /* no body (an older page, a plain POST) or not JSON: the defaults */ }
-  return { map: MAPS.includes(body && body.map) ? body.map : MAPS[0], mode: MODES.includes(body && body.mode) ? body.mode : MODES[0] };
+  return { map: MAPS.includes(body && body.map) ? body.map : MAPS[0], mode: MODES.includes(body && body.mode) ? body.mode : MODES[0], build: BUILDS.includes(body && body.build) ? body.build : BUILDS[0] };
 }
 
 function newCode() {
@@ -248,18 +249,18 @@ export default {
     if (path === "/api/quick") {
       if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
       const region = String(request.cf?.continent || "XX").replace(/[^A-Z]/g, "") || "XX";
-      const { map, mode } = await choiceOf(request);
-      // players only meet others on the same map and in the same mode
-      const mm = "mm-" + region + (map === MAPS[0] ? "" : "-" + map) + (mode === MODES[0] ? "" : "-" + mode);
-      const code = await env.MATCH.getByName(mm).assign(mm, map, mode);
-      return code ? json({ code, map, mode }) : json({ error: "busy" }, 503);
+      const { map, mode, build } = await choiceOf(request);
+      // players only meet others on the same map, in the same mode and on the same build
+      const mm = "mm-" + region + (map === MAPS[0] ? "" : "-" + map) + (mode === MODES[0] ? "" : "-" + mode) + (build === BUILDS[0] ? "" : "-" + build);
+      const code = await env.MATCH.getByName(mm).assign(mm, map, mode, build);
+      return code ? json({ code, map, mode, build }) : json({ error: "busy" }, 503);
     }
 
     if (path === "/api/rooms") {
       if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-      const { map, mode } = await choiceOf(request);
-      const code = await createRoom(env, { map, mode });
-      return code ? json({ code, max: MAX_PLAYERS, map, mode }, 201) : json({ error: "busy" }, 503);
+      const { map, mode, build } = await choiceOf(request);
+      const code = await createRoom(env, { map, mode, build });
+      return code ? json({ code, max: MAX_PLAYERS, map, mode, build }, 201) : json({ error: "busy" }, 503);
     }
 
     if (path === "/api/online") {
@@ -287,7 +288,7 @@ export default {
     const m = path.match(/^\/api\/rooms\/([A-Za-z0-9]{6})(\/ws)?$/);
     if (m) {
       const code = m[1].toUpperCase();
-      if (!CODE_RE.test(code)) return json({ exists: false, players: 0, max: MAX_PLAYERS, map: MAPS[0], mode: MODES[0] }, 404);
+      if (!CODE_RE.test(code)) return json({ exists: false, players: 0, max: MAX_PLAYERS, map: MAPS[0], mode: MODES[0], build: BUILDS[0] }, 404);
       const room = env.ROOMS.getByName(code);
       if (m[2]) {
         if (request.headers.get("Upgrade") !== "websocket") return json({ error: "expected_websocket" }, 426);
@@ -352,7 +353,8 @@ export class Room extends DurableObject {
     const now = Date.now();
     const map = MAPS.includes(opts.map) && opts.map !== MAPS[0] ? opts.map : null; // the harbour is the default and is not stored
     const mode = MODES.includes(opts.mode) && opts.mode !== MODES[0] ? opts.mode : null; // so is Deathmatch
-    await this.ctx.storage.put({ code, createdAt: now, emptySince: now, ...(opts.mm ? { mm: opts.mm } : {}), ...(map ? { map } : {}), ...(mode ? { mode } : {}) });
+    const build = BUILDS.includes(opts.build) && opts.build !== BUILDS[0] ? opts.build : null; // and the Old build
+    await this.ctx.storage.put({ code, createdAt: now, emptySince: now, ...(opts.mm ? { mm: opts.mm } : {}), ...(map ? { map } : {}), ...(mode ? { mode } : {}), ...(build ? { build } : {}) });
     await this.ctx.storage.setAlarm(now + EMPTY_TTL_MS);
     return true;
   }
@@ -361,7 +363,8 @@ export class Room extends DurableObject {
     const exists = !!(await this.ctx.storage.get("code"));
     const map = (exists && (await this.ctx.storage.get("map"))) || MAPS[0];
     const mode = (exists && (await this.ctx.storage.get("mode"))) || MODES[0];
-    return { exists, players: exists ? this.sockets().length : 0, max: MAX_PLAYERS, map, mode };
+    const build = (exists && (await this.ctx.storage.get("build"))) || BUILDS[0];
+    return { exists, players: exists ? this.sockets().length : 0, max: MAX_PLAYERS, map, mode, build };
   }
 
   async fetch(request) {
@@ -591,7 +594,7 @@ export class Matchmaker extends DurableObject {
   }
   async save() { await this.ctx.storage.put("rooms", this.map); }
 
-  async assign(name, map, mode) {
+  async assign(name, map, mode, build) {
     const rooms = await this.rooms();
     for (let turn = 0; turn < 20; turn++) { // one room is made per turn: more turns than a crowd asking at once needs
       const now = Date.now();
@@ -610,7 +613,7 @@ export class Matchmaker extends DurableObject {
       // the next request, so players who ask in the same moment wait for the one room being made (each used to open
       // a room of their own and sit alone in it), then take their places in it on the next turn of this loop
       if (!this.making) {
-        this.making = createRoom(this.env, { mm: name, map, mode })
+        this.making = createRoom(this.env, { mm: name, map, mode, build })
           .then((code) => { if (code) rooms[code] = { n: 0, p: [] }; return code; }, () => null)
           .finally(() => { this.making = null; });
       }

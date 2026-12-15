@@ -27,6 +27,8 @@
   ]) { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); document.head.appendChild(e); }
 
   for (const src of ['/touch.js', '/fullmap.js', '/fragpath.js', '/bag.js', '/news.js', '/hudstats.js', '/streak.js']) { const s = document.createElement('script'); s.src = src; s.async = true; document.head.appendChild(s); }
+  // the Old | Beta switch on the home screen; only in Beta does it load the new soldier (web/beta/, his call, 16 Dec)
+  { const s = document.createElement('script'); s.src = '/beta/boot.js'; s.async = true; document.head.appendChild(s); }
   // a test tool, not a feature: the flying camera (web/fly.js) only on a page opened with ?fly=1, until ?fly=0
   try { const f = new URLSearchParams(location.search).get('fly'); if (f === '1') localStorage.setItem('saltline.fly', '1'); else if (f === '0') localStorage.removeItem('saltline.fly');
     if (localStorage.getItem('saltline.fly') === '1') { const s = document.createElement('script'); s.src = '/fly.js'; s.async = true; document.head.appendChild(s); } } catch {}
@@ -1438,7 +1440,7 @@
       if (session.kind) { visit(mapId(), '/?play=' + mode); return; } // the game connects once per page; start over, on the same map
       setBusy(true); status('Finding a match…', 'busy');
       try {
-        const r = await post('/api/quick', { map: mapId(), mode });
+        const r = await post('/api/quick', { map: mapId(), mode, build: maps.build || 'old' });
         if (!r.ok) throw new Error(String(r.status));
         const { code } = await r.json();
         startRoom(code, 'public'); session.mode = mode;
@@ -1470,7 +1472,7 @@
       if (busy) return;
       setBusy(true); status('Creating a room…', 'busy');
       try {
-        const r = await post('/api/rooms', { map: pick.newMap, mode: pick.newMode });
+        const r = await post('/api/rooms', { map: pick.newMap, mode: pick.newMode, build: maps.build || 'old' });
         if (!r.ok) throw new Error(String(r.status));
         const { code, map, mode } = await r.json();
         if (map && map !== mapId() && maps.list.some(m => m.id === map)) { status('Loading ' + maps.name(map) + '…', 'busy'); visit(map, '/r/' + code); return; } // the room plays another map: load it, then come in
@@ -1490,6 +1492,7 @@
         const info = await (await fetch('/api/rooms/' + code)).json();
         if (!info.exists) status(`No room ${code}. It may have expired.`, 'err');
         else if (info.players >= info.max) status(`Room ${code} is full (${info.max} players).`, 'err');
+        else if (maps.switchBuild && (info.build || 'old') !== (maps.build || 'old')) { status(info.build === 'beta' ? 'Room ' + code + ' plays Beta: switching to Beta…' : 'Room ' + code + ' plays Old: switching to Old…', 'busy'); maps.switchBuild(info.build || 'old', '/r/' + code); return; } // the room plays the other build: switch to it, then join
         else if (info.map && info.map !== mapId() && maps.list.some(m => m.id === info.map)) { status('Loading ' + maps.name(info.map) + '…', 'busy'); visit(info.map, '/r/' + code); return; } // the room plays another map: load it, then join
         else { status(''); setBusy(false); enterPrivate(code, info); return; }
       } catch { status('Could not reach the server. Check your connection and try again.', 'err'); }
@@ -1728,6 +1731,7 @@
         }
         // maps.js already asked this room for its map before the game started; if that answer came too late, load the right map now
         Promise.all([fetch('/api/rooms/' + code).then(r => r.json()), maps.ready]).then(([info, now]) => {
+          if (info && info.exists && maps.switchBuild && (info.build || 'old') !== (maps.build || 'old')) { maps.switchBuild(info.build || 'old', '/r/' + code); return; }   // the other build's room
           if (info && info.exists && info.map && info.map !== now && maps.list.some(m => m.id === info.map)) { visit(info.map, '/r/' + code); return; }
           if (info && info.mode && !roomModeSet) { pick.roomMode = info.mode === 'dm' ? 'dm' : 'tdm'; paint(); }
         }).catch(() => {});

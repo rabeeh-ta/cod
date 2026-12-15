@@ -13,14 +13,14 @@
 
    Beta maps (Irfan, 14 Dec 2026): a map marked beta takes the place of the map it replaces, for a player in beta mode, and
    only then (15 Dec: "when switched to beta mode, the old alpine will not be there, only the alpine map with the beta tag").
-   Beta mode is the Old | Beta switch of the test build (COD-tools, localStorage tpp.build, which wins wherever it is set),
+   Beta mode is the home screen's Old | Beta switch (web/beta/boot.js, localStorage tpp.build, which wins wherever it is set),
    else ?beta=1 (kept in localStorage until ?beta=0). In beta mode the menus list the beta map instead of the one it
    replaces, and a pick of the replaced map (remembered, or ?map=) loads the beta one; out of it the beta map is not listed
    and a remembered pick of it loads the map it replaces. A room plays its own map either way, and ?map=<beta id> always
    loads the beta map, so room links and test links work for anyone. 'alpinebeta' is the Alpine village with more of it
    open; its file is alpine.js, which registers both.
 
-   For the rest of the page:  window.__saltlineMaps = { list, id, ready, beta, name(id), choose(id, path, remember) }
+   For the rest of the page:  window.__saltlineMaps = { list, id, ready, beta, build, switchBuild(build, path), name(id), choose(id, path, remember) }
    id is the best guess until ready resolves (a room link has to ask the server), and the final answer after.                                  */
 (() => {
   'use strict';
@@ -34,10 +34,14 @@
   const write = (store, key, v) => { try { v == null ? store.removeItem(key) : store.setItem(key, v); } catch { /* private mode */ } };
 
   const qs = new URLSearchParams(location.search);
-  if (qs.get('beta') === '1') write(localStorage, BETA, '1'); else if (qs.get('beta') === '0') write(localStorage, BETA, null);
-  // the test build's Old | Beta switch (its boot.js reads the same ?beta=1 / ?old=1, maybe after this runs)
-  const TPP = 'tpp.build', tpp = /[?&]beta=1/.test(location.search) ? 'beta' : /[?&]old=1/.test(location.search) ? 'old' : read(localStorage, TPP);
-  const beta = tpp === 'beta' || tpp === 'old' ? tpp === 'beta' : read(localStorage, BETA) === '1';
+  // the home screen's Old | Beta switch (web/beta/boot.js) is the one place the build is kept: localStorage tpp.build. ?beta=1
+  // or ?old=1 (and ?beta=0) choose it from a link; an older saltline.beta (?beta=1 before 16 Dec) is moved into it once
+  const TPP = 'tpp.build';
+  if (/[?&]beta=1/.test(location.search)) write(localStorage, TPP, 'beta');
+  else if (/[?&](old=1|beta=0)/.test(location.search)) write(localStorage, TPP, 'old');
+  else if (!read(localStorage, TPP) && read(localStorage, BETA) === '1') write(localStorage, TPP, 'beta');
+  write(localStorage, BETA, null);
+  const beta = /[?&]beta=1/.test(location.search) || (!/[?&](old=1|beta=0)/.test(location.search) && read(localStorage, TPP) === 'beta');
   const betaOf = mapId => list.find(m => m.replaces === mapId), plainOf = mapId => { const m = list.find(x => x.id === mapId); return m && m.replaces ? m.replaces : mapId; };
   // the menus' list: in beta mode a beta map instead of the one it replaces; out of it, no beta maps
   const shown = m => (beta ? !betaOf(m.id) : !m.beta);
@@ -51,12 +55,22 @@
   let decided = Promise.resolve(id);
   const room = location.pathname.match(/^\/r\/([A-Za-z0-9]{6})\/?$/);
   if (room && !valid(qs.get('map')) && !valid(once)) {
-    const ask = fetch('/api/rooms/' + room[1].toUpperCase()).then(r => r.json()).then(info => (info && info.exists && valid(info.map) ? info.map : id));
+    const ask = fetch('/api/rooms/' + room[1].toUpperCase()).then(r => r.json()).then(info => {
+      if (info && info.exists && (info.build || 'old') !== (beta ? 'beta' : 'old')) { switchBuild(info.build || 'old', location.pathname); return new Promise(() => {}); }   // the room plays the other build: this page reloads in it
+      return info && info.exists && valid(info.map) ? info.map : id;
+    });
     decided = Promise.race([ask, new Promise(done => setTimeout(() => done(id), 2500))]).catch(() => id);
   }
 
+  // A Beta player only ever plays with Beta players (his call, 16 Dec): a room made in the other build switches this page to it
+  // (the switch is remembered, as choosing it on the home screen is) and boot.js says so once the page is up.
+  function switchBuild(b, path) {
+    write(localStorage, TPP, b === 'beta' ? 'beta' : 'old');
+    write(sessionStorage, 'tpp.switched', b === 'beta' ? 'beta' : 'old');
+    location.replace((path || '/') + (b === 'beta' ? '?beta=1' : '?old=1'));   // (the build in the address too: a page that cannot keep it still loads in it, and does not reload again)
+  }
   const api = window.__saltlineMaps = {
-    list, id, ready: null, beta, shown,
+    list, id, ready: null, beta, shown, build: beta ? 'beta' : 'old', switchBuild,
     name: mapId => (list.find(m => m.id === mapId) || list[0]).name,
     // switch map: the page reloads into it, optionally at another path (a room link, /?play=dm). remember = false loads the map
     // for this visit only, e.g. to follow a friend into their room without changing the map you play by default
