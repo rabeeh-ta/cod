@@ -32,6 +32,12 @@
 //    those of its own round (a list without rounds, from an older page, is not taken at all), the board counts only
 //    those, the lobby line gives the round the counts belong to, and the new round's state goes out before the lobby
 //    line does.
+// 7. Team deathmatch: which side of the map each team starts from is drawn for every round. Red always had the west half
+//    (spawns west of x = -6) and Blue the east (east of x = 13). Now every page in the room flips the same coin for each
+//    round, from the room's code and the round's number, so they agree with nothing new sent and a player who joins in
+//    the middle of a round gets the same sides; a team can keep its side two rounds or more in a row (Irfan, 15 Dec 2026).
+//    The game's own hash() keeps its last bits in step with the round's number (they would alternate), so it is mixed
+//    first.
 //
 //   import { applyScoreHooks } from './score-hooks.mjs'   (scripts/import.mjs runs it on every import)
 //   node scripts/score-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
@@ -199,6 +205,22 @@ export function applyScoreHooks(html) {
   // at the turn of the round the new state (zero counts, an empty list) goes out before the lobby line with the new round
   swap(`      try { G.audio.play('objective', { gain: .8 }); } catch { /* fine */ }\n      mp.dirty = true; hudText(); lobbyPresence();\n`,
     `      try { G.audio.play('objective', { gain: .8 }); } catch { /* fine */ }\n      mp.dirty = false; mp.sendT = SEND_DT; send(); hudText(); lobbyPresence();\n`, 'the new round goes out first');
+
+  /* ---------------------------------------------------------------- team sides drawn every round */
+
+  swap(`if (mp.mode === 'tdm') { const side = list.filter(s => mp.team === 0 ? s.x < -6 : s.x > 13); if (side.length) list = side; }`,
+    `if (mp.mode === 'tdm') { const side = list.filter(s => (mp.team === 0) !== teamsSwapped() ? s.x < -6 : s.x > 13); if (side.length) list = side; }`,
+    'team sides: the spawn picker');
+  swap(`    function pickSpawn() {`,
+    `    // Team deathmatch: the round's coin (the same on every page of the room): Red takes the east half and Blue the west
+    function teamsSwapped() {
+      let h = hash(((net.room && net.room.code) || '') + ':' + mp.round) >>> 0;
+      h = Math.imul(h ^ (h >>> 16), 0x7feb352d) >>> 0; h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0; h = (h ^ (h >>> 16)) >>> 0;
+      return (h & 1) === 1;
+    }
+    window.__SALTLINE_SIDES = () => ({ round: mp.round, swapped: teamsSwapped(), red: teamsSwapped() ? 'east' : 'west', blue: teamsSwapped() ? 'west' : 'east' });   // (for the checks)
+    function pickSpawn() {`,
+    'team sides: the coin');
 
   /* ---------------------------------------------------------------- Ctrl+R */
 
