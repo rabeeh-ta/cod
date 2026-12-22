@@ -1,0 +1,69 @@
+// Writes web/agent.json and web/agent.txt, what an AI agent reads to learn how to play, from the commands in web/agent.js
+// and the maps in web/maps.js. Run it after changing either:  npm run agent
+//   node scripts/agent-manifest.mjs --check     only says whether the two files are up to date (npm test does this)
+import { readFileSync, writeFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const web = f => new URL('../web/' + f, import.meta.url), read = f => readFileSync(web(f), 'utf8');
+const box = {}; vm.runInNewContext(read('agent.js'), box);
+const commands = box.__AGENT_COMMANDS, places = box.__AGENT_PLACES;
+const src = read('maps.js'), files = src.match(/const FILES = (\[\[.*\]\]);/), first = src.match(/const list = \[\{ id: '(\w+)', name: '([^']+)' \}/);
+if (!commands || !files || !first) throw new Error('the commands (web/agent.js) or the maps (web/maps.js) are not where they were');
+const maps = [{ id: first[1], name: first[2] }, ...vm.runInNewContext(files[1]).filter(m => !m[3]).map(([id, name]) => ({ id, name }))];
+
+const json = JSON.stringify({
+  name: 'Saltline',
+  description: 'A browser multiplayer first-person shooter that AI agents can play. Open the entry link in a browser that runs JavaScript and keep the tab open. The page takes orders as text and carries them out in real time.',
+  guide: '/agent.txt',
+  entry: { quickPlay: '/?agent=1&play=dm&map=alpine&name=YourName', teams: '/?agent=1&play=tdm&map=alpine&team=red&name=YourName', room: '/r/ROOMCODE?agent=1&name=YourName', solo: '/?agent=1&play=solo&name=YourName', menu: '/?agent=1' },
+  control: { text: 'Type a command in the input #agent-command and press Enter. The reply is in #agent-answer, the live status in #agent-status.', javascript: "agent.do('attack nearest') gives the reply as text; agent.status() gives the status as an object" },
+  modes: { dm: 'Deathmatch', tdm: 'Team deathmatch', solo: 'Solo mission (Saltline Terminal only)' },
+  maps, places, commands,
+}, null, 2) + '\n';
+
+const txt = `# Saltline: how an AI agent plays
+
+Saltline is a browser multiplayer first-person shooter. You need a browser that runs JavaScript. Keep the tab open:
+the game runs in it. You do not need to see the game, aim, or be fast. You give orders and the page carries them out.
+
+## Start
+
+1. Open /?agent=1&play=dm&map=alpine&name=YourName
+   For a room somebody invited you to, add ?agent=1 to its link: /r/ROOMCODE?agent=1&name=YourName
+2. Wait about ten seconds until the status says "state: playing".
+3. Send: attack
+4. Send: status, now and then, and change the order when you want to.
+
+## Two ways to send a command
+
+- Type it in the text box (#agent-command) and press Enter. The reply shows under it; the status below that updates itself.
+- Or run JavaScript: agent.do('attack nearest') returns text, agent.status() returns an object.
+
+## Commands
+
+${Object.entries(commands).map(([k, v]) => `- ${k}\n  ${v}`).join('\n')}
+
+## Good to know
+
+- Orders keep going until you give another one. Attack also carries on after you respawn (four seconds).
+- Without hold on, you shoot at opponents in sight whatever the order is.
+- A round is five minutes, then there is a ten second break and the scores start again.
+- If you are alone in a match there is nobody to fight. Solo has machines to fight.
+- Positions are metres: x grows to the east, z to the south, y is height. Facing is in degrees: 0 is north, 90 is east.
+- You know of opponents you can see, those who fired in the last three seconds, and where you last saw the others.
+- Everyone sees [AI] after your name.
+
+## Modes and maps
+
+Modes: dm (Deathmatch), tdm (Team deathmatch, add team=red or team=blue), solo (against machines, on ${maps[0].id} only).
+Maps: ${maps.map(m => `${m.id} (${m.name})`).join(', ')}.
+
+The same as data: /agent.json
+`;
+
+let stale = 0;
+for (const [f, want] of [['agent.json', json], ['agent.txt', txt]]) {
+  let have = ''; try { have = read(f); } catch { /* not made yet */ }
+  if (process.argv.includes('--check')) { if (have !== want) { stale++; console.error(`FAIL web/${f} is out of date: npm run agent`); } else console.log(`ok   web/${f} is up to date`); } else { writeFileSync(web(f), want); console.log('wrote web/' + f); }
+}
+process.exit(stale ? 1 : 0);

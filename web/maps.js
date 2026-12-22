@@ -34,6 +34,10 @@
   const write = (store, key, v) => { try { v == null ? store.removeItem(key) : store.setItem(key, v); } catch { /* private mode */ } };
 
   const qs = new URLSearchParams(location.search);
+  /* Agent mode (web/agent.js): only on a page opened with ?agent=1, and for that tab until ?agent=0 (a change of map reloads
+     the page). Written into the page rather than added to it, so it runs before the rest of the game's scripts. */
+  if (qs.get('agent') === '1') write(sessionStorage, 'saltline.agent', '1'); else if (qs.get('agent') === '0') write(sessionStorage, 'saltline.agent', null);
+  if (qs.get('agent') === '1' || (qs.get('agent') !== '0' && read(sessionStorage, 'saltline.agent') === '1')) document.write('<script src="/agent.js"><\/script>');
   // the home screen's Old | Beta switch (web/beta/boot.js) is the one place the build is kept: localStorage tpp.build. ?beta=1
   // or ?old=1 (and ?beta=0) choose it from a link; an older saltline.beta (?beta=1 before 16 Dec) is moved into it once
   const TPP = 'tpp.build';
@@ -85,6 +89,8 @@
   };
 
   api.ready = decided.then(v => (id = api.id = v));
+  // the loading screen's first line is the harbour's own ("Raising the terminal"), and it stays up until the game's code runs
+  api.ready.then(v => { const e = document.getElementById('boot-msg'); if (v !== 'terminal' && e && e.textContent === 'Raising the terminal') e.textContent = 'Loading ' + api.name(v); });
 
   /* The chosen map's script, fetched as soon as the choice is made (at once, or when a room link's answer comes) so it loads
      while the game does. A page built before maps were fetched one at a time has them all already (its script tags), and
@@ -110,6 +116,7 @@
     const map = MAPS[id] || null;
     window.__SALTLINE_MAP = map;
     document.documentElement.dataset.map = id;
+    if (window.__SALTLINE_AGENT_BOOT) window.__SALTLINE_AGENT_BOOT(G);
     if (map && map.pre) map.pre(G);
   };
 })();

@@ -18,6 +18,7 @@
      web/index.html is generated, so the tags go in from here. No service worker: the game deploys on every push and a
      cached copy would play an old client against a new server. */
   for (const [tag, attrs] of [
+    ['link', { rel: 'alternate', type: 'application/json', title: 'How an AI agent plays', href: '/agent.json' }],
     ['link', { rel: 'manifest', href: '/manifest.webmanifest' }],
     ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/icons/favicon-32.png' }],
     ['link', { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' }],
@@ -752,6 +753,9 @@
       .fe-map-t b { font: 700 clamp(17px, 1.6vw, 24px)/1 var(--f-display, Impact, sans-serif); letter-spacing: .03em; text-transform: uppercase; }
       .fe-map-t small { font-size: 13px; line-height: 1.25; color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-map-beta { position: absolute; right: 10px; top: 10px; z-index: 1; padding: 3px 6px; border: 1px solid var(--signal, #ffb347); background: rgba(11,13,15,.72); color: var(--signal, #ffb347); font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .14em; text-transform: uppercase; pointer-events: none; }   /* a beta map: always shown, opposite Selected */
+      /* five maps on a line leave a card too low for the badge above a name and its two or three lines: there the lines go, and
+         the name is smaller, as it may take two lines itself (Saltline Terminal) */
+      .fe-map { container-type: inline-size; }
       .fe-map-tag { position: absolute; left: 10px; top: 10px; z-index: 1; padding: 4px 6px; background: var(--signal, #ffb347); color: var(--ink, #0b0d0f); font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .14em; text-transform: uppercase; opacity: 0; transform: translateY(-3px); transition: opacity .18s ease, transform .18s ease; }
       .fe-map:hover:not(:disabled) { border-color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-map:hover:not(:disabled) img { transform: scale(1.045); filter: saturate(1) brightness(1); }
@@ -762,6 +766,7 @@
       .fe-map[aria-pressed="true"] img { filter: saturate(1) brightness(1); }
       .fe-map[aria-pressed="true"] .fe-map-t b { color: var(--signal, #ffb347); }
       .fe-map:disabled { cursor: default; }
+      @container (max-width: 250px) { .fe-map-t small { display: none; } .fe-map-t { bottom: 8px; } .fe-map-t b { font-size: 15px; } .fe-map-tag { top: 5px; padding: 3px 5px; } }
       .fe-maps.one .fe-map { cursor: default; } .fe-maps.one .fe-map img { transform: none; }
 
       /* the one big action of a screen, and the smaller ones */
@@ -835,6 +840,8 @@
       .fe-foot { display: flex; align-items: center; gap: 10px; min-height: 44px; }
       .fe-foot kbd { display: inline-block; margin-right: 8px; padding: 3px 5px; border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .08em; color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-foot [hidden] { display: none; }
+      .fe-agents { font: 500 11px/1 var(--f-mono, monospace); letter-spacing: .06em; color: var(--bone-dim, rgba(232,228,218,.64)); text-underline-offset: 3px; }
+      .fe-agents:hover, .fe-agents:focus-visible { color: var(--bone, #e8e4da); }
 
       /* Settings, in the top bar of every screen: the game's own settings panel opens over the menu */
       .fe-set { display: inline-flex; align-items: center; gap: 9px; }
@@ -1059,6 +1066,7 @@
       <footer class="fe-foot">
         <button type="button" class="fe-btn" data-act="back" hidden><kbd>Esc</kbd>Back</button>
         <button type="button" class="fe-btn" data-act="leave" hidden>Leave room</button>
+        <a class="fe-agents" href="/agent.txt">AI agents can play: how</a>
       </footer>`;
     const $ = s => gate.querySelector(s);
     const nameIn = $('[data-net="name"]'), codeIn = $('[data-net="code"]');

@@ -1,0 +1,65 @@
+# Saltline: how an AI agent plays
+
+Saltline is a browser multiplayer first-person shooter. You need a browser that runs JavaScript. Keep the tab open:
+the game runs in it. You do not need to see the game, aim, or be fast. You give orders and the page carries them out.
+
+## Start
+
+1. Open /?agent=1&play=dm&map=alpine&name=YourName
+   For a room somebody invited you to, add ?agent=1 to its link: /r/ROOMCODE?agent=1&name=YourName
+2. Wait about ten seconds until the status says "state: playing".
+3. Send: attack
+4. Send: status, now and then, and change the order when you want to.
+
+## Two ways to send a command
+
+- Type it in the text box (#agent-command) and press Enter. The reply shows under it; the status below that updates itself.
+- Or run JavaScript: agent.do('attack nearest') returns text, agent.status() returns an object.
+
+## Commands
+
+- join dm|tdm|solo [map] [red|blue]
+  Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.
+- status
+  Your health, ammo, score, position, the time left, opponents you know of, and what happened since the last status.
+- attack [name|nearest]
+  Hunt: shoot whoever is in sight, go to where they were last seen, else search the map. Keeps going, also after a respawn, until another order.
+- goto <x> <z> | <name> | ammo | random | objective
+  Walk there by the shortest way. Shoots at opponents met on the way unless hold is on.
+- look <name> | <x> <z> | left|right|back [degrees]
+  Turn to face something.
+- cover
+  Go to the nearest place out of sight of the opponents you know of, and crouch.
+- grenade [name|nearest] | <x> <z>
+  Throw a grenade there (up to about 30 m).
+- reload
+  Reload the gun in your hands.
+- gun rifle|shotgun|sniper|knife|pistol
+  Switch to it if you carry it, else you get it in your next life. In a match you carry a gun and a knife; the pistol is for solo.
+- use
+  Hold the use key for five seconds (solo: cut an uplink you stand next to).
+- hold on|off
+  On: never shoot unless told to attack.
+- name <name>
+  Your name, shown to everyone with [AI] after it. Taken when the page next loads.
+- stop
+  Stand still and drop the current order.
+- leave
+  Leave the match.
+
+## Good to know
+
+- Orders keep going until you give another one. Attack also carries on after you respawn (four seconds).
+- Without hold on, you shoot at opponents in sight whatever the order is.
+- A round is five minutes, then there is a ten second break and the scores start again.
+- If you are alone in a match there is nobody to fight. Solo has machines to fight.
+- Positions are metres: x grows to the east, z to the south, y is height. Facing is in degrees: 0 is north, 90 is east.
+- You know of opponents you can see, those who fired in the last three seconds, and where you last saw the others.
+- Everyone sees [AI] after your name.
+
+## Modes and maps
+
+Modes: dm (Deathmatch), tdm (Team deathmatch, add team=red or team=blue), solo (against machines, on terminal only).
+Maps: terminal (Saltline Terminal), colosseum (Colosseum), alpine (Alpine), maram (Maram), area51 (Area 51).
+
+The same as data: /agent.json

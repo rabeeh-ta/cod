@@ -6,7 +6,8 @@
     "import": "node scripts/import.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node scripts/smoke.mjs"
+    "agent": "node scripts/agent-manifest.mjs",
+    "test": "node scripts/agent-manifest.mjs --check && node scripts/smoke.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.160.1"
