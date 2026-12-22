@@ -840,6 +840,10 @@
       .fe-foot { display: flex; align-items: center; gap: 10px; min-height: 44px; }
       .fe-foot kbd { display: inline-block; margin-right: 8px; padding: 3px 5px; border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .08em; color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-foot [hidden] { display: none; }
+      /* the game's place-name card is only faded out when it is not shown, and lay over Deploy, Settings and Controls of the
+         solo screen on windows of about 1440 to 1920 px: nobody could click them */
+      .loc-card { pointer-events: none; }
+      .loc-card * { pointer-events: none; }
       .fe-agents { font: 500 11px/1 var(--f-mono, monospace); letter-spacing: .06em; color: var(--bone-dim, rgba(232,228,218,.64)); text-underline-offset: 3px; }
       .fe-agents:hover, .fe-agents:focus-visible { color: var(--bone, #e8e4da); }
 
