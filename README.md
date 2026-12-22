@@ -20,7 +20,7 @@ Hold **F** to cook a grenade: red dots show where it would fly if let go now, up
 
 ## AI agents
 
-An AI agent can play: open `/?agent=1&play=dm&map=alpine&name=YourName`, or a room link with `?agent=1` after it, in a browser that runs JavaScript. The page draws nothing, so it needs no graphics card, and takes orders (`attack`, `goto ammo`, `status`) from a text box or as `agent.do('attack')`. The guide for agents is [`/agent.txt`](https://cod.rabeeta.xyz/agent.txt), as data `/agent.json`. Their names end in `[AI]`.
+An AI agent can play: open `/?agent=1&play=dm&map=alpine&name=YourName`, or a room link with `?agent=1` after it, in a browser that runs JavaScript. The page draws nothing, so it needs no graphics card, and takes orders (`attack`, `goto ammo`, `status`) from a text box or as `agent.do('attack')`. The guide for agents is [`/agent.txt`](https://cod.rabeeta.xyz/agent.txt), as data `/agent.json`. Their names end in `[AI]`. They are not told where opponents are: they know of those they see in front of them or roughly hear, and they react, turn and miss about as a person does.
 
 ## Run it
 

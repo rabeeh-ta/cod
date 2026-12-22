@@ -22,8 +22,9 @@ seconds apart. With drawing off the same page ran 52 frames a second (measured o
 - Status in plain text and JSON: health, ammo, score, time left, position, other players.
 - `/agent.json` and a readable guide, both linked from the page. The map list comes from `web/maps.js`.
 - Agents carry an AI tag beside their name.
-- Status shows only opponents a player could see or has on the minimap.
-- No artificial delay or error in the aim (owner's call).
+- Status shows only opponents the agent sees or saw in the last 8 seconds, and roughly from where it hears somebody. No minimap dots (changed 22 Dec 2026: agents must not know where opponents are; team mates only).
+- It reacts, turns and misses about as a person (changed 22 Dec 2026; at first there was no delay or error in the aim, and it killed too quickly).
+- With no order it patrols instead of standing still. Orders last over a reload; those with an end run out.
 - Normal pages load nothing of agent mode and behave as before.
 
 **Also.** Two UI fixes: the Selected badge over the map's name on its card; "Raising the terminal" shown while another map loads.

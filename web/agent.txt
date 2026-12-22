@@ -8,7 +8,7 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 1. Open /?agent=1&play=dm&map=alpine&name=YourName
    For a room somebody invited you to, add ?agent=1 to its link: /r/ROOMCODE?agent=1&name=YourName
 2. Wait about ten seconds until the status says "state: playing".
-3. Send: attack
+3. You are playing: with no order you patrol the map and fight who you meet. Send: attack, to hunt.
 4. Send: status, now and then, and change the order when you want to.
 
 ## Two ways to send a command
@@ -21,15 +21,15 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 - join dm|tdm|solo [map] [red|blue]
   Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.
 - status
-  Your health, ammo, score, position, the time left, opponents you know of, and what happened since the last status.
+  Your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status.
 - attack [name|nearest]
-  Hunt: shoot whoever is in sight, go to where they were last seen, else search the map. Keeps going, also after a respawn, until another order.
+  Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.
 - goto <x> <z> | <name> | ammo | random | objective
-  Walk there by the shortest way. Shoots at opponents met on the way unless hold is on.
+  Walk there by the shortest way, for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.
 - look <name> | <x> <z> | left|right|back [degrees]
-  Turn to face something.
+  Turn to face something. You only see what is in front of you.
 - cover
-  Go to the nearest place out of sight of the opponents you know of, and crouch.
+  Go to the nearest place out of sight of the opponents you know of, and crouch there for 15 seconds.
 - grenade [name|nearest] | <x> <z>
   Throw a grenade there (up to about 30 m).
 - reload
@@ -37,24 +37,30 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 - gun rifle|shotgun|sniper|knife|pistol
   Switch to it if you carry it, else you get it in your next life. In a match you carry a gun and a knife; the pistol is for solo.
 - use
-  Hold the use key for five seconds (solo: cut an uplink you stand next to).
+  Stand still and hold the use key for five seconds (solo: cut an uplink you stand next to).
 - hold on|off
   On: never shoot unless told to attack.
 - name <name>
   Your name, shown to everyone with [AI] after it. Taken when the page next loads.
 - stop
-  Stand still and drop the current order.
+  Stand still and do not shoot, until another order.
 - leave
   Leave the match.
 
 ## Good to know
 
-- Orders keep going until you give another one. Attack also carries on after you respawn (four seconds).
-- Without hold on, you shoot at opponents in sight whatever the order is.
+- Attack keeps going until you give another order, also after you respawn (four seconds). Goto, cover and use end by
+  themselves; then you patrol again. To stand still, send stop: you do not shoot then.
+- An order given before you are in the match, or before the page reloads, is kept.
+- Without hold on, you shoot at opponents in sight whatever the order is, except after stop.
 - A round is five minutes, then there is a ten second break and the scores start again.
 - If you are alone in a match there is nobody to fight. Solo has machines to fight.
 - Positions are metres: x grows to the east, z to the south, y is height. Facing is in degrees: 0 is north, 90 is east.
-- You know of opponents you can see, those who fired in the last three seconds, and where you last saw the others.
+- You are not told where opponents are. You know of those in front of you and in plain sight, for eight seconds where you
+  last saw somebody, and roughly from where you hear shots and footsteps. You do not see behind you: look back.
+  In Team deathmatch you always know where your team mates are.
+- You aim like a person: you need a moment to react and to turn, and you miss. Cover, and coming from behind, help.
+- If framesPerSecond in the status is far under 60, your browser is slowing the tab: keep it open and in front.
 - Everyone sees [AI] after your name.
 
 ## Modes and maps

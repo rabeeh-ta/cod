@@ -47,18 +47,18 @@
   },
   "commands": {
     "join dm|tdm|solo [map] [red|blue]": "Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.",
-    "status": "Your health, ammo, score, position, the time left, opponents you know of, and what happened since the last status.",
-    "attack [name|nearest]": "Hunt: shoot whoever is in sight, go to where they were last seen, else search the map. Keeps going, also after a respawn, until another order.",
-    "goto <x> <z> | <name> | ammo | random | objective": "Walk there by the shortest way. Shoots at opponents met on the way unless hold is on.",
-    "look <name> | <x> <z> | left|right|back [degrees]": "Turn to face something.",
-    "cover": "Go to the nearest place out of sight of the opponents you know of, and crouch.",
+    "status": "Your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status.",
+    "attack [name|nearest]": "Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.",
+    "goto <x> <z> | <name> | ammo | random | objective": "Walk there by the shortest way, for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.",
+    "look <name> | <x> <z> | left|right|back [degrees]": "Turn to face something. You only see what is in front of you.",
+    "cover": "Go to the nearest place out of sight of the opponents you know of, and crouch there for 15 seconds.",
     "grenade [name|nearest] | <x> <z>": "Throw a grenade there (up to about 30 m).",
     "reload": "Reload the gun in your hands.",
     "gun rifle|shotgun|sniper|knife|pistol": "Switch to it if you carry it, else you get it in your next life. In a match you carry a gun and a knife; the pistol is for solo.",
-    "use": "Hold the use key for five seconds (solo: cut an uplink you stand next to).",
+    "use": "Stand still and hold the use key for five seconds (solo: cut an uplink you stand next to).",
     "hold on|off": "On: never shoot unless told to attack.",
     "name <name>": "Your name, shown to everyone with [AI] after it. Taken when the page next loads.",
-    "stop": "Stand still and drop the current order.",
+    "stop": "Stand still and do not shoot, until another order.",
     "leave": "Leave the match."
   }
 }

@@ -1,6 +1,10 @@
-// Agent mode, played for real: two agents in two tabs of a headless browser without a graphics card join one room, one
-// hunts the other. Checks that they get in, walk, kill, die, come back, and that a normal page has nothing of agent mode.
-// Needs `npm run dev` running, Chrome and Node 22:   node scripts/agent-check.mjs [http://localhost:8787]     (CHROME=/path MAP=alpine; CHROME_ARGS=--no-sandbox where Linux needs it)
+// Agent mode, played for real, in a headless browser without a graphics card. Three rooms at once, two agents each:
+//   fight    they get in, walk, kill, die, come back, and never shoot at what they cannot see
+//   senses   an agent does not know of a silent player behind it, turns no faster than a person, takes a moment to shoot, does not
+//            follow somebody who hides, hears steps only roughly, and does not shoot after stop
+//   orders   with no order it patrols; orders last over a reload; hold on holds; a lost target is given up
+// and a normal page has nothing of agent mode. About a minute. Needs `npm run dev` running, Chrome and Node 22:
+//   node scripts/agent-check.mjs [http://localhost:8787]     (CHROME=/path MAP=alpine; CHROME_ARGS=--no-sandbox where Linux needs it)
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,34 +19,120 @@ for (const e of ['uncaughtException', 'unhandledRejection']) process.on(e, x => 
 
 let port = ''; for (let i = 0; i < 80 && !port; i++) { try { port = readFileSync(join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { await sleep(250); } }
 if (!port) throw new Error('Chrome did not start: set CHROME');
+// every page's clock is moved on so that a round has just begun: no waiting for one, and no break in the middle (it sends everybody
+// somewhere new). net.js sets the clock by the room's hello, so that is moved on as well
+const shift = 312000 - Date.now() % 310000;
 async function tab(url) {
-  const t = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json(), ws = new WebSocket(t.webSocketDebuggerUrl), wait = new Map(), errors = []; let n = 0;
+  const t = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json(), ws = new WebSocket(t.webSocketDebuggerUrl), wait = new Map(), errors = []; let n = 0;
   await new Promise(r => { ws.onopen = r; });
   ws.onmessage = e => { const m = JSON.parse(e.data); if (wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); } if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); };
   const send = (method, params = {}) => new Promise(r => { wait.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
-  await send('Runtime.enable'); await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  const js = async x => (await send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true })).result?.result?.value;
-  return { errors, js, close: () => send('Page.close'), until: async (x, s) => { for (let i = 0; i < s * 4; i++) { if (await js(x)) return true; await sleep(250); } return false; } };
+  await send('Runtime.enable'); await send('Page.enable'); await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const now = Date.now.bind(Date); Date.now = () => now() + ${shift}; const parse = JSON.parse; JSON.parse = function (...a) { const m = parse.apply(this, a); if (m && m.t === 'hello' && typeof m.now === 'number') m.now += ${shift}; return m; }; }` });
+  await send('Page.navigate', { url });
+  const js = async x => { const r = (await send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true })).result; if (r?.exceptionDetails) errors.push('check: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text)); return r?.result?.value; };
+  return { errors, js, reload: () => send('Page.reload'), close: () => send('Page.close'), until: async (x, s) => { for (let i = 0; i < s * 4; i++) { if (await js(x)) return true; await sleep(250); } return false; } };
 }
+const PLAYING = `!!window.agent && agent.status().state === 'playing'`;
+// two agents in a new room; watched: every shot, whether anybody was in sight of it, and the fastest turn
+async function pair(names) {
+  const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, mode: 'dm' }) })).json();
+  const l = await Promise.all(names.map(n => tab(`${base}/r/${code}?agent=1&name=${n}`))), into = await Promise.all(l.map(async t => (await t.until(PLAYING, 45)) && t.js(WATCH)));     // watched from its first moment: the first in may shoot the second as they arrive
+  return { code, l, in: into.every(Boolean) };
+}
+const WATCH = `(() => {
+  const g = __G, P = g.player, w = window.__w = { shots: 0, blind: 0, turn: 0, first: 0, gap: 0, last: performance.now() }, V = (x, y, z) => new g.THREE.Vector3(x, y, z);
+  const open = R => { const d = R.crouchT * .45; return [V(R.pos.x + (R.lsx || 0), R.pos.y + 1.05 - d, R.pos.z + (R.lsz || 0)), V(R.pos.x + Math.cos(R.yaw) * R.lean * .7, R.pos.y + 1.63 - d, R.pos.z - Math.sin(R.yaw) * R.lean * .7)].some(p => g.physics.lineOfSight(P.eye, p)); };
+  g.events.on('weapon:fire', () => { w.shots++; w.first = w.first || g.time.t; if (![...__SALTLINE_MATCH.players()].some(open)) w.blind++; });
+  const update = g.input.update; g.input.update = function (dt) {
+    // the check moves players from place to place at once; the game would draw that as a very fast run, with its steps
+    for (const R of __SALTLINE_MATCH.players()) if (Math.hypot(R.tx - R.pos.x, R.tz - R.pos.z) > 6) { R.pos.set(R.tx, R.ty, R.tz); R.speed = 0; }
+    const now = performance.now(); w.gap = Math.max(w.gap, now - w.last); w.last = now;
+    const y = P.yaw; update.call(this, dt); if (dt > 0 && P.alive) w.turn = Math.max(w.turn, Math.abs(Math.atan2(Math.sin(P.yaw - y), Math.cos(P.yaw - y))) / dt); };
+  // a player is put somewhere at once, and stands still
+  window.__put = (x, y, z) => { P.pos.set(x, y, z); P.vel.set(0, 0, 0); };
+  // a place 9 to 14 m from here with a clear view, and one 35 m or more away without
+  window.__near = () => { for (let i = 0; i < 4000; i++) { const a = Math.random() * 6.283, r = 9 + Math.random() * 5, x = P.pos.x + Math.cos(a) * r, z = P.pos.z + Math.sin(a) * r, y = g.physics.groundHeight(x, z, P.pos.y + .5); if (Math.abs(y - P.pos.y) < .3 && g.physics.nav.isWalkable(x, z) && [.4, 1.05, 1.63].every(h => [-.4, 0, .4].every(s => g.physics.lineOfSight(P.eye, V(x - Math.sin(a) * s, y + h, z + Math.cos(a) * s))))) return { x, y, z }; } return null; };
+  window.__hidden = () => { const l = g.level.enemySpawns.filter(s => s.type === 'ground').map(s => ({ x: s.pos.x, y: s.pos.y, z: s.pos.z })); return l.filter(s => Math.hypot(s.x - P.pos.x, s.z - P.pos.z) > 35 && ![1.05, 1.63].some(h => g.physics.lineOfSight(P.eye, V(s.x, s.y + h, s.z))))[0] || null; };
+  window.__face = (p, back) => { P.yaw = Math.atan2(-(p.x - P.pos.x), -(p.z - P.pos.z)) + (back ? Math.PI : 0); P.pitch = 0; };
+  return true;
+})()`;
+const alive = `__SALTLINE_MATCH.alive`, spot = p => `${p.x}, ${p.y}, ${p.z}`;
 
-const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, mode: 'dm' }) })).json();
-const into = Date.now() % 310000; if (into > 225000) { console.log(`     (waiting ${Math.ceil((312000 - into) / 1000)} s for a new round)`); await sleep(312000 - into); }
-const [a, b] = await Promise.all(['Hunter', 'Walker'].map(n => tab(`${base}/r/${code}?agent=1&name=${n}`)));
-const inA = await a.until(`window.agent && agent.status().state === 'playing'`, 40), inB = await b.until(`window.agent && agent.status().state === 'playing'`, 40);
-if (ok(inA && inB, `two agents join room ${code} on ${map}`)) {
+async function fight() {
+  const { code, l: [a, b], in: joined } = await pair(['Hunter', 'Walker']);
+  if (!ok(joined, `two agents join room ${code} on ${map}`)) return [a, b];
   ok(await a.js(`agent.status().name`) === 'Hunter [AI]' && await a.until(`[...__SALTLINE_MATCH.players()].some(R => R.name === 'Walker [AI]')`, 15), 'each carries [AI] after its name, and the other sees it');
   ok(/No command/.test(await b.js(`agent.do('fly')`)) && /off the map/.test(await b.js(`agent.do('goto 9999 0')`)), 'an order that makes no sense gets an answer');
   const clock = await a.js(`new Promise(r => { const t = __G.time.t, w = performance.now(); setTimeout(() => r((__G.time.t - t) / (performance.now() - w) * 1000), 2000); })`);
   ok(clock > .8, `the game keeps real time without drawing (${(clock * 100).toFixed(0)}%)`);
-  await b.js(`(agent.hold('on'), window.__from = { x: __G.player.pos.x, z: __G.player.pos.z }, agent.do('goto random'))`);
+  await b.js(`(agent.hold('on'), __w.shots = 0, window.__from = { x: __G.player.pos.x, z: __G.player.pos.z }, agent.do('goto random'))`);
   await a.js(`agent.do('attack')`);
-  ok(await b.until(`Math.hypot(__G.player.pos.x - __from.x, __G.player.pos.z - __from.z) > 4`, 15), 'goto walks');
-  ok(await a.until(`agent.status().kills > 0`, 60), 'attack finds the other agent and kills it');
-  ok(await b.js(`agent.status().deaths`) > 0, 'the other counts the death');
-  ok(await b.until(`agent.status().state === 'playing'`, 12), 'and comes back');
+  ok(await b.until(`Math.hypot(__G.player.pos.x - __from.x, __G.player.pos.z - __from.z) > 4`, 10), 'goto walks');
+  ok(await a.until(`agent.status().kills > 0`, 75), 'attack finds the other agent and kills it');
+  ok(await b.until(`agent.status().deaths > 0`, 3), 'the other counts the death');
+  ok(await b.until(PLAYING, 12), 'and comes back');
+  ok(await b.js(`__w.shots`) === 0, 'hold on: the other never fired');
+  const w = await a.js(`__w`); ok(w.shots > 0 && w.blind === 0, `no shot at anybody out of sight (${w.shots} shots, ${w.blind} blind)`);
+  ok(w.turn < 5.3, `it turns no faster than a hand (${(w.turn * 57.3).toFixed(0)} degrees a second at most)`);
+  const into = await a.js(`Date.now() % 310000`); ok(into < 200000, `no round break fell into it (${Math.round(into / 1000)} s into the round)`);
+  const gap = Math.max(w.gap, await b.js(`__w.gap`)); ok(gap < 2500, `neither page froze, also while down (${Math.round(gap)} ms at most)`);
   ok(await b.js(`__SALTLINE_FAIR.refused`) === 0, 'fair play refused nothing');
+  return [a, b];
 }
-ok(!a.errors.length && !b.errors.length, 'no errors on either page' + [...a.errors, ...b.errors].map(e => '\n     ' + e).join(''));
-await Promise.all([a.close(), b.close()]);
-const n = await tab(base + '/?old=1'); ok(await n.until('!!window.__saltlineMaps', 10) && await n.js(`!window.agent && !document.querySelector('#agent') && !window.__SALTLINE_AGENT_BOOT`), 'a normal page has nothing of agent mode');
+
+async function senses() {
+  const { l: [a, b], in: into } = await pair(['Eyes', 'Shadow']);
+  if (!ok(into, 'two agents for the senses')) return [a, b];
+  await Promise.all([a, b].map(async t => { await t.js(`(agent.hold('on'), agent.do('stop'))`); await t.until(PLAYING, 10); await sleep(500); await t.js(`__w.shots = 0`); }));      // (they may have met, and fought, on the way in)
+  let near = null, hide = null;                 // a place in the open to stand: where the player came in, else other places players come in
+  for (let i = 0; i < 12 && !(near && hide); i++) { if (i) await a.js(`(s => __put(s.pos.x, s.pos.y, s.pos.z))(__G.level.enemySpawns.filter(s => s.type === 'ground')[${i}])`), await sleep(400); near = await a.js(`__near()`); hide = await a.js(`__hidden()`); }
+  if (!ok(near && hide, 'a place to try them')) return [a, b];
+  const known = `agent.status().opponents.length`;
+  await b.js(`__put(${spot(hide)})`); await sleep(9000);                       // longer than it remembers, and than the protection after coming in
+  ok(await a.js(known) === 0, 'it does not know of a player it cannot see');
+  await a.js(`__face(${JSON.stringify(near)}, true)`); await sleep(300); await b.js(`__put(${spot(near)})`); await sleep(2500);
+  ok(await a.js(known) === 0, 'nor of one in the open behind it');
+  await a.js(`agent.do('look back')`);
+  ok(await a.until(`agent.status().opponents.some(o => o.known === 'in sight')`, 3), 'look back: now it sees them');
+  await sleep(1500); ok(await a.js(`__w.shots`) === 0, 'after stop it does not shoot, even at somebody in sight');
+  await b.js(`__put(${spot(hide)})`); await sleep(1500);
+  const o = (await a.js(`agent.status().opponents`))[0];
+  ok(o && /last seen/.test(o.known) && Math.hypot(o.x - near.x, o.z - near.z) < 1.5, 'they hide: it knows where it last saw them, not where they are');
+  await sleep(8000); ok(await a.js(known) === 0, 'and forgets it after a while');
+  // somebody comes into view in front of it: how long to the first shot
+  await a.js(`(__face(${JSON.stringify(near)}), agent.do('attack'), agent.do('stop'), __face(${JSON.stringify(near)}), __w.first = 0)`); await sleep(300);
+  await a.js(`(() => { const g = __G, w = __w; w.seen = 0; const i = setInterval(() => { for (const R of __SALTLINE_MATCH.players()) if (Math.hypot(R.pos.x - ${near.x}, R.pos.z - ${near.z}) < 1) { w.seen = g.time.t; agent.do('attack'); clearInterval(i); } }, 10); })()`);
+  await b.js(`__put(${spot(near)})`); await a.until(`__w.first > 0`, 6);
+  const w = await a.js(`__w`), took = w.first - w.seen; ok(w.first > 0 && took > .25 && took < 3, `it takes a moment to shoot (${took.toFixed(2)} s after they came into view)`);
+  // steps behind it: heard, roughly, without a name
+  await a.js(`agent.do('stop')`); await b.until(alive, 8); await b.js(`__put(${spot(near)})`); await sleep(300); await a.js(`__face(${JSON.stringify(near)}, true)`);
+  await b.js(`(agent.hold('on'), agent.do('goto random'))`);
+  ok(await a.until(`agent.status().heard.some(h => h.sound === 'footsteps')`, 6), 'it hears steps');
+  const h = await a.js(`agent.status().heard`); ok(h.length && h.every(x => !('name' in x) && !('x' in x) && /^about \d+0? m$/.test(x.distance)), `but not whose, and only about where (${h[0] && h[0].direction + ', ' + h[0].distance})`);
+  return [a, b];
+}
+
+async function orders() {
+  const { l: [a, b], in: into } = await pair(['Orders', 'Early']);
+  if (!ok(into, 'two agents for the orders')) return [a, b];
+  await a.js(`(agent.hold('on'), window.__from = { x: __G.player.pos.x, z: __G.player.pos.z })`);
+  ok(await a.until(`Math.hypot(__G.player.pos.x - __from.x, __G.player.pos.z - __from.z) > 6`, 10) && /patrol/.test(await a.js(`agent.status().order`)), 'with no order it patrols');
+  const again = async (t, early) => { await t.reload(); await sleep(800); if (early) { await t.until(`!!window.agent`, 20); await t.js(early); } return t.until(PLAYING, 45); };
+  await Promise.all([(async () => {
+    await a.js(`agent.do('stop')`); const back = await again(a); const p = await a.js(`({ x: __G.player.pos.x, z: __G.player.pos.z })`); await sleep(4000); const q = await a.js(`({ x: __G.player.pos.x, z: __G.player.pos.z })`);
+    ok(back && await a.js(`agent.status().order`) === 'stop' && Math.hypot(p.x - q.x, p.z - q.z) < .3, 'stop stands still, also after a reload');
+    ok(await a.js(`agent.status().holdFire`) === 'on', 'hold on is kept too');
+    await a.js(`agent.do('attack nobody')`); ok(await a.until(`agent.status().order === 'attack nearest'`, 35), 'a target it never finds is given up for whoever is nearest');
+  })(), (async () => {
+    ok(await again(b, `agent.do('attack')`) && await b.js(`agent.status().order`) === 'attack nearest', 'an attack sent while the page still loads is carried out');
+    await b.js(`agent.do('goto ammo')`); ok(await b.until(`agent.status().events.some(e => /at the ammo pile/.test(e)) || !__SALTLINE_GUNS.ammo.every(s => s.pile.visible !== false)`, 45), 'goto ammo takes the ammo');
+  })()]);
+  return [a, b];
+}
+async function plain() { const n = await tab(base + '/?old=1'); ok(await n.until('!!window.__saltlineMaps', 20) && await n.js(`!window.agent && !document.querySelector('#agent') && !window.__SALTLINE_AGENT_BOOT`), 'a normal page has nothing of agent mode'); n.close(); return [n]; }      // closed at once: it draws the whole game, on several processor cores where there is no graphics card
+
+const only = (process.env.ONLY || 'fight,senses,orders,plain').split(','), parts = { fight, senses, orders, plain };
+for (const [k, l] of await Promise.all(only.map(async k => [k, await parts[k]()]))) { const errors = l.flatMap(t => t.errors).concat(k === 'plain' ? [] : (await Promise.all(l.map(t => t.js(`agent.status().problem`)))).filter(Boolean)); if (errors.length) ok(false, 'errors on a page' + [...new Set(errors)].slice(0, 5).map(e => '\n     ' + e).join('')); }
+console.log(failed ? `${failed} failed` : 'all right');
 end();

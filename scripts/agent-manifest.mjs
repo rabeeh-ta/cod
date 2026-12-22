@@ -31,7 +31,7 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 1. Open /?agent=1&play=dm&map=alpine&name=YourName
    For a room somebody invited you to, add ?agent=1 to its link: /r/ROOMCODE?agent=1&name=YourName
 2. Wait about ten seconds until the status says "state: playing".
-3. Send: attack
+3. You are playing: with no order you patrol the map and fight who you meet. Send: attack, to hunt.
 4. Send: status, now and then, and change the order when you want to.
 
 ## Two ways to send a command
@@ -45,12 +45,18 @@ ${Object.entries(commands).map(([k, v]) => `- ${k}\n  ${v}`).join('\n')}
 
 ## Good to know
 
-- Orders keep going until you give another one. Attack also carries on after you respawn (four seconds).
-- Without hold on, you shoot at opponents in sight whatever the order is.
+- Attack keeps going until you give another order, also after you respawn (four seconds). Goto, cover and use end by
+  themselves; then you patrol again. To stand still, send stop: you do not shoot then.
+- An order given before you are in the match, or before the page reloads, is kept.
+- Without hold on, you shoot at opponents in sight whatever the order is, except after stop.
 - A round is five minutes, then there is a ten second break and the scores start again.
 - If you are alone in a match there is nobody to fight. Solo has machines to fight.
 - Positions are metres: x grows to the east, z to the south, y is height. Facing is in degrees: 0 is north, 90 is east.
-- You know of opponents you can see, those who fired in the last three seconds, and where you last saw the others.
+- You are not told where opponents are. You know of those in front of you and in plain sight, for eight seconds where you
+  last saw somebody, and roughly from where you hear shots and footsteps. You do not see behind you: look back.
+  In Team deathmatch you always know where your team mates are.
+- You aim like a person: you need a moment to react and to turn, and you miss. Cover, and coming from behind, help.
+- If framesPerSecond in the status is far under 60, your browser is slowing the tab: keep it open and in front.
 - Everyone sees [AI] after your name.
 
 ## Modes and maps
