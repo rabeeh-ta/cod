@@ -4,19 +4,12 @@ window.__TPP_BOOT = true;
 /* (14 Dec, his ask: "in the top centre we'll introduce a segmented tab, old and beta; only when switched to beta should the new
    character, prone etc come in".) Old: the game exactly as it is (its own soldier, C key and crouch row, first-person arms;
    rig.js is never loaded). Beta: rig.js, which brings the new soldier, lying down, his own arms in first person, the helmet
-   colour; and (15 Dec) the Alpine beta map in place of Alpine on the map list (COD web/maps.js reads tpp.build). Kept in this browser (localStorage tpp.build), Old unless chosen; a link can choose with ?beta=1 or ?old=1.
+   colour; and (15 Dec) the Alpine beta map in place of Alpine on the map list (COD web/maps.js reads tpp.build). Kept in this browser (localStorage tpp.build), Old unless chosen; a link can choose with ?beta=1 or ?old=1. A room of the other build switches the page for that room only (23 Dec).
    Changing it reloads the page (the rig wraps the game's frame and input and cannot be taken out again), as changing a map
    does. Live since 16 Dec 2026 (his: "push beta"; the converted character is committed, the raw Mixamo files never are). */
 // net.js loads this file and wipes the address's ?query as the page mounts, maybe before this runs: read the address the page was opened at
 const OPENED = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return (n && n.name ? new URL(n.name).search : '') + location.search; } catch (e) { return location.search; } })();
-const TPP_BUILD = (() => {
-  const K = 'tpp.build';
-  try {
-    if (/[?&]beta=1/.test(OPENED)) localStorage.setItem(K, 'beta');
-    else if (/[?&](old=1|beta=0)/.test(OPENED)) localStorage.setItem(K, 'old');
-    return localStorage.getItem(K) === 'beta' ? 'beta' : 'old';
-  } catch (e) { return /[?&]beta=1/.test(OPENED) ? 'beta' : 'old'; }   // (no storage: as the address says, as web/maps.js does)
-})();
+const TPP_BUILD = window.__saltlineMaps && window.__saltlineMaps.build === 'beta' ? 'beta' : 'old';   // web/maps.js works it out, before the game starts: the player's own choice, or the build of the room this tab is in
 window.__TPP_BUILD = TPP_BUILD;
 // (14 Dec: a reload stays in the test match. The page drops its query once the match starts, so a reload came up on the home
 // menu, with no match: "its not loading the game". This tab remembers the link's query and goes back to it when the page is
@@ -80,7 +73,7 @@ try {
     @media (prefers-reduced-motion: reduce) { .tpp-seg button, .tpp-note { transition: none; } .tpp-seg[aria-busy="true"] button[aria-checked="true"]::after { animation: none; } }`;
   const OPTS = [['old', 'Normal', 'The game as it is'], ['beta', 'Beta', 'The new soldier for every player, lying down, new arms and the Alpine beta map. Beta players play only with Beta players']];
   const leave = id => {   // into the other build, at the menus
-    try { localStorage.setItem('tpp.build', id); } catch (e) { return false; }
+    try { localStorage.setItem('tpp.build', id); if (id === 'beta') localStorage.setItem('tpp.byhand', '1'); else localStorage.removeItem('tpp.byhand'); } catch (e) { return false; }
     try { sessionStorage.removeItem('tpp.autostart'); sessionStorage.removeItem('saltline.resume'); } catch (e) { /* fine */ }   // (not into a remembered test match, nor a match of the other build)
     setTimeout(() => location.replace('/?menu=1'), 120); return true;
   };
@@ -122,7 +115,7 @@ try {
     let switched = null; try { switched = sessionStorage.getItem('tpp.switched'); sessionStorage.removeItem('tpp.switched'); } catch (e) { /* no storage: nothing to say */ }
     const note = document.createElement('div'); note.className = 'tpp-note'; note.setAttribute('role', 'status'); note.setAttribute('aria-live', 'polite'); document.body.appendChild(note);
     if (switched === 'beta' || switched === 'old') setTimeout(() => {
-      note.innerHTML = 'This room plays <b>' + (switched === 'beta' ? 'Beta' : 'the normal game') + '</b>: switched to it';
+      note.innerHTML = 'This room plays <b>' + (switched === 'beta' ? 'Beta' : 'the normal game') + '</b>: switched to it for this room only';
       note.classList.add('on'); setTimeout(() => note.classList.remove('on'), 7000);
     }, 400);
   };

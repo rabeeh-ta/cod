@@ -13,8 +13,8 @@
 
    Beta maps (Irfan, 14 Dec 2026): a map marked beta takes the place of the map it replaces, for a player in beta mode, and
    only then (15 Dec: "when switched to beta mode, the old alpine will not be there, only the alpine map with the beta tag").
-   Beta mode is the Normal | Beta switch in Settings (web/beta/boot.js, localStorage tpp.build, which wins wherever it is set),
-   else ?beta=1 (kept in localStorage until ?beta=0). In beta mode the menus list the beta map instead of the one it
+   Beta mode is the Normal | Beta switch in Settings (web/beta/boot.js) or a link with ?beta=1 (kept in localStorage
+   tpp.build until ?beta=0), and any room made in Beta, for as long as the tab is in that room. In beta mode the menus list the beta map instead of the one it
    replaces, and a pick of the replaced map (remembered, or ?map=) loads the beta one; out of it the beta map is not listed
    and a remembered pick of it loads the map it replaces. A room plays its own map either way, and ?map=<beta id> always
    loads the beta map, so room links and test links work for anyone. 'alpinebeta' is the Alpine village with more of it
@@ -43,14 +43,21 @@
      copied is a link to watch; a change of map or of build reloads the page and keeps it (keep). An agent's page plays. */
   const watch = !agent && qs.get('watch') === '1' && /^\/r\/[A-Za-z0-9]{6}\/?$/.test(location.pathname);
   const keep = url => { if (watch && url.pathname.replace(/\/$/, '').toUpperCase() === location.pathname.replace(/\/$/, '').toUpperCase()) url.searchParams.set('watch', '1'); return url.pathname + url.search; };
-  // the Normal | Beta switch in Settings (web/beta/boot.js) is the one place the build is kept: localStorage tpp.build. ?beta=1
-  // or ?old=1 (and ?beta=0) choose it from a link; an older saltline.beta (?beta=1 before 16 Dec) is moved into it once
-  const TPP = 'tpp.build';
-  if (/[?&]beta=1/.test(location.search)) write(localStorage, TPP, 'beta');
-  else if (/[?&](old=1|beta=0)/.test(location.search)) write(localStorage, TPP, 'old');
-  else if (!read(localStorage, TPP) && read(localStorage, BETA) === '1') write(localStorage, TPP, 'beta');
+  /* Normal is what everyone gets (his call, 23 Dec: "it should be in beta!"). The player's own choice is kept in this browser
+     (localStorage tpp.build): the Normal | Beta switch in Settings (web/beta/boot.js), or a link with ?beta=1 or ?old=1 (and
+     ?beta=0). tpp.byhand marks a Beta that was chosen: until 23 Dec a link to a Beta room was kept as if it had been, so a
+     Beta without the mark does not count.
+     A room plays the build it was made in, for as long as this tab is in it and no longer (switchBuild: ?in=beta on the
+     room's address, and tpp.visit for a reload); out of the room the player's own choice is back. */
+  const TPP = 'tpp.build', BYHAND = 'tpp.byhand', VISIT = 'tpp.visit';
+  const asked = /[?&]beta=1/.test(location.search) ? 'beta' : /[?&](old=1|beta=0)/.test(location.search) ? 'old' : '';
+  if (asked) { write(localStorage, TPP, asked); write(localStorage, BYHAND, asked === 'beta' ? '1' : null); }
   write(localStorage, BETA, null);
-  const beta = /[?&]beta=1/.test(location.search) || (!/[?&](old=1|beta=0)/.test(location.search) && read(localStorage, TPP) === 'beta');
+  const inRoom = ((location.pathname.match(/^\/r\/([A-Za-z0-9]{6})\/?$/) || [])[1] || '').toUpperCase();
+  if (!inRoom || asked) write(sessionStorage, VISIT, null);
+  else if (/^(beta|old)$/.test(qs.get('in') || '')) write(sessionStorage, VISIT, inRoom + ':' + qs.get('in'));
+  const visiting = inRoom && !asked ? (/^(beta|old)$/.test(qs.get('in') || '') ? qs.get('in') : ((read(sessionStorage, VISIT) || '').split(inRoom + ':')[1] || '')) : '';
+  const beta = (asked || visiting || (read(localStorage, TPP) === 'beta' && read(localStorage, BYHAND) === '1' ? 'beta' : 'old')) === 'beta';
   const betaOf = mapId => list.find(m => m.replaces === mapId), plainOf = mapId => { const m = list.find(x => x.id === mapId); return m && m.replaces ? m.replaces : mapId; };
   // the menus' list: in beta mode a beta map instead of the one it replaces; out of it, no beta maps
   const shown = m => (beta ? !betaOf(m.id) : !m.beta);
@@ -71,12 +78,11 @@
     decided = Promise.race([ask, new Promise(done => setTimeout(() => done(id), 2500))]).catch(() => id);
   }
 
-  // A Beta player only ever plays with Beta players (his call, 16 Dec): a room made in the other build switches this page to it
-  // (the switch is remembered, as choosing it in Settings is) and boot.js says so once the page is up.
+  // A Beta player only ever plays with Beta players (his call, 16 Dec): a room made in the other build switches this page to it,
+  // for that room only (above), and boot.js says so once the page is up.
   function switchBuild(b, path) {
-    write(localStorage, TPP, b === 'beta' ? 'beta' : 'old');
     write(sessionStorage, 'tpp.switched', b === 'beta' ? 'beta' : 'old');
-    location.replace(keep(new URL((path || '/') + (b === 'beta' ? '?beta=1' : '?old=1'), location.origin)));   // (the build in the address too: a page that cannot keep it still loads in it, and does not reload again)
+    location.replace(keep(new URL((path || '/') + (b === 'beta' ? '?in=beta' : '?in=old'), location.origin)));   // (the build in the address too: a page that cannot keep it still loads in it, and does not reload again)
   }
   const api = window.__saltlineMaps = {
     list, id, ready: null, beta, shown, build: beta ? 'beta' : 'old', switchBuild, watch,
