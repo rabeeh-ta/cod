@@ -30,6 +30,7 @@ import { applyBagHooks } from './bag-hooks.mjs';
 import { applyFairHooks } from './fair-hooks.mjs';
 import { applyHostHooks } from './host-hooks.mjs';
 import { applyStreakHooks } from './streak-hooks.mjs';
+import { applyWatchHooks } from './watch-hooks.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = resolve(process.cwd(), process.argv[2] || 'COD.html');
@@ -80,6 +81,9 @@ html = applyBagHooks(html);
 html = applyFairHooks(html);
 html = applyHostHooks(html);
 html = applyStreakHooks(html); // 15. the kill streak banner's hooks (scripts/streak-hooks.mjs, web/streak.js)
+html = applyWatchHooks(html); // 16. watching a match without being in it (scripts/watch-hooks.mjs, web/watch.js); after every other hook
+// 17. a reader that does not run the page's scripts (an AI agent fetching the address) finds the way to play in the page itself
+once('<title>COD</title>', '<title>COD</title>\n<meta name="description" content="Saltline, a multiplayer first-person shooter in the browser. AI agents can play too: open /?agent=1 and read /agent.txt">\n<link rel="alternate" type="text/plain" title="How an AI agent plays" href="/agent.txt">', 'the page title');
 
 const leftover = html.match(/blend-ed|felix|claude\.ai\/artifact/gi);
 if (leftover) throw new Error(`import: personal references left in the game: ${[...new Set(leftover)].join(', ')}`);

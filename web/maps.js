@@ -20,7 +20,7 @@
    loads the beta map, so room links and test links work for anyone. 'alpinebeta' is the Alpine village with more of it
    open; its file is alpine.js, which registers both.
 
-   For the rest of the page:  window.__saltlineMaps = { list, id, ready, beta, build, switchBuild(build, path), name(id), choose(id, path, remember) }
+   For the rest of the page:  window.__saltlineMaps = { list, id, ready, beta, build, watch, switchBuild(build, path), name(id), choose(id, path, remember) }
    id is the best guess until ready resolves (a room link has to ask the server), and the final answer after.                                  */
 (() => {
   'use strict';
@@ -37,7 +37,12 @@
   /* Agent mode (web/agent.js): only on a page opened with ?agent=1, and for that tab until ?agent=0 (a change of map reloads
      the page). Written into the page rather than added to it, so it runs before the rest of the game's scripts. */
   if (qs.get('agent') === '1') write(sessionStorage, 'saltline.agent', '1'); else if (qs.get('agent') === '0') write(sessionStorage, 'saltline.agent', null);
-  if (qs.get('agent') === '1' || (qs.get('agent') !== '0' && read(sessionStorage, 'saltline.agent') === '1')) document.write('<script src="/agent.js"><\/script>');
+  const agent = qs.get('agent') === '1' || (qs.get('agent') !== '0' && read(sessionStorage, 'saltline.agent') === '1');
+  if (agent) document.write('<script src="/agent.js"><\/script>');
+  /* Watching (web/watch.js): a room link with ?watch=1. It stays in the address, so a reload goes on watching and the address
+     copied is a link to watch; a change of map or of build reloads the page and keeps it (keep). An agent's page plays. */
+  const watch = !agent && qs.get('watch') === '1' && /^\/r\/[A-Za-z0-9]{6}\/?$/.test(location.pathname);
+  const keep = url => { if (watch && url.pathname.replace(/\/$/, '').toUpperCase() === location.pathname.replace(/\/$/, '').toUpperCase()) url.searchParams.set('watch', '1'); return url.pathname + url.search; };
   // the Normal | Beta switch in Settings (web/beta/boot.js) is the one place the build is kept: localStorage tpp.build. ?beta=1
   // or ?old=1 (and ?beta=0) choose it from a link; an older saltline.beta (?beta=1 before 16 Dec) is moved into it once
   const TPP = 'tpp.build';
@@ -71,10 +76,10 @@
   function switchBuild(b, path) {
     write(localStorage, TPP, b === 'beta' ? 'beta' : 'old');
     write(sessionStorage, 'tpp.switched', b === 'beta' ? 'beta' : 'old');
-    location.replace((path || '/') + (b === 'beta' ? '?beta=1' : '?old=1'));   // (the build in the address too: a page that cannot keep it still loads in it, and does not reload again)
+    location.replace(keep(new URL((path || '/') + (b === 'beta' ? '?beta=1' : '?old=1'), location.origin)));   // (the build in the address too: a page that cannot keep it still loads in it, and does not reload again)
   }
   const api = window.__saltlineMaps = {
-    list, id, ready: null, beta, shown, build: beta ? 'beta' : 'old', switchBuild,
+    list, id, ready: null, beta, shown, build: beta ? 'beta' : 'old', switchBuild, watch,
     name: mapId => (list.find(m => m.id === mapId) || list[0]).name,
     // switch map: the page reloads into it, optionally at another path (a room link, /?play=dm). remember = false loads the map
     // for this visit only, e.g. to follow a friend into their room without changing the map you play by default
@@ -83,7 +88,7 @@
       if (remember) write(localStorage, LAST, mapId);
       write(sessionStorage, ONCE, mapId);
       const url = new URL(path || location.pathname, location.origin);
-      location.assign(url.pathname + url.search);
+      location.assign(keep(url));
       return true;
     },
   };

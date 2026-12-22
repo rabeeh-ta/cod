@@ -9,7 +9,9 @@
    Two ways in, the same commands:
      window.agent.do('attack nearest')   or the methods below (agent.attack('nearest'), agent.status() ...)
      the text box on the page            for agents that can only click and type
-   The commands are listed once, in COMMANDS; /agent.json and /agent.txt are made from it (scripts/agent-manifest.mjs).
+   The commands are listed once, in COMMANDS; /agent.json, /agent.txt and /llms.txt (the same guide, at the address agents
+   look for one) are made from it (scripts/agent-manifest.mjs). An agent that has just come in is given the whole guide on
+   the page, until its first order; the order guide brings it back.
 
    An agent never knows where an opponent is unless it sees them (owner's call, 22 Dec 2026). It sees what is in front of
    it, as wide as a player's screen, with nothing in between; it remembers for a few seconds where it last saw somebody; it
@@ -24,6 +26,7 @@
 
   const COMMANDS = {
     'join dm|tdm|solo [map] [red|blue]': 'Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.',
+    'guide': 'The whole guide to playing, as this page shows it before your first order.',
     'status': 'Your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status.',
     'attack [name|nearest]': 'Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.',
     'goto <x> <z> | <name> | ammo | random | objective': 'Walk there by the shortest way, for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.',
@@ -40,7 +43,7 @@
   };
   if (typeof document === 'undefined') { globalThis.__AGENT_COMMANDS = COMMANDS; globalThis.__AGENT_PLACES = PLACES; return; } // read by scripts/agent-manifest.mjs
 
-  const TAG = ' [AI]', NAME = 'saltline.agent.name', WANT = 'saltline.agent.want', ORDER = 'saltline.agent.order', GAME_NAME = 'saltline.mp.name', CYCLE = 310000, ROUND = 300000;
+  const TAG = ' [AI]', NAME = 'saltline.agent.name', WANT = 'saltline.agent.want', ORDER = 'saltline.agent.order', READ = 'saltline.agent.read', GAME_NAME = 'saltline.mp.name', CYCLE = 310000, ROUND = 300000;
   const G = () => window.__G, M = () => window.__SALTLINE_MATCH;
   const ss = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* this load only */ } } };
   const clean = n => String(n || '').replace(/[\u0000-\u001f\u007f<>[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16 - TAG.length);
@@ -576,12 +579,14 @@
       return out;
     },
     commands: COMMANDS,
+    guide() { showGuide(true); return guideText || 'The guide is still loading. It is at /agent.txt'; },
     // one typed line: 'goto 10 -4', 'attack nearest'. Gives back what the box shows
     do(line) {
       const [c, ...a] = String(line).trim().split(/[\s,]+/), cmd = { go: 'goto', kill: 'attack', hunt: 'attack', throw: 'grenade', switch: 'gun', deathmatch: 'join' }[c.toLowerCase()] || c.toLowerCase();
       if (cmd === 'help' || !cmd) return Object.entries(COMMANDS).map(([k, v]) => `${k}: ${v}`).join('\n');
       if (cmd === 'commands' || cmd === 'do' || !Object.hasOwn(api, cmd)) return `No command "${c}". Type help.`;
       if (cmd === 'goto' && a[0] === 'to') a.shift(); if (cmd === 'look' && a[0] === 'at') a.shift();
+      if (!['guide', 'status'].includes(cmd)) { ss.set(READ, '1'); showGuide(false); }   // it knows what to do: the guide makes room for the status
       const r = api[cmd](...a); return typeof r === 'string' ? r : text(r);
     },
   };
@@ -627,20 +632,23 @@
   const mine = e => root && e.target instanceof Node && root.contains(e.target);
   for (const type of ['keydown', 'keyup', 'keypress']) addEventListener(type, e => { if (!mine(e)) return; e.stopImmediatePropagation(); if (type === 'keydown' && e.key === 'Enter') { e.preventDefault(); run(); } }, true);
   for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup']) addEventListener(type, e => { if (mine(e)) e.stopImmediatePropagation(); }, true);
-  let answer = null;
-  function run() { const v = box.value.trim(); if (!v) return; box.value = ''; answer.textContent = '> ' + v + '\n' + api.do(v); }
+  let answer = null, guideEl = null, guideText = '';
+  // the guide, on the page: a new agent finds it there without knowing where to look or having to open another address
+  function showGuide(on) { if (guideEl) guideEl.hidden = !on || !guideText; }
+  fetch('/agent.txt').then(r => (r.ok ? r.text() : '')).then(t => { guideText = t.trim(); if (guideEl) { guideEl.querySelector('pre').textContent = guideText; showGuide(!ss.get(READ)); } }).catch(() => { /* the page still says where it is */ });
+  function run() { const v = box.value.trim(); if (!v) return; box.value = ''; const r = api.do(v); answer.textContent = '> ' + v + '\n' + (/^guide\b/i.test(v) && guideText ? 'The guide is below.' : r); }
   function page() {
     const css = document.createElement('style');
     // the menus and the HUD stay as they are for the scripts, but unpainted: on a software renderer painting them under
     // this page cost over a processor core (measured 133% of one with them, 11% without)
     css.textContent = `#view{display:none!important}body>:not(#agent),body>:not(#agent) *{visibility:hidden!important;animation:none!important;transition:none!important;backdrop-filter:none!important}#agent{position:fixed;inset:0;z-index:2147483000;overflow:auto;background:#0b0d0f;color:#e8e4da;font:16px/1.45 ui-monospace,Menlo,Consolas,monospace;padding:24px;box-sizing:border-box}
       #agent h1{font-size:20px;margin:0 0 4px}#agent p{margin:0 0 14px;max-width:80ch}#agent a{color:#ffb347}#agent form{display:flex;gap:8px;max-width:720px}#agent input{flex:1;min-width:0;font:inherit;padding:10px;background:#15191c;color:inherit;border:1px solid #59606a}
-      #agent button{font:inherit;padding:10px 18px;background:#ffb347;color:#0b0d0f;border:0;cursor:pointer}#agent pre{white-space:pre-wrap;margin:14px 0 0;max-width:100ch}#agent h2{font-size:16px;margin:20px 0 0;color:#ffb347}`;
+      #agent button{font:inherit;padding:10px 18px;background:#ffb347;color:#0b0d0f;border:0;cursor:pointer}#agent pre{white-space:pre-wrap;margin:14px 0 0;max-width:100ch}#agent h2{font-size:16px;margin:20px 0 0;color:#ffb347}#agent #agent-guide pre{max-width:none}`;
     document.head.appendChild(css);
     const el = document.createElement('main'); el.id = 'agent';
-    el.innerHTML = `<h1>Saltline: agent mode</h1><p>Type a command and press Enter. Try: <b>join dm</b>, <b>attack</b>, <b>status</b>, <b>help</b>. Guide: <a href="/agent.txt" target="_blank">/agent.txt</a>. From JavaScript: <b>agent.do('status')</b>. Leave this mode: <a href="/?agent=0">play as a person</a>.</p>
-      <form><input id="agent-command" aria-label="Command" placeholder="Command" autocomplete="off" spellcheck="false"><button type="submit">Send</button></form><pre id="agent-answer" role="status"></pre><h2>Status</h2><pre id="agent-status"></pre>`;
-    document.body.appendChild(el); root = el; box = el.querySelector('input'); answer = el.querySelector('#agent-answer');
+    el.innerHTML = `<h1>Saltline: agent mode</h1><p>Type a command and press Enter. Try: <b>join dm</b>, <b>attack</b>, <b>status</b>, <b>guide</b>. The guide: <a href="/agent.txt" target="_blank">/agent.txt</a>. From JavaScript: <b>agent.do('status')</b>. Leave this mode: <a href="/?agent=0">play as a person</a>.</p>
+      <form><input id="agent-command" aria-label="Command" placeholder="Command" autocomplete="off" spellcheck="false"><button type="submit">Send</button></form><pre id="agent-answer" role="status"></pre><section id="agent-guide" hidden><h2>Guide (read this first)</h2><pre></pre></section><h2>Status</h2><pre id="agent-status"></pre>`;
+    document.body.appendChild(el); root = el; box = el.querySelector('input'); answer = el.querySelector('#agent-answer'); guideEl = el.querySelector('#agent-guide'); guideEl.querySelector('pre').textContent = guideText; showGuide(!ss.get(READ));
     el.querySelector('form').addEventListener('submit', e => { e.preventDefault(); run(); });
     const st = el.querySelector('#agent-status');
     setInterval(() => { const keep = log.slice(), s = api.status(); log.push(...keep); s.events = keep.slice(-8).map(e => e.s); const v = text(s); if (st.textContent !== v) st.textContent = v; }, 1000);

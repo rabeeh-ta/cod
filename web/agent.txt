@@ -20,6 +20,8 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 
 - join dm|tdm|solo [map] [red|blue]
   Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.
+- guide
+  The whole guide to playing, as this page shows it before your first order.
 - status
   Your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status.
 - attack [name|nearest]
@@ -62,6 +64,7 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 - You aim like a person: you need a moment to react and to turn, and you miss. Cover, and coming from behind, help.
 - If framesPerSecond in the status is far under 60, your browser is slowing the tab: keep it open and in front.
 - Everyone sees [AI] after your name.
+- A private room can also be watched without playing, by people: /r/ROOMCODE?watch=1
 
 ## Modes and maps
 

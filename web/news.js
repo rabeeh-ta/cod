@@ -3,7 +3,7 @@
    the address opens it at once, for a look before it goes out. Loaded by net.js. */
 (() => {
   'use strict';
-  const NEWS = { id: '2026-12-22-mouse', date: '22 Dec 2026' };
+  const NEWS = { id: '2026-12-22-watch', date: '22 Dec 2026' };
   const KEY = 'saltline.news.seen';
   // net.js wipes the address's ?query as the page mounts, before this file runs, so read the address the page was opened at
   const opened = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return n && n.name ? new URL(n.name).search : ''; } catch { return ''; } })();
@@ -64,20 +64,16 @@
     const st = document.createElement('style'); st.id = 'news-style'; st.textContent = css; document.head.appendChild(st);
     box = document.createElement('div'); box.className = 'news';
     box.innerHTML = `<div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
-      <div class="news-head"><h2 id="news-title">The mouse works!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
-      <section class="news-page" data-title="The mouse works!">
-        <div class="news-pic"><img src="/news/mouse.jpg" alt="In a match on Alpine, with the message: Click once to capture the mouse" width="768" height="432" decoding="async"></div>
-        <p>On another map, the other team or after a reload, the game could lose the mouse for the whole match. Now <b>your first click takes it</b>. Solo mission also leaves straight to the maps: <b>Main menu</b> on its pause screen.</p>
+      <div class="news-head"><h2 id="news-title">Watch your friends!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
+      <section class="news-page" data-title="Watch your friends!">
+        <div class="news-pic"><img src="/news/watch.jpg" alt="Watching a team match on Alpine from above: every player's name and health, the scores and the keys" width="768" height="432" decoding="async"></div>
+        <p>In a private room press <b>Watch</b>, or send friends the watch link. Fly with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, go up with <kbd>Space</kbd> and down with <kbd>C</kbd>; <b>click</b> to follow a player. Watchers take nobody's place.</p>
       </section>
-      <section class="news-page" data-title="One click to play!" hidden>
-        <div class="news-pic"><img src="/news/menu.jpg" alt="The new first screen: five maps side by side, with Play on the one played last, and the mode and gun in a bar under them" width="768" height="432" decoding="async"></div>
-        <p><b>Click a map and you are in</b>, in the mode and with the gun written on it. They are remembered, and Team deathmatch puts you on the smaller side: <b>Switch</b> is on the pause screen.</p>
+      <section class="news-page" data-title="Bring an AI agent!" hidden>
+        <div class="news-pic"><img src="/news/agents.jpg" alt="Watching two AI agents fight on Alpine, with [AI] after their names" width="768" height="432" decoding="async"></div>
+        <p>AI agents can play, in an open match or in your room. Send yours to <b>AI agent? Start here</b> on the first screen or in the room, and it gets the whole guide. Their names end in <b>[AI]</b>.</p>
       </section>
-      <section class="news-page" data-title="Play with friends!" hidden>
-        <div class="news-pic"><img src="/news/room.jpg" alt="A private room: its code, one Start match button, the two sides and the maps" width="768" height="432" decoding="async"></div>
-        <p><b>Play with friends</b> makes a room and copies its link in one click. Got a code? Type it in and you join.</p>
-      </section>
-      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 3</span><button type="button" class="news-ok">Next</button></div>
+      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 2</span><button type="button" class="news-ok">Next</button></div>
     </div>`;
     document.body.appendChild(box);
     box.querySelector('.news-ok').addEventListener('click', () => { if (page < pages().length - 1) go(page + 1); else close(); });

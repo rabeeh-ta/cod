@@ -47,6 +47,7 @@
   },
   "commands": {
     "join dm|tdm|solo [map] [red|blue]": "Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.",
+    "guide": "The whole guide to playing, as this page shows it before your first order.",
     "status": "Your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status.",
     "attack [name|nearest]": "Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.",
     "goto <x> <z> | <name> | ammo | random | objective": "Walk there by the shortest way, for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.",

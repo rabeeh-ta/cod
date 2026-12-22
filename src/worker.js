@@ -61,6 +61,11 @@
 import { DurableObject } from "cloudflare:workers";
 
 const MAX_PLAYERS = 10;
+// Watchers (web/watch.js) sit in a private room beside its players and only ever listen: they are sent what the players
+// are sent, and nothing they send is read. They take no player's place, are in nobody's list and are not counted as
+// players anywhere; the players are told how many there are. Open matches have none: a watcher sees everybody, and could
+// tell a friend who is playing. Every watcher is one more copy of every message the room sends, hence the limit
+const MAX_WATCHERS = 10;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I — easy to read aloud
 const CODE_LEN = 6;
 const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
@@ -312,14 +317,17 @@ export class Room extends DurableObject {
     this.keys = new Map(); // peer -> {k, j, t}: the key and join number of a player who just left; in memory only (see fetch)
   }
 
-  // live sockets, excluding ones we replaced or are closing
-  sockets(except) {
-    return this.ctx.getWebSockets().filter((ws) => {
-      if (ws === except) return false;
+  // live sockets, excluding ones we replaced or are closing: the players' and, apart from them, the watchers'
+  everyone(except) {
+    const players = [], watchers = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except) continue;
       const a = ws.deserializeAttachment();
-      return a && !a.dead;
-    });
+      if (a && !a.dead) (a.w ? watchers : players).push(ws);
+    }
+    return { players, watchers };
   }
+  sockets(except) { return this.everyone(except).players; }
 
   // the guns on the ground now, the expired ones gone (saved only when something went)
   async drops() {
@@ -331,7 +339,8 @@ export class Room extends DurableObject {
 
   broadcast(msg, except) {
     const s = typeof msg === "string" ? msg : JSON.stringify(msg);
-    for (const ws of this.sockets(except)) {
+    const { players, watchers } = this.everyone(except);
+    for (const ws of [...players, ...watchers]) { // (the players first)
       try { ws.send(s); } catch { /* closing; its close handler cleans up */ }
     }
   }
@@ -364,7 +373,8 @@ export class Room extends DurableObject {
     const map = (exists && (await this.ctx.storage.get("map"))) || MAPS[0];
     const mode = (exists && (await this.ctx.storage.get("mode"))) || MODES[0];
     const build = (exists && (await this.ctx.storage.get("build"))) || BUILDS[0];
-    return { exists, players: exists ? this.sockets().length : 0, max: MAX_PLAYERS, map, mode, build };
+    const here = this.everyone();
+    return { exists, players: exists ? here.players.length : 0, watching: exists ? here.watchers.length : 0, max: MAX_PLAYERS, map, mode, build };
   }
 
   async fetch(request) {
@@ -387,6 +397,7 @@ export class Room extends DurableObject {
     if (!code) return refuse(4004, "not_found");
     const k = url.searchParams.get("k") || "";
     if (!PEER_RE.test(peer) || !UID_RE.test(by) || (k && !TAB_KEY_RE.test(k))) return refuse(4000, "bad_request");
+    if (url.searchParams.get("watch") === "1") return this.watch(server, peer, by, code, refuse, done);
 
     // a reconnect from the same tab reuses its peer id: retire the stale socket quietly. To everyone else it is the same
     // player carrying on, so they are not told about a join (that made their games forget what they had already seen
@@ -428,11 +439,34 @@ export class Room extends DurableObject {
     server.serializeAttachment({ peer, by, j, ...(k ? { k } : {}), ...(e ? { e } : {}), p: kept || {} });
     const drops = await this.drops();
     server.send(JSON.stringify({
-      t: "hello", you: peer, j, code, max: MAX_PLAYERS, now: Date.now(), map, drops,
-      peers: others.map((ws) => { const a = ws.deserializeAttachment(); return { peer: a.peer, by: a.by, j: a.j || 0, p: a.p }; }),
+      t: "hello", you: peer, j, code, max: MAX_PLAYERS, now: Date.now(), map, drops, peers: this.roster(others), watching: this.everyone().watchers.length,
     }));
     if (!kept) this.broadcast({ t: "join", peer, by, j }, server);
     this.report(others.length + 1);
+    return done();
+  }
+
+  // who is here, for a hello: every player with their join number and their state
+  roster(players) {
+    return players.map((ws) => { const a = ws.deserializeAttachment(); return { peer: a.peer, by: a.by, j: a.j || 0, p: a.p }; });
+  }
+
+  // a watcher comes in: the same hello as a player's, and from then on everything the players are sent. Which of the two
+  // a socket is, is settled here and never changes; a player who wants to watch leaves and comes back as a watcher
+  async watch(server, peer, by, code, refuse, done) {
+    if (await this.ctx.storage.get("mm")) return refuse(4005, "no_watching");
+    for (const ws of this.everyone().watchers) { // the same page again after a dropped connection
+      const a = ws.deserializeAttachment();
+      if (a.peer !== peer) continue;
+      ws.serializeAttachment({ ...a, dead: true, left: true });
+      try { ws.close(4009, "replaced"); } catch { /* already gone */ }
+    }
+    if (this.everyone().watchers.length >= MAX_WATCHERS) return refuse(4001, "full");
+    const map = (await this.ctx.storage.get("map")) || MAPS[0], drops = await this.drops();
+    server.serializeAttachment({ w: 1, peer, by });
+    const { players, watchers } = this.everyone();
+    server.send(JSON.stringify({ t: "hello", you: peer, code, max: MAX_PLAYERS, now: Date.now(), map, drops, peers: this.roster(players), watching: watchers.length }));
+    this.broadcast({ t: "watching", n: watchers.length }, server);
     return done();
   }
 
@@ -452,11 +486,11 @@ export class Room extends DurableObject {
       return;
     }
 
+    const a = ws.deserializeAttachment();
+    if (!a || a.dead || a.w) return; // (a watcher has nothing to say)
     let m;
     try { m = JSON.parse(message); } catch { return; }
     if (!m || !m.d || typeof m.d !== "object" || Array.isArray(m.d)) return;
-    const a = ws.deserializeAttachment();
-    if (!a || a.dead) return;
 
     if (m.t === "p") {
       const got = presenceOf(a.p, m.d, m.full);
@@ -547,9 +581,10 @@ export class Room extends DurableObject {
     if (a && a.dead && !a.peer) { try { ws.close(1000, "refused"); } catch { /* done */ } return; } // refused before it joined
     if (a && a.left) return; // already seen off (a socket closed for flooding comes here twice)
     ws.serializeAttachment({ ...(a || {}), dead: true, left: true });
-    const rest = this.sockets(ws);
+    const { players: rest, watchers } = this.everyone(ws);
+    if (a && a.w) this.broadcast({ t: "watching", n: watchers.length }, ws); // (a watcher was in nobody's list)
     // a replaced socket shares its peer id with the new one: don't announce a leave for it
-    if (a && a.peer && !rest.some((s) => s.deserializeAttachment().peer === a.peer)) {
+    else if (a && a.peer && !rest.some((s) => s.deserializeAttachment().peer === a.peer)) {
       this.broadcast({ t: "leave", peer: a.peer }, ws);
       if (a.k) {
         const now = Date.now();
@@ -557,8 +592,8 @@ export class Room extends DurableObject {
         this.keys.set(a.peer, { k: a.k, j: a.j || 0, t: now });
       }
     }
-    await this.report(rest.length);
-    if (!rest.length) {
+    if (!a || !a.w) await this.report(rest.length);
+    if (!rest.length && !watchers.length) {
       const now = Date.now();
       await this.ctx.storage.put("emptySince", now);
       await this.ctx.storage.setAlarm(now + EMPTY_TTL_MS);
@@ -566,7 +601,8 @@ export class Room extends DurableObject {
   }
 
   async alarm() {
-    if (this.sockets().length) {
+    const here = this.everyone();
+    if (here.players.length || here.watchers.length) {
       await this.ctx.storage.setAlarm(Date.now() + EMPTY_TTL_MS);
       return;
     }

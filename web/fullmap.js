@@ -95,7 +95,7 @@
 
   function draw() {
     const P = G.player, c = ctx, W = cv.width, H = cv.height, d = W / parseFloat(cv.style.width), k = W / grid.w / d, now = performance.now();
-    const M = window.__SALTLINE_MATCH, live = !!(M && M.live), tdm = live && M.mode === 'tdm';
+    const M = window.__SALTLINE_MATCH, live = !!(M && M.on), all = live && M.watching, tdm = live && M.mode === 'tdm';
     const ammo = (window.__SALTLINE_GUNS && window.__SALTLINE_GUNS.ammo) || [];
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, H); c.drawImage(paint, 0, 0);
     c.setTransform(d, 0, 0, d, 0, 0);
@@ -109,8 +109,8 @@
     if (live) for (const R of M.players()) {
       if (!R || !R.visible || !R.alive || !R.pos) continue;
       const [x, y] = at(R.pos.x, R.pos.z);
-      if (tdm && R.tm === M.team) {
-        if (!mateCss && R.css) mateCss = R.css;
+      if (all || (tdm && R.tm === M.team)) {                  // (a watcher sees everybody, each in their own colour)
+        if (!all && !mateCss && R.css) mateCss = R.css;
         c.beginPath(); c.moveTo(x, y - 5.5); c.lineTo(x + 5.5, y); c.lineTo(x, y + 5.5); c.lineTo(x - 5.5, y); c.closePath();
         c.fillStyle = R.css || '#e8e4da'; c.fill(); c.strokeStyle = 'rgba(11,13,15,.85)'; c.lineWidth = 1.5; c.stroke();
         continue;
@@ -126,7 +126,7 @@
       c.restore();
     }
     const show = (k2, v) => { const li = key.querySelector('[data-k="' + k2 + '"]'); if (li && li.hidden === v) li.hidden = !v; };
-    show('mate', tdm); show('ammo', ammo.length > 0); show('shot', live);
+    show('mate', tdm && !all); show('ammo', ammo.length > 0); show('shot', live && !all);
     // the key's diamond takes the team's colour once a teammate is on the map, so Red's diamonds do not read as the red dot of a shooter
     const mi = key.querySelector('.mate'); if (mi && mi.dataset.c !== mateCss) { mi.dataset.c = mateCss; mi.style.background = mateCss; }
   }

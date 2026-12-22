@@ -50,7 +50,7 @@
     return best || p;
   }
 
-  const online = () => { try { const M = window.__SALTLINE_MATCH; return !!(M && M.live); } catch { return false; } };   // never in a match with other players: it would be a free scout
+  const online = () => { try { const M = window.__SALTLINE_MATCH; return !!(M && M.on); } catch { return false; } };   // never in a match with other players: it would be a free scout
   function start() {
     const g = G(); if (!hook() || online()) return;
     if (lim === undefined) {           // the first time on this page: run the map's reach check (it holds the page for a few seconds)

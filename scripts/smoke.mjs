@@ -342,5 +342,36 @@ await sleep(200);
   w.ws.close();
 }
 await sleep(200);
+// watchers: they hear everything, say nothing, and are nobody's player (src/worker.js, MAX_WATCHERS)
+{
+  const room = await newRoom({ map: 'alpine' }), look = async () => (await fetch(`${base}/api/rooms/${room}`)).json();
+  const P = []; for (let i = 0; i < 10; i++) { P.push(client(room, 600 + i)); await P[i].in(); }
+  P[0].send({ t: 'p', d: { m: 'dm', p: [1, 2, 3], n: 'alpha' } }); await sleep(150);
+  const w = client(room, 650, '&watch=1'), hw = await w.in(); await sleep(150);
+  ok(hw && hw.peers.length === 10 && hw.peers.some(p => p.p.n === 'alpha') && hw.watching === 1, 'a full room still takes a watcher, who is told who is playing');
+  let info = await look();
+  ok(info.players === 10 && info.watching === 1, `a watcher is not counted as a player (${info.players} players, ${info.watching} watching)`);
+  ok(!P[0].msgs.some(m => m.peer === w.peer) && P[0].msgs.some(m => m.t === 'watching' && m.n === 1), 'the players are told how many watch, and nothing else');
+  const from = w.msgs.length; P[1].send({ t: 'p', d: { m: 'dm', p: [7, 8, 9] } }); P[1].send({ t: 'drop', d: { items: [GUN] } }); await sleep(250);
+  const got = w.msgs.slice(from), item = (got.find(m => m.t === 'drops') || { add: [] }).add[0];
+  ok(got.some(m => m.t === 'p' && m.peer === P[1].peer && m.d.p[0] === 7) && item, 'a watcher gets what the players do, as it happens');
+  const heard = P.map(c => c.msgs.length);
+  w.send({ t: 'p', d: { m: 'dm', p: [0, 0, 0] } }); w.send({ t: 'p', full: true, d: { m: 'dm' } }); w.send({ t: 'map', d: { map: 'maram' } }); w.send({ t: 'sig', to: P[0].peer, d: { k: 'offer' } });
+  w.send({ t: 'drop', d: { items: [GUN] } }); if (item) w.send({ t: 'take', d: { id: item.id } }); await sleep(300);
+  ok(P.every((c, i) => c.msgs.length === heard[i]) && (await look()).map === 'alpine' && item && (await P[2].list()).some(d => d.id === item.id), 'nothing a watcher sends reaches anybody, moves the map or takes a gun');
+  const W = []; for (let i = 0; i < 10; i++) { W.push(client(room, 651 + i, '&watch=1')); await W[i].in(); } await sleep(150);
+  ok(W.slice(0, 9).every(c => c.msgs.some(m => m.t === 'hello')) && W[9].msgs.some(m => m.t === 'error' && m.code === 'full'), 'ten can watch; the eleventh is refused');
+  for (const c of W) c.ws.close(); await sleep(250);
+  info = await look(); ok(info.watching === 1 && info.players === 10 && !P[0].msgs.some(m => m.t === 'leave'), 'watchers who go are not announced as players who left');
+  // the same id, first as one and then as the other: a real leave and a real join
+  P[9].ws.close(); await sleep(250); const back = client(room, 609, '&watch=1'); await back.in(); await sleep(150);
+  ok(P[0].msgs.some(m => m.t === 'leave' && m.peer === P[9].peer) && (await look()).players === 9, 'a player who comes back to watch has left the match');
+  back.ws.close(); await sleep(200); const n0 = P[0].msgs.length, again = client(room, 609); await again.in(); await sleep(150);
+  ok(P[0].msgs.slice(n0).some(m => m.t === 'join' && m.peer === again.peer) && (await look()).players === 10, 'a watcher who comes back to play joins it');
+  for (const c of [...P, w, again]) c.ws.close();
+  const open = await quick({ map: 'alpine', mode: 'dm' }), spy = client(open, 670, '&watch=1'); await spy.in(); await sleep(200);
+  ok(spy.msgs.some(m => m.t === 'error' && m.code === 'no_watching') && !spy.msgs.some(m => m.t === 'hello') && spy.shut(), 'an open match cannot be watched');
+}
+
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

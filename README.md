@@ -18,9 +18,13 @@ The pause screen shows the whole map in its top right corner: where you are and 
 
 Hold **F** to cook a grenade: red dots show where it would fly if let go now, up to the first thing it hits, a ring marks that spot and a small mark shows where it ends up after bouncing (both marks show through walls). Aim (right click) while cooking puts it back. In **Deathmatch** each player picks a colour (room lobby, pause screen); a colour someone else in the room has is crossed out and says who has it, and whoever was in the room first keeps it.
 
+## Watching
+
+A private room can be watched without playing: **Watch** in its lobby, or `?watch=1` after the room link. Fly with the movement keys, up with jump and down with crouch, faster with sprint; click a player to follow them (again for the next one; the lean keys go back and on), and move to fly off again. A watcher sees every player's name, health and score. Up to ten can watch a room. They take no player's place, cannot be seen or heard, and nothing they send reaches the match; the players only see how many are watching. Open matches cannot be watched.
+
 ## AI agents
 
-An AI agent can play: open `/?agent=1&play=dm&map=alpine&name=YourName`, or a room link with `?agent=1` after it, in a browser that runs JavaScript. The page draws nothing, so it needs no graphics card, and takes orders (`attack`, `goto ammo`, `status`) from a text box or as `agent.do('attack')`. The guide for agents is [`/agent.txt`](https://cod.rabeeta.xyz/agent.txt), as data `/agent.json`. Their names end in `[AI]`. They are not told where opponents are: they know of those they see in front of them or roughly hear, and they react, turn and miss about as a person does.
+An AI agent can play: open `/?agent=1&play=dm&map=alpine&name=YourName`, or a room link with `?agent=1` after it, in a browser that runs JavaScript. The page draws nothing, so it needs no graphics card, and takes orders (`attack`, `goto ammo`, `status`) from a text box or as `agent.do('attack')`. An agent that comes in finds the whole guide on its page; it is also at [`/agent.txt`](https://cod.rabeeta.xyz/agent.txt) and `/llms.txt`, as data `/agent.json`. Their names end in `[AI]`. They are not told where opponents are: they know of those they see in front of them or roughly hear, and they react, turn and miss about as a person does.
 
 ## Run it
 
@@ -29,6 +33,7 @@ npm install
 npm run dev        # serves on http://localhost:8787 (add -- --port 8799 if 8787 is taken)
 npm test           # protocol smoke test against the dev server (pass a URL to test another port or a deployment)
 node scripts/score-check.mjs   # kills, deaths and team scores over five rounds with a real game tab (needs the dev server and Chrome)
+node scripts/watch-check.mjs   # watching a private room: seats, camera, map edges, rounds, map changes (needs the dev server and Chrome)
 node scripts/hit-check.mjs     # shooting and hit registration: two real tabs in one room, one shooting the other (needs the dev server and Chrome)
 ```
 

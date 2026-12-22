@@ -10,9 +10,11 @@
    It brings in touch.js too: the layout editor for the touch buttons (Settings → Touch controls), fullmap.js: the
    whole map in the top right corner of the pause screen, fragpath.js: the path of a cooked grenade, and bag.js: the two
    things a player carries in a match and the guns left on the ground (B opens the bag, G picks a gun up), and news.js: the
-   "what's new" card (it opens from What's new in the menus' top bar). */
+   "what's new" card (it opens from What's new in the menus' top bar). On a page opened to watch a private room
+   (/r/CODE?watch=1) it takes a watcher's seat instead of a player's, and brings in watch.js. */
 (() => {
   'use strict';
+  const WATCHING = !!(window.__saltlineMaps && window.__saltlineMaps.watch);
 
   /* Installable as an app (Chrome / Edge: the install button in the address bar; Safari on a Mac: File > Add to Dock).
      web/index.html is generated, so the tags go in from here. No service worker: the game deploys on every push and a
@@ -27,7 +29,7 @@
     ['meta', { name: 'mobile-web-app-capable', content: 'yes' }],
   ]) { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); document.head.appendChild(e); }
 
-  for (const src of ['/touch.js', '/fullmap.js', '/fragpath.js', '/bag.js', '/news.js', '/hudstats.js', '/streak.js']) { const s = document.createElement('script'); s.src = src; s.async = true; document.head.appendChild(s); }
+  for (const src of ['/touch.js', '/fullmap.js', '/fragpath.js', '/bag.js', '/news.js', '/hudstats.js', '/streak.js', ...(WATCHING ? ['/watch.js'] : [])]) { const s = document.createElement('script'); s.src = src; s.async = true; document.head.appendChild(s); }
   // the Normal | Beta switch at the foot of Settings; only in Beta does it load the new soldier (web/beta/, his call, 16 Dec)
   { const s = document.createElement('script'); s.src = '/beta/boot.js'; s.async = true; document.head.appendChild(s); }
   // a test tool, not a feature: the flying camera (web/fly.js) only on a page opened with ?fly=1, until ?fly=0
@@ -70,16 +72,18 @@
      has it, and takes a new id if so. Every tab answers for its own id.
      Beside the id the tab keeps a key that only it and the room know (saltline.key). Player ids are seen by everyone
      in a room; the key is what makes the room give this id's place to this tab only (src/worker.js), so nobody else
-     can throw the player out by connecting under their id. A new id always comes with a new key. */
+     can throw the player out by connecting under their id. A new id always comes with a new key.
+     A page that watches takes an id for itself alone and leaves the tab's where it is: going back in to play is the same
+     player again. */
   let peerId = null, peerKey = null;
-  try {
+  if (!WATCHING) try {
     const kept = sessionStorage.getItem('saltline.peer'), key = sessionStorage.getItem('saltline.key');
     if (kept && /^[a-z0-9]{10}$/.test(kept)) { peerId = kept; if (key && /^[a-z0-9]{24}$/.test(key)) peerKey = key; }
   } catch { /* private mode */ }
   const keptPeer = !!peerId;
   if (!peerId) peerId = rnd(10);
   if (!peerKey) peerKey = rnd(24);
-  const keepPeer = () => { try { sessionStorage.setItem('saltline.peer', peerId); sessionStorage.setItem('saltline.key', peerKey); } catch { /* this load only */ } };
+  const keepPeer = () => { if (!WATCHING) try { sessionStorage.setItem('saltline.peer', peerId); sessionStorage.setItem('saltline.key', peerKey); } catch { /* this load only */ } };
   const newPeer = () => { peerId = rnd(10); peerKey = rnd(24); keepPeer(); };
   keepPeer();
   const peerReady = new Promise(done => {
@@ -144,7 +148,7 @@
     function connect() {
       if (dead) return;
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const sock = new WebSocket(`${proto}//${location.host}/api/rooms/${code}/ws?peer=${peerId}&uid=${encodeURIComponent(uid)}&k=${peerKey}`);
+      const sock = new WebSocket(`${proto}//${location.host}/api/rooms/${code}/ws?peer=${peerId}&uid=${encodeURIComponent(uid)}&k=${peerKey}${WATCHING ? '&watch=1' : ''}`);
       ws = sock; helloAt = 0; taken = false;
       sock.onopen = () => { open = true; };
       sock.onmessage = ev => {
@@ -158,6 +162,7 @@
         if (ev.code === 4004) return fatal('not_found');
         if (ev.code === 4001) return fatal('full');
         if (ev.code === 4000) return fatal('bad_request');
+        if (ev.code === 4005) return fatal('no_watching');
         if (dead) return;
         // This player id is another page's now: one that connected after this one with the same id and key (a copy of
         // this tab that the other tabs' answer did not reach in time: 4009), or one whose key this page does not have
@@ -176,7 +181,7 @@
 
     function handle(m) {
       if (m.t === 'error') { // sent right before a refusal close; act on it here rather than wait for the close
-        if (m.code === 'not_found' || m.code === 'full' || m.code === 'bad_request') { fatal(m.code); try { ws.close(); } catch { /* fine */ } }
+        if (m.code === 'not_found' || m.code === 'full' || m.code === 'bad_request' || m.code === 'no_watching') { fatal(m.code); try { ws.close(); } catch { /* fine */ } }
         else if (m.code === 'taken') { taken = true; try { ws.close(); } catch { /* fine */ } } // this page carries on under a new id (onclose), without waiting for the room's close
         return;
       }
@@ -187,11 +192,12 @@
         numbered = typeof m.j === 'number'; myNo = numbered ? m.j : 0;
         for (const p of m.peers || []) { peers.set(p.peer, peerOf(p.peer, p.by, p.p)); joinNo.set(p.peer, +p.j || 0); if (!helloSeen) before.add(p.peer); }
         helloSeen = true; joined = true;
-        if (Object.keys(me.presence).length) sendRaw({ t: 'p', full: true, d: me.presence }); // after a reconnect
+        if (!WATCHING && Object.keys(me.presence).length) sendRaw({ t: 'p', full: true, d: me.presence }); // after a reconnect
         clearInterval(pingT); pingT = setInterval(() => { if (ws && ws.readyState === 1) ws.send('ping'); }, 20000);
         hooks.onHello([...peers.keys()]);
         toDrops({ list: Array.isArray(m.drops) ? m.drops : [], now: m.now, hello: true }); // every hello replaces the list (a reconnect may have missed changes)
         if (typeof m.map === 'string') hooks.onMap(m.map, '', true);
+        hooks.onWatching(m.watching | 0);
         notify(true);
       } else if (m.t === 'join') {
         // a player already on the list keeps what we know of them (an older server announced every reconnect as a join)
@@ -213,6 +219,8 @@
         hooks.onSig(m.from, m.d);
       } else if (m.t === 'map' && typeof m.map === 'string') {
         hooks.onMap(m.map, m.peer || '', false);
+      } else if (m.t === 'watching') {
+        hooks.onWatching(m.n | 0);
       } else if (m.t === 'drops') {
         toDrops(m);
       } else if (m.t === 'ice' && Array.isArray(m.iceServers)) {
@@ -234,7 +242,7 @@
           if (sent[k] !== j) { sent[k] = j; d[k] = v; changed = true; }
         }
         me = { ...me, presence: { ...me.presence, ...obj } };
-        if (changed && joined) sendRaw({ t: 'p', d });
+        if (changed && joined && !WATCHING) sendRaw({ t: 'p', d }); // (the room would not read it)
         return Promise.resolve();
       },
       onPeers(cb, onDead) {
@@ -340,7 +348,7 @@
         c.audio.muted = true;
       } catch { unwire(c); c.audio.muted = false; c.audio.volume = Math.min(1, vol); }
     }
-    const supported = typeof RTCPeerConnection === 'function' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    const supported = !WATCHING && typeof RTCPeerConnection === 'function' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
     function play(a) { const p = a.play(); if (p && p.catch) p.catch(() => blocked.add(a)); }
     const unblock = () => { for (const a of blocked) { blocked.delete(a); play(a); } if (actx && actx.state === 'suspended') actx.resume().catch(() => {}); };
@@ -636,7 +644,7 @@
     document.documentElement.classList.toggle('net-public', kind === 'public');
     room = makeRoom(code, {
       onHello: l => voice.onHello(l), onJoin: p => voice.onJoin(p), onLeave: p => voice.onLeave(p), onSig: (f, d) => voice.onSig(f, d),
-      onCount: n => ui.count(n), onFatal: why => ui.fatal(why), onMap: (map, by, hello) => ui.roomMap(map, by, hello),
+      onCount: n => ui.count(n), onWatching: n => ui.watching(n), onFatal: why => ui.fatal(why), onMap: (map, by, hello) => ui.roomMap(map, by, hello),
     });
     voice.bind(room, kind);
     resolveRoom(room);
@@ -708,7 +716,7 @@
       .fe-bar .fe-code-in { width: 136px; flex: none; min-height: 44px; padding: 0 12px; font: 600 17px/1 var(--f-label, sans-serif); letter-spacing: .08em; }
       .fe-bar .fe-code-in::placeholder { text-transform: none; letter-spacing: 0; color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-home .fe-status:empty { display: none; }
-      .fe-hint { margin: 0; min-height: 20px; font-size: 16px; line-height: 1.3; color: var(--bone-dim, rgba(232,228,218,.7)); }
+      .fe-hint { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 18px; margin: 0; min-height: 20px; font-size: 16px; line-height: 1.3; color: var(--bone-dim, rgba(232,228,218,.7)); }
       .fe-hint b { margin-right: 6px; font-weight: 600; color: var(--signal, #ffb347); }
       .fe-status:not(:empty) + .fe-hint { display: none; }
       .fe-panel-t em { font: 600 17px/1 var(--f-label, sans-serif); font-style: normal; color: var(--signal, #ffb347); white-space: nowrap; display: none; }
@@ -792,6 +800,7 @@
       .fe-cta:active:not(:disabled) { transform: translateY(1px); }
       .fe-cta:focus-visible { outline: 2px solid var(--bone, #e8e4da); outline-offset: 3px; }
       .fe-cta:disabled { cursor: default; opacity: .55; }
+      .fe-also { display: flex; flex-wrap: wrap; gap: 10px; }
       .fe-btn { appearance: none; border: 1px solid var(--line, rgba(232,228,218,.2)); background: rgba(11,13,15,.6); color: var(--bone, #e8e4da); border-radius: 2px;
         font: 600 14px/1 var(--f-label, sans-serif); letter-spacing: .1em; text-transform: uppercase; padding: 12px 15px; cursor: pointer; white-space: nowrap;
         transition: border-color .15s ease, background .15s ease, color .15s ease; }
@@ -800,6 +809,9 @@
       .fe-btn:focus-visible { outline: 2px solid var(--signal, #ffb347); outline-offset: 2px; }
       .fe-btn:disabled { cursor: default; opacity: .5; }
       .fe-status { min-height: 20px; margin: 0; font-size: 16px; line-height: 1.3; color: var(--bone-dim, rgba(232,228,218,.64)); }
+      .fe-status a { color: var(--bone, #e8e4da); text-underline-offset: 3px; }
+      .fe-status a:hover { color: var(--signal, #ffb347); }
+      .fe-status a:focus-visible, .fe-agents:focus-visible { outline: 2px solid var(--signal, #ffb347); outline-offset: 2px; }
       .fe-status.err { color: var(--alarm, #ff5a40); }
       .fe-status.busy::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 10px; border-radius: 50%; background: var(--signal, #ffb347); animation: net-pulse 1s ease-in-out infinite; }
 
@@ -945,6 +957,7 @@
       .net-online[hidden] { display: none; }
       .net-online i { width: 6px; height: 6px; border-radius: 50%; background: var(--signal, #ffb347); animation: net-pulse 2.4s ease-in-out infinite; }
       .net-online b { font-weight: 600; color: var(--bone, #e8e4da); }
+      .net-online em { font-style: normal; }
 
       /* while the first screen is up, only the 3D scene shows behind it */
       html.net-gate-open #ui, html.net-gate-open #boot { visibility: hidden; }
@@ -1007,7 +1020,7 @@
             <h2 class="fe-h">Private room</h2>
             <p class="fe-lead" data-fe="r-lead"></p>
             <div class="fe-room-h"><div class="fe-code"><span>Room</span><b data-fe="code"></b><em data-fe="count"></em></div><button type="button" class="fe-btn" data-act="copy">Copy invite</button></div>
-            <div class="fe-go"><button type="button" class="fe-cta" data-act="join"><span data-fe="r-go">Start match</span><small data-fe="r-sub"></small></button><p class="fe-status" role="status"></p></div>
+            <div class="fe-go"><button type="button" class="fe-cta" data-act="join"><span data-fe="r-go">Start match</span><small data-fe="r-sub"></small></button><div class="fe-also"><button type="button" class="fe-btn" data-act="watch">Watch</button><button type="button" class="fe-btn" data-act="copy-watch">Copy watch link</button></div><p class="fe-status" role="status"></p></div>
             <div class="fe-teams" data-fe="teams"></div>
             <p class="fe-idle" data-fe="idle"></p>
           </div>
@@ -1031,7 +1044,7 @@
         <section class="fe-screen fe-home" data-s="home" aria-label="Play">
           <div class="fe-panels" role="group" aria-label="Pick a map to play" data-fe="panels"></div>
           <p class="fe-status" role="status"></p>
-          <p class="fe-hint" data-fe="q-hint"></p>
+          <p class="fe-hint"><span data-fe="q-hint"></span><a class="fe-agents" href="/?agent=1">AI agent? Start here</a></p>
           <div class="fe-bar">
             <div class="fe-seg" role="group" aria-label="Mode" data-fe="q-modes"></div>
             <div class="fe-seg" role="group" aria-label="Gun" data-fe="q-guns"></div>
@@ -1044,6 +1057,7 @@
       </main>
       <footer class="fe-foot" hidden>
         <button type="button" class="fe-btn" data-act="leave">Leave room</button>
+        <a class="fe-agents" data-fe="r-agent" href="/?agent=1">AI agent? Start here</a>
       </footer>`;
     const $ = s => gate.querySelector(s);
     const nameIn = $('[data-net="name"]'), codeIn = $('[data-net="code"]');
@@ -1083,6 +1097,7 @@
     /* The update log: what changed in the game and when, newest first. It sits folded at the very bottom of Settings, for
        whoever goes looking (the "what's new" card for players is news.js). Add a new entry at the top with each release. */
     const UPDATES = [
+      ['22 Dec 2026', ['Watch a private room without playing: press Watch in its lobby, or open its watch link. Fly over the map or follow a player, with everybody\'s name and health on the screen. Up to ten can watch; they take no player\'s place, and the players see how many there are', 'A full private room can be watched instead', 'AI agents are given the whole guide when they come in: AI agent? Start here, on the first screen, in a room and in Settings', 'Leaving a room frees your place at once']],
       ['22 Dec 2026', ['The mouse is taken by your first click in every match. After another map, a switch of sides or a reload, the game could go without it for the whole match', 'Leaving the solo mission goes to the maps or to its own options, never to the old lobby', 'The map you are about to play says which mode and gun you will play with, and a line under the maps says what the mode is', 'One click to play: the first screen is the five maps, and clicking one starts a match there. Your mode and gun are remembered and sit in a bar under the maps', 'Team deathmatch puts you on the smaller side. Switch team is on the pause screen', 'Play with friends makes a room at once and copies its link. Typing a room code joins as soon as the sixth character is in', 'A room has one Start button, and the Red and Blue buttons if you want to pick your side', 'Solo mission starts straight away; Mission options on its pause screen has the difficulty and Holdout', 'A loading screen with the map, what is starting and a Cancel button', 'Solo: Deploy, Settings and Controls can be clicked again on screens of about 1440 to 1920 pixels', 'What\'s new no longer covers the screen by itself: a dot beside it says there is something new', 'Beta and fullscreen are in Settings', 'AI agents (their names end in [AI]) play more like people: they only know of you if they see or hear you, they need a moment to react and turn, and they miss']],
       ['8 Dec 2026', ['Voice chat has two channels in Team deathmatch: V talks to your team, T talks to everyone in the match, both teams. One at a time: the other key moves your mic across, the same key switches it off. The mic line says Team or Everyone, and a player talking to everyone is tagged All (red when they are on the other team). On touch screens, MIC is your team and ALL is everyone. In Deathmatch both keys talk to everyone', 'Sniper: 0.9 seconds between shots (it was 1.4)']],
       ['24 Nov 2026', ['A fifth map: Area 51, a fenced motor pool in the open desert at noon. Every flat roof can be walked on: steel stairs climb the barracks and the east wing, and the lower roofs beside them are there to drop onto. Trucks, containers, a turning radar, and canopies and a camo net that move in the wind', 'The first time you come into a match, seven seconds over the whole map with its name and the mode. Press Space twice (or tap twice) to skip it', 'What\'s new comes up once after an update, and again from Latest updates! beside the name on the first screen', 'Guns drop when a player goes down, and lie there for a minute. Walk up to one and hold G to swap it for what is in your hands: you can carry two guns, two of the same gun, or a gun and the knife, and the gun keeps its rounds (two of a kind share their spare). B opens your bag at the bottom right: drag (or the arrow keys) to change which is 1 and which is 2. The gun to come back with is chosen on the card shown when you are down', 'Kills and deaths stay right all evening: a kill on a player whose connection drops and comes back still counts, a reload (or a page the browser reloads by itself, or a map change) brings back your kills for the round, and a new round starts at zero even for anyone who was in the menus when it began', 'Team deathmatch: kills stay with the team they were made for. Change sides and your old team keeps them, as a row of their own', 'The kill feed says when someone is back, reloaded, or joined the other team', 'Ctrl+R no longer reloads the page in the middle of play (Ctrl is a crouch key); pause first to reload']],
@@ -1120,7 +1135,7 @@
       const pane = document.querySelector('[data-pane="settings"]'); if (!pane) return; clearInterval(logWait);
       const d = document.createElement('details'); d.className = 'net-log';
       d.innerHTML = '<summary>Update log</summary>' + logHtml();
-      const ai = document.createElement('p'); ai.className = 'panel-note'; ai.innerHTML = '<a class="fe-agents" href="/agent.txt">AI agents can play: how</a>'; pane.appendChild(ai);
+      const ai = document.createElement('p'); ai.className = 'panel-note'; ai.innerHTML = '<a class="fe-agents" href="/?agent=1">AI agent? Start here</a>'; pane.appendChild(ai);
       pane.appendChild(d);
       const keys = document.querySelector('[data-pane="controls"]'); if (keys) { const c = document.createElement('p'); c.className = 'panel-note'; c.textContent = CREDITS; keys.appendChild(c); }
     }, 500);
@@ -1141,7 +1156,7 @@
     });
     const talk = document.createElement('div'); talk.className = 'net-talk';
 
-    let count = 0, busy = false, joining = false;
+    let count = 0, watchers = 0, busy = false, joining = false;
     /* Maps. The game builds one map per page load (see web/maps.js), so playing another reloads the page into it. Picking
        a map card only marks it; the reload comes with Find match (or with joining a room that plays another map). */
     const maps = window.__saltlineMaps || { list: [{ id: 'terminal', name: 'Saltline Terminal' }], id: 'terminal', ready: Promise.resolve('terminal'), name: () => 'Saltline Terminal', choose: () => false };
@@ -1162,6 +1177,8 @@
     const guns = window.__SALTLINE_GUNS;
     const cur = () => gate.querySelector(`.fe-screen[data-s="${screen}"]`);
     const status = (t, kind) => { const el = cur() && cur().querySelector('.fe-status'); if (!el) return; el.textContent = t || ''; el.className = 'fe-status' + (kind ? ' ' + kind : ''); };
+    // a room with no place left can still be watched
+    const fullRoom = code => { status(`Room ${code} is full (${MAX} players). `, 'err'); const a = document.createElement('a'); a.href = '/r/' + code + '?watch=1'; a.textContent = 'Watch it instead'; cur().querySelector('.fe-status').append(a); };
     const setBusy = b => { busy = b; for (const x of allBtns()) x.disabled = b; };
     function show(s) {
       screen = s; gate.dataset.screen = s;
@@ -1181,7 +1198,11 @@
     }
     function fail(text, to = 'home') { gate.hidden = false; show(to); setBusy(false); status(text, 'err'); }
     const waitMatch = (mode, map, text) => { const m = maps.list.find(x => x.id === map); wait(maps.name((m && m.replaces) || map), modeName(mode), map, text); };
+    // off to another page, for good: the room is told first. Left to the browser, a page's socket can stay open for up to fifteen
+    // seconds, and this player's place with it. (Not on a reload or a change of map: there the same player comes straight back)
+    const goFrom = path => { resume.clear(); if (room) room.leave(); location.assign(path); };
     const showGate = () => {
+      if (WATCHING && session.kind === 'private') { goFrom('/r/' + session.code); return; }   // done watching: into the lobby, with a player's seat
       const s = session.kind === 'private' ? 'room' : 'home';
       if (screen !== s || gate.hidden) show(s);
       if (!gate.hidden) return;
@@ -1271,6 +1292,7 @@
       }
       return ul;
     }
+    const watchText = () => (watchers ? ' · ' + watchers + ' watching' : '');
     let teamSig = '';
     function paintRoom() {
       const all = people(), ok = room && room.connected();
@@ -1280,7 +1302,8 @@
       gunRow($('[data-fe="r-guns"]'));
       modeRows($('[data-fe="r-modes"]'), () => pick.roomMode, v => { pick.roomMode = v; roomModeSet = true; }, counts);
       $('[data-fe="code"]').textContent = session.code || '';
-      $('[data-fe="count"]').textContent = ok ? all.length + '/' + MAX : 'Connecting';
+      $('[data-fe="count"]').textContent = ok ? all.length + '/' + MAX + watchText() : 'Connecting';
+      $('[data-fe="r-agent"]').href = '/r/' + session.code + '?agent=1';
       mapCards($('[data-fe="r-maps"]'), () => pick.askMap || pick.roomMap, askMap);
       const tdm = pick.roomMode === 'tdm', teams = $('[data-fe="teams"]');
       const sig = [pick.roomMode, ok, busy, all.map(e => [e.n, e.m, e.tm, e.k, e.c, e.me].join(',')).join(';')].join('|');
@@ -1295,7 +1318,7 @@
         $('[data-fe="r-sub"]').textContent = !ok ? 'Connecting to the room…' : on ? on + (on === 1 ? ' player' : ' players') + ' in the match' : tdm ? 'Puts you on the smaller side' : 'Everyone for themselves';
         $('[data-fe="r-lead"]').textContent = others ? (on ? 'The match is on. Jump in.' : 'Start when you are ready. The others can join at any time.') : copied() ? 'Invite link copied. Send it to your friends.' : 'Send the invite to your friends. They can join at any time.';
       }
-      $('[data-act="join"]').disabled = busy || !ok;
+      $('[data-act="join"]').disabled = $('[data-act="watch"]').disabled = busy || !ok;
     }
     const copied = () => { try { return sessionStorage.getItem('saltline.invited') === session.code; } catch { return false; } };
     /* The room's map. Anyone in the lobby can change it; the server tells everyone and every page reloads into the new map,
@@ -1430,6 +1453,20 @@
       };
     })();
 
+    /* Watching: the way in, once the room has answered and the map is up. The game shows the match (scripts/watch-hooks.mjs)
+       and web/watch.js moves the camera; the page never joins. Leaving goes to the room's lobby (showGate). */
+    async function watchMatch() {
+      const m = maps.list.find(x => x.id === mapId());
+      joining = true; wait(maps.name((m && m.replaces) || mapId()), 'Watching room ' + session.code, mapId(), loadingText());
+      for (;;) {
+        if (session.kind === 'dead') { joining = false; return; }   // (fatal() has said why)
+        const W = window.__SALTLINE_WATCH;
+        if (W && room && room.connected() && gameState() === 'title' && W.start(pick.roomMode)) break;
+        await sleep(150);
+      }
+      joining = false; setBusy(false); gate.hidden = true;
+    }
+
     async function joinMatch(mode, team, { intro = true } = {}) {
       joining = true;
       const introDone = intro && !mapIntro.seen ? await mapIntro.play(mode) : null;
@@ -1504,7 +1541,7 @@
       try {
         const info = await (await fetch('/api/rooms/' + code)).json();
         if (!info.exists) status(`No room ${code}. It may have expired.`, 'err');
-        else if (info.players >= info.max) status(`Room ${code} is full (${info.max} players).`, 'err');
+        else if (info.players >= info.max) fullRoom(code);
         else if (maps.switchBuild && (info.build || 'old') !== (maps.build || 'old')) { status(info.build === 'beta' ? 'Room ' + code + ' plays Beta: switching to Beta…' : 'Room ' + code + ' plays the normal game: switching to it…', 'busy'); maps.switchBuild(info.build || 'old', '/r/' + code); return; } // the room plays the other build: switch to it, then join
         else if (info.map && info.map !== mapId() && maps.list.some(m => m.id === info.map)) { status('Loading ' + maps.name(info.map) + '…', 'busy'); visit(info.map, '/r/' + code); return; } // the room plays another map: load it, then join
         else { status(''); setBusy(false); enterPrivate(code, info); return; }
@@ -1547,8 +1584,10 @@
       else if (a === 'cancel') { resume.clear(); location.assign('/'); }   // (a fresh page: whatever was on its way is dropped)
       else if (a === 'create') createRoom();
       else if (a === 'join') joinFromRoom(-1);
-      else if (a === 'leave') { resume.clear(); location.assign('/'); }
+      else if (a === 'leave') goFrom('/');
+      else if (a === 'watch') goFrom('/r/' + session.code + '?watch=1');   // (a fresh page, so this one's place among the players is free)
       else if (a === 'copy') copyInvite(b, 'Copy invite');
+      else if (a === 'copy-watch') copyInvite(b, 'Copy watch link', true);
       else if (a === 'map-yes') changeMap(pick.askMap);
       else if (a === 'map-no') { pick.askMap = ''; $('[data-fe="map-ask"]').hidden = true; paint(); }
       else if (a === 'settings') openSettings();
@@ -1556,8 +1595,8 @@
     });
     // the room's invite link to the clipboard; the button says so for a moment. Where the clipboard is refused, the button
     // shows the link itself so it can be read out
-    function copyInvite(b, label) {
-      const link = location.origin + '/r/' + session.code;
+    function copyInvite(b, label, watch) {
+      const link = location.origin + '/r/' + session.code + (watch ? '?watch=1' : '');
       const done = ok => { // the link as typed: no capitals, no letter spacing
         b.textContent = ok ? 'Link copied' : link; b.style.textTransform = b.style.letterSpacing = ok ? '' : 'none';
         setTimeout(() => { b.textContent = label; b.style.textTransform = b.style.letterSpacing = ''; }, ok ? 1600 : 6000);
@@ -1655,11 +1694,12 @@
     // everyone in the same mode (in a private room, players still in the lobby or in the other mode aren't counted).
     const online = (() => {
       const el = document.createElement('div'); el.className = 'net-online'; el.hidden = true;
-      el.innerHTML = '<i></i><span><b></b> in this match</span>';
-      const numEl = el.querySelector('b');
+      el.innerHTML = '<i></i><span><b></b> in this match<em></em></span>';
+      const numEl = el.querySelector('b'), watchEl = el.querySelector('em');
       const live = p => p && (p.m === 'dm' || p.m === 'tdm') && Array.isArray(p.p);
       function inMatch() {
         if (!room || !room.connected()) return 0;
+        if (WATCHING) { const M = window.__SALTLINE_MATCH; return room.peers().filter(x => !x.sameTab && live(x.presence) && x.presence.m === (M && M.mode)).length; }
         const mine = room.mine() || {};
         if (!live(mine)) return 1;
         return room.peers().filter(x => x.sameTab || (live(x.presence) && x.presence.m === mine.m)).length;
@@ -1670,8 +1710,9 @@
         if (show && el.parentNode !== box) box.appendChild(el);
         if (el.hidden === show) el.hidden = !show;
         if (!show) return;
-        const num = String(Math.max(1, inMatch()));
+        const num = String(Math.max(WATCHING ? 0 : 1, inMatch())), w = watchText();
         if (numEl.textContent !== num) numEl.textContent = num;
+        if (watchEl.textContent !== w) watchEl.textContent = w;
       };
     })();
 
@@ -1730,10 +1771,10 @@
         const acts = paused.querySelector('.m-actions');
         if (acts) {
           const box = document.createElement('div'); box.className = 'net-invite';
-          box.innerHTML = '<span><small>Invite to this room</small><b></b></span><button type="button" class="btn small">Copy link</button>';
+          box.innerHTML = '<span><small>' + (WATCHING ? 'Watch link to this room' : 'Invite to this room') + '</small><b></b></span><button type="button" class="btn small">Copy link</button>';
           box.querySelector('b').textContent = session.code;
           const b = box.querySelector('button');
-          b.addEventListener('click', ev => { ev.stopPropagation(); copyInvite(b, 'Copy link'); });
+          b.addEventListener('click', ev => { ev.stopPropagation(); copyInvite(b, 'Copy link', WATCHING); });
           acts.before(box);
         }
       }
@@ -1764,7 +1805,8 @@
         startRoom(code, 'private');
         show('room'); gate.hidden = false;
         if (room) room.onPeers(() => { if (screen === 'room' && !gate.hidden) paintRoom(); });
-        const again = resume.get();
+        const again = WATCHING ? null : resume.get();
+        if (WATCHING) watchMatch();
         if (again && again.kind === 'private' && again.code === code) {   // reloaded in the middle of this room's match: straight back in
           pick.roomMode = again.mode === 'dm' ? 'dm' : 'tdm'; roomModeSet = true;
           waitMatch(again.mode, mapId(), 'Back into the match…');
@@ -1807,6 +1849,7 @@
         if (!gate.hidden && screen === 'room') { setBusy(true); status((who === 'You' ? 'Moving' : who + ' changed the map. Moving') + ' the room to ' + maps.name(map) + '…', 'busy'); }
         visit(map, '/r/' + code);
       },
+      watching(n) { watchers = n; if (screen === 'room' && !gate.hidden) paintRoom(); },
       count(n) { if (n !== count) { count = n; if (screen === 'room' && !gate.hidden) paintRoom(); } },
       fatal(why) {
         const { code, kind } = session, mode = session.mode || 'dm';
@@ -1819,7 +1862,8 @@
         history.replaceState(null, '', '/');
         show('home'); gate.hidden = false; setBusy(false);
         codeIn.value = code;
-        status(why === 'full' ? `Room ${code} is full (${MAX} players).` : why === 'not_found' ? `No room ${code}. It may have expired.` : 'Could not join that room.', 'err');
+        if (why === 'full' && !WATCHING) { fullRoom(code); return; }
+        status(why === 'full' ? `Room ${code} has as many watching as it can take.` : why === 'no_watching' ? 'Only private rooms can be watched.' : why === 'not_found' ? `No room ${code}. It may have expired.` : 'Could not join that room.', 'err');
       },
     };
   })();

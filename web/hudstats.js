@@ -81,7 +81,7 @@
     if (touch) { el.style.left = Math.round(r.left) + 'px'; el.style.right = 'auto'; } else { el.style.right = Math.round(innerWidth - r.right) + 'px'; el.style.left = 'auto'; }
   }
   function inMatch() {
-    try { const M = window.__SALTLINE_MATCH, G = window.__G; return !!(M && M.live && G && G.game && G.game.state === 'playing'); } catch { return false; }
+    try { const M = window.__SALTLINE_MATCH, G = window.__G; return !!(M && M.on && G && G.game && G.game.state === 'playing'); } catch { return false; }
   }
   function tick() {
     const now = performance.now(), on = inMatch();

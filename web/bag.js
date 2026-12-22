@@ -208,7 +208,7 @@
   function clearGround() { for (const id of [...ground.keys()]) removeItem(id); if (ringMesh) ringMesh.visible = false; }
   const serverNow = () => (room && room.serverNow ? room.serverNow() : Date.now());
   const left = it => it.at + TTL - serverNow();
-  const here = it => { const m = M(); return !!(m && m.live && it.md === m.mode && it.rd === m.round); };
+  const here = it => { const m = M(); return !!(m && m.on && it.md === m.mode && it.rd === m.round); };
 
   function onDrops(d) {
     if (!d) return;
@@ -625,13 +625,28 @@
   window.addEventListener('contextmenu', e => { if (drawerOpen) e.preventDefault(); }, true);
 
   /* ------------------------------------------------------------------ every frame */
+  // the guns on the ground: built when their model is there, blinking at the end, gone after a minute; each with its glint
+  function drawGround(now) {
+    const blinkOn = still() ? true : Math.floor(now / 140) % 2 === 0, cm = G.camera && G.camera.matrixWorld.elements, ts = now / 1000, calm = still();
+    for (const [id, e] of ground) {
+      const l = left(e.it);
+      if (l <= 0) { removeItem(id); continue; }
+      if (!e.built && !build(e)) continue;
+      e.obj.visible = here(e.it) && (l > BLINK || blinkOn);
+      if (e.glint && e.obj.visible && cm) {
+        const d = Math.hypot(cm[12] - e.it.x, cm[13] - e.it.y, cm[14] - e.it.z), fade = d >= GLINT_FAR ? 0 : d <= GLINT_FADE ? 1 : 1 - (d - GLINT_FADE) / (GLINT_FAR - GLINT_FADE);
+        e.glint.visible = fade > 0;
+        if (fade > 0) { const pulse = calm ? 0.55 : 0.42 + 0.3 * (0.5 + 0.5 * Math.sin(ts * 3.6 + e.glint.userData.phase)); e.glint.material.opacity = pulse * fade; const sz = Math.min(0.42, 0.13 + d * 0.012); e.glint.scale.set(sz, sz, 1); }
+      }
+    }
+  }
   let lastKeep = 0, lastT = 0, capsN = 0;
   function frame() {
     requestAnimationFrame(frame);
     const now = performance.now(), dt = Math.min(0.1, (now - (lastT || now)) / 1000); lastT = now;
     if (!G) return;
     const live = on();
-    if (!live) { if (drawerOpen) closeDrawer(); if (panel) panel.classList.remove('on'); if (pickBtn) pickBtn.classList.remove('near'); if (ringMesh) ringMesh.visible = false; if (groundRoot) groundRoot.visible = false; return; }
+    if (!live) { if (drawerOpen) closeDrawer(); if (panel) panel.classList.remove('on'); if (pickBtn) pickBtn.classList.remove('near'); if (ringMesh) ringMesh.visible = false; const m = M(), look = !!(m && m.watching && ensureRoot()); if (groundRoot) groundRoot.visible = look; if (look) drawGround(now); return; }   // (a watcher sees the guns on the ground, and carries nothing)
     if (!ensureRoot()) return;
     ui(); groundRoot.visible = true;
     // the game and the bag agree: the rounds in the gun out go back to its slot
@@ -648,19 +663,7 @@
       }
       if (now - lastKeep > 1500) { lastKeep = now; keep(); }
     }
-    // the guns on the ground: built when their model is there, blinking at the end, gone after a minute; each with its glint
-    const blinkOn = still() ? true : Math.floor(now / 140) % 2 === 0, cm = G.camera && G.camera.matrixWorld.elements, ts = now / 1000, calm = still();
-    for (const [id, e] of ground) {
-      const l = left(e.it);
-      if (l <= 0) { removeItem(id); continue; }
-      if (!e.built && !build(e)) continue;
-      e.obj.visible = here(e.it) && (l > BLINK || blinkOn);
-      if (e.glint && e.obj.visible && cm) {
-        const d = Math.hypot(cm[12] - e.it.x, cm[13] - e.it.y, cm[14] - e.it.z), fade = d >= GLINT_FAR ? 0 : d <= GLINT_FADE ? 1 : 1 - (d - GLINT_FADE) / (GLINT_FAR - GLINT_FADE);
-        e.glint.visible = fade > 0;
-        if (fade > 0) { const pulse = calm ? 0.55 : 0.42 + 0.3 * (0.5 + 0.5 * Math.sin(ts * 3.6 + e.glint.userData.phase)); e.glint.material.opacity = pulse * fade; const sz = Math.min(0.42, 0.13 + d * 0.012); e.glint.scale.set(sz, sz, 1); }
-      }
-    }
+    drawGround(now);
     // the take, if its answer is slow: ask for the list (the answer settles it); in the end, give up on it
     const p = bag.pending;
     if (p && !p.asked && now - p.t0 > 2500) { p.asked = true; if (room) room.askDrops(); }     // asked after the take on the same connection, so the answer comes after it

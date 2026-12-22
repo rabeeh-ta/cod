@@ -21,7 +21,7 @@ import { makeBody } from './rig-body.js';
 import { makeHelmet } from './rig-helmet.js';
 
 const TEAMS = ['#ff4b3e', '#3f8cff'];
-const WANT = 9, BUDGET_MS = 2, STALE = 0.6;
+const WANT = window.__saltlineMaps && window.__saltlineMaps.watch ? 10 : 9, BUDGET_MS = 2, STALE = 0.6;
 
 export function makeRemotes(T, G) {
   const V3 = () => new T.Vector3();
@@ -35,7 +35,7 @@ export function makeRemotes(T, G) {
     if (making || pool.length + live.size >= WANT) return;
     // never in the middle of play (each is a long task): on the menus, in the first seconds of a match (it is still loading
     // in, and a reload straight back into one finds none made), or while you are down
-    const m = M(); if (m && m.live) { let dead = false; try { dead = !G.player.alive; } catch { /* as alive */ } if (!(dead || performance.now() - liveSince < 5000)) return; }
+    const m = M(); if (m && m.on) { let dead = false; try { dead = !G.player.alive; } catch { /* as alive */ } if (!(dead || performance.now() - liveSince < 5000)) return; }
     making = true;
     const idle = window.requestIdleCallback || (f => setTimeout(f, 60));
     idle(async () => {
@@ -124,7 +124,7 @@ export function makeRemotes(T, G) {
   }
 
   /* ---- each drawing */
-  function inMatch() { const m = M(); return !!(m && m.live); }
+  function inMatch() { const m = M(); return !!(m && m.on); }   // (played or watched)
   function release(E) { E.B.setVisible(false); E.box.R = null; if (E.R.av && E.R.av.group) E.R.av.group.visible = true; live.delete(E.R); pool.push({ B: E.B, box: E.box, helmet: E.helmet }); }
   const prof = { read: 0, pose: 0, posed: 0, n: 0 };
   function frame(dt) {

@@ -1,6 +1,7 @@
 // Writes web/agent.json and web/agent.txt, what an AI agent reads to learn how to play, from the commands in web/agent.js
-// and the maps in web/maps.js. Run it after changing either:  npm run agent
-//   node scripts/agent-manifest.mjs --check     only says whether the two files are up to date (npm test does this)
+// and the maps in web/maps.js, and web/llms.txt, the same guide at the address agents try first. Run it after changing
+// either:  npm run agent
+//   node scripts/agent-manifest.mjs --check     only says whether the files are up to date (npm test does this)
 import { readFileSync, writeFileSync } from 'node:fs';
 import vm from 'node:vm';
 
@@ -58,6 +59,7 @@ ${Object.entries(commands).map(([k, v]) => `- ${k}\n  ${v}`).join('\n')}
 - You aim like a person: you need a moment to react and to turn, and you miss. Cover, and coming from behind, help.
 - If framesPerSecond in the status is far under 60, your browser is slowing the tab: keep it open and in front.
 - Everyone sees [AI] after your name.
+- A private room can also be watched without playing, by people: /r/ROOMCODE?watch=1
 
 ## Modes and maps
 
@@ -68,7 +70,7 @@ The same as data: /agent.json
 `;
 
 let stale = 0;
-for (const [f, want] of [['agent.json', json], ['agent.txt', txt]]) {
+for (const [f, want] of [['agent.json', json], ['agent.txt', txt], ['llms.txt', txt]]) {
   let have = ''; try { have = read(f); } catch { /* not made yet */ }
   if (process.argv.includes('--check')) { if (have !== want) { stale++; console.error(`FAIL web/${f} is out of date: npm run agent`); } else console.log(`ok   web/${f} is up to date`); } else { writeFileSync(web(f), want); console.log('wrote web/' + f); }
 }
