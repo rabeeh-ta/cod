@@ -684,7 +684,7 @@
       /* home: the maps fill the screen, one click plays; the bar under them holds the rest */
       .net-gate[data-screen="home"] { background: var(--ink, #0b0d0f); gap: 14px; }
       .net-gate[data-screen="home"] .fe-body { align-self: stretch; display: grid; padding: 0; }
-      .fe-home { display: grid; grid-template-rows: minmax(300px, 1fr) auto auto; gap: 12px; min-width: 0; }
+      .fe-home { display: grid; grid-template-rows: minmax(300px, 1fr) auto auto auto; gap: 12px; min-width: 0; }
       .fe-panels { display: flex; gap: 4px; min-width: 0; }
       .fe-panel { position: relative; flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: 2px; overflow: hidden; cursor: pointer; text-align: left; color: var(--bone, #e8e4da); background: #15181b; transition: flex-grow .28s cubic-bezier(.2,.7,.2,1); }
       .fe-panel img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.72); transition: filter .2s ease; }
@@ -708,6 +708,22 @@
       .fe-bar .fe-code-in { width: 136px; flex: none; min-height: 44px; padding: 0 12px; font: 600 17px/1 var(--f-label, sans-serif); letter-spacing: .08em; }
       .fe-bar .fe-code-in::placeholder { text-transform: none; letter-spacing: 0; color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-home .fe-status:empty { display: none; }
+      .fe-hint { margin: 0; min-height: 20px; font-size: 16px; line-height: 1.3; color: var(--bone-dim, rgba(232,228,218,.7)); }
+      .fe-hint b { margin-right: 6px; font-weight: 600; color: var(--signal, #ffb347); }
+      .fe-status:not(:empty) + .fe-hint { display: none; }
+      .fe-panel-t em { font: 600 17px/1 var(--f-label, sans-serif); font-style: normal; color: var(--signal, #ffb347); white-space: nowrap; display: none; }
+      .fe-panel.last em, .fe-panel:hover em, .fe-panel:focus-visible em { display: block; }
+      .fe-panels:hover .fe-panel.last:not(:hover) em { display: none; }
+
+      /* on the way into a match or the mission: the map, what is starting, what is happening, Cancel */
+      .net-gate[data-screen="wait"] { background: var(--ink, #0b0d0f); }
+      .net-gate[data-screen="wait"] .fe-me { visibility: hidden; }
+      .net-gate[data-screen="wait"] .fe-body { align-self: end; padding-bottom: 7vh; }
+      .fe-wait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.5); }
+      .fe-wait::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(11,13,15,.86), rgba(11,13,15,.1) 70%); }
+      .fe-wait > div { position: relative; z-index: 1; display: grid; justify-items: start; gap: 12px; }
+      .fe-wait .fe-h { font-size: clamp(48px, 7vw, 104px); white-space: normal; } .fe-wait .fe-lead { margin: 0; font-size: 21px; color: var(--bone, #e8e4da); } .fe-wait .fe-status { font-size: 19px; margin-bottom: 6px; }
+      .net-gate[data-screen="wait"] .fe-top { position: relative; z-index: 1; }
 
       /* one of a short row: mode, gun */
       .fe-seg { display: inline-flex; border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; background: rgba(11,13,15,.6); }
@@ -890,7 +906,7 @@
         .fe-maps { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
         .fe-teams { grid-template-columns: minmax(0, 1fr); }
         .fe-panels { flex-direction: column; }
-        .fe-panel { min-height: 96px; }
+        .fe-panel { min-height: 96px; } .fe-panel .fe-panel-t em { display: none; }
         .fe-panel-t { bottom: 12px; left: 14px; gap: 2px; } .fe-panel-t small { min-height: 0; } .fe-panel-t b { font-size: 26px; }
         .fe-panel-t i { position: absolute; right: 0; bottom: 0; margin: 0; padding: 9px 18px 8px; font-size: 22px; }
         .fe-bar > * { flex: 1 1 100%; } .fe-gap { display: none; } .fe-bar .fe-code-in { width: 100%; flex: 1; } .fe-seg button { flex: 1; justify-content: center; padding: 0 8px; }
@@ -899,7 +915,7 @@
       }
       /* a phone on its side: the home screen in two columns, everything tighter, so the ways in fit without scrolling */
       @media (max-height: 500px) and (min-width: 560px) {
-        .net-gate[data-screen="home"] { gap: 8px; } .fe-home { grid-template-rows: minmax(150px, 1fr) auto auto; gap: 8px; }
+        .net-gate[data-screen="home"] { gap: 8px; } .fe-home { grid-template-rows: minmax(130px, 1fr) auto auto auto; gap: 8px; } .fe-hint { font-size: 14px; min-height: 0; }
         .fe-panel-t { left: 12px; bottom: 10px; } .fe-panel-t small { display: none; } .fe-panel-t i { font-size: 20px; padding: 8px 16px 7px; margin-bottom: 2px; }
         .fe-bar { gap: 6px; } .fe-seg button { padding: 0 9px; font-size: 15px; min-height: 40px; } .fe-bar .fe-btn { padding-left: 10px; padding-right: 10px; } .fe-bar .fe-code-in { width: 92px; min-height: 40px; font-size: 15px; padding: 0 8px; } .fe-bar .fe-btn { letter-spacing: .02em; }
         .fe-bar .fe-btn[data-act="solo"] { margin: 0; }
@@ -943,8 +959,8 @@
       .net-load .boot-bar { width: min(240px, 40vw); }
       html.net-scene .net-load { opacity: 0; }
       /* home: a line along the bottom edge, clear of the bar */
-      .net-gate[data-screen="home"] .net-load { left: 0; right: 0; bottom: 0; display: block; } .net-gate[data-screen="home"] .net-load .boot-sub { display: none; } .net-gate[data-screen="home"] .net-load .boot-bar { width: 100%; }
-      @media (max-width: 900px) { .net-gate:not([data-screen="home"]) .net-load { display: none; } }
+      .net-gate:not([data-screen="room"]) .net-load { left: 0; right: 0; bottom: 0; display: block; } .net-gate:not([data-screen="room"]) .net-load .boot-sub { display: none; } .net-gate:not([data-screen="room"]) .net-load .boot-bar { width: 100%; }
+      @media (max-width: 900px) { .net-gate[data-screen="room"] .net-load { display: none; } }
       /* fullscreen, bottom right of the front end and of the pause screen (the loading line sits above it until the scene is up) */
       .net-fs { position: fixed; z-index: 1001; right: max(var(--gr, 16px), 4vw); bottom: calc(max(18px, env(safe-area-inset-bottom)) + 2px); display: flex; align-items: center; gap: 10px;
         appearance: none; background: rgba(11,13,15,.6); border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; color: var(--bone, #e8e4da);
@@ -964,13 +980,17 @@
       html.net-public #ui .m-title { visibility: hidden !important; }
       /* the room lobby: solo lives on the first screen now */
       .mp-lobby [data-mp="solo"] { display: none !important; }
+      /* the game's own lobby is never shown: its buttons are pressed from here (press), the player sees these screens */
+      #ui .mp-lobby { visibility: hidden !important; }
+      html.net-solo #ui [data-mp="lobby"] { display: none !important; }
     `;
     document.head.appendChild(css);
 
-    /* The front end: two screens, and one click to play.
+    /* The front end: two screens and a loading one, and one click to play.
          home   the five maps, side by side: clicking one starts a match there, in the mode and with the gun in the bar under
                 them (all three are remembered). The bar also has Play with friends (makes a room at once, on the last map and
                 mode, and copies its link), a code box (joins at the sixth character) and Solo mission
+         wait   on the way in: the map, what is starting and what is happening, and Cancel
          room   a private room's lobby: its link, one Start / Join button, and what can be changed (map, mode, gun, side)
        In Team deathmatch the game puts the player on the smaller side (autoTeam); Switch team is on the pause screen, and a
        room's lobby also has a button for each side. After a match: a public one goes home, a private one to its lobby. */
@@ -1003,9 +1023,15 @@
           </div>
         </section>
 
+        <section class="fe-screen fe-wait" data-s="wait" aria-label="Loading" hidden>
+          <img alt="" data-fe="w-img">
+          <div><p class="fe-lead" data-fe="w-sub"></p><h2 class="fe-h" data-fe="w-title"></h2><p class="fe-status" role="status"></p><button type="button" class="fe-btn" data-act="cancel">Cancel</button></div>
+        </section>
+
         <section class="fe-screen fe-home" data-s="home" aria-label="Play">
           <div class="fe-panels" role="group" aria-label="Pick a map to play" data-fe="panels"></div>
           <p class="fe-status" role="status"></p>
+          <p class="fe-hint" data-fe="q-hint"></p>
           <div class="fe-bar">
             <div class="fe-seg" role="group" aria-label="Mode" data-fe="q-modes"></div>
             <div class="fe-seg" role="group" aria-label="Gun" data-fe="q-guns"></div>
@@ -1021,7 +1047,7 @@
       </footer>`;
     const $ = s => gate.querySelector(s);
     const nameIn = $('[data-net="name"]'), codeIn = $('[data-net="code"]');
-    const allBtns = () => [...gate.querySelectorAll('button, input')].filter(x => x !== nameIn);
+    const allBtns = () => [...gate.querySelectorAll('button, input')].filter(x => x !== nameIn && x.dataset.act !== 'cancel');
 
     // fullscreen: one button, bottom right, on these screens and on the pause screen. It takes the whole page, so these
     // screens stay on top of the game; the game's own Settings switch exits it the same way
@@ -1057,7 +1083,7 @@
     /* The update log: what changed in the game and when, newest first. It sits folded at the very bottom of Settings, for
        whoever goes looking (the "what's new" card for players is news.js). Add a new entry at the top with each release. */
     const UPDATES = [
-      ['22 Dec 2026', ['One click to play: the first screen is the five maps, and clicking one starts a match there. Your mode and gun are remembered and sit in a bar under the maps', 'Team deathmatch puts you on the smaller side. Switch team is on the pause screen', 'Play with friends makes a room at once and copies its link. Typing a room code joins as soon as the sixth character is in', 'A room has one Start button, and the Red and Blue buttons if you want to pick your side', 'Solo mission starts straight away; Mission options on its pause screen has the difficulty and Holdout', 'Solo: Deploy, Settings and Controls can be clicked again on screens of about 1440 to 1920 pixels', 'What\'s new no longer covers the screen by itself: a dot beside it says there is something new', 'Beta and fullscreen are in Settings']],
+      ['22 Dec 2026', ['The mouse is taken by your first click in every match. After another map, a switch of sides or a reload, the game could go without it for the whole match', 'Leaving the solo mission goes to the maps or to its own options, never to the old lobby', 'The map you are about to play says which mode and gun you will play with, and a line under the maps says what the mode is', 'One click to play: the first screen is the five maps, and clicking one starts a match there. Your mode and gun are remembered and sit in a bar under the maps', 'Team deathmatch puts you on the smaller side. Switch team is on the pause screen', 'Play with friends makes a room at once and copies its link. Typing a room code joins as soon as the sixth character is in', 'A room has one Start button, and the Red and Blue buttons if you want to pick your side', 'Solo mission starts straight away; Mission options on its pause screen has the difficulty and Holdout', 'A loading screen with the map, what is starting and a Cancel button', 'Solo: Deploy, Settings and Controls can be clicked again on screens of about 1440 to 1920 pixels', 'What\'s new no longer covers the screen by itself: a dot beside it says there is something new', 'Beta and fullscreen are in Settings']],
       ['8 Dec 2026', ['Voice chat has two channels in Team deathmatch: V talks to your team, T talks to everyone in the match, both teams. One at a time: the other key moves your mic across, the same key switches it off. The mic line says Team or Everyone, and a player talking to everyone is tagged All (red when they are on the other team). On touch screens, MIC is your team and ALL is everyone. In Deathmatch both keys talk to everyone', 'Sniper: 0.9 seconds between shots (it was 1.4)']],
       ['24 Nov 2026', ['A fifth map: Area 51, a fenced motor pool in the open desert at noon. Every flat roof can be walked on: steel stairs climb the barracks and the east wing, and the lower roofs beside them are there to drop onto. Trucks, containers, a turning radar, and canopies and a camo net that move in the wind', 'The first time you come into a match, seven seconds over the whole map with its name and the mode. Press Space twice (or tap twice) to skip it', 'What\'s new comes up once after an update, and again from Latest updates! beside the name on the first screen', 'Guns drop when a player goes down, and lie there for a minute. Walk up to one and hold G to swap it for what is in your hands: you can carry two guns, two of the same gun, or a gun and the knife, and the gun keeps its rounds (two of a kind share their spare). B opens your bag at the bottom right: drag (or the arrow keys) to change which is 1 and which is 2. The gun to come back with is chosen on the card shown when you are down', 'Kills and deaths stay right all evening: a kill on a player whose connection drops and comes back still counts, a reload (or a page the browser reloads by itself, or a map change) brings back your kills for the round, and a new round starts at zero even for anyone who was in the menus when it began', 'Team deathmatch: kills stay with the team they were made for. Change sides and your old team keeps them, as a row of their own', 'The kill feed says when someone is back, reloaded, or joined the other team', 'Ctrl+R no longer reloads the page in the middle of play (Ctrl is a crouch key); pause first to reload']],
       ['20 Nov 2026', ['Grenades: while you hold F, red dots show where it will fly up to the first thing it hits, a ring marks that spot and a small mark shows where it ends up; the two marks show through walls. Aim (right click) while holding it puts the grenade back', 'Grenades bounce less, and fly the same at any frame rate', 'Alpine: a grenade thrown high no longer ends up on top of a roof', 'A grenade thrown in at a window stays on that floor: near the ceiling it used to jump to the floor above', 'Deathmatch: choose your colour on the Quick play screen, in the room lobby and on the pause screen. A colour someone else has is crossed out and says who has it; whoever was in the room first keeps it', 'Settings → Peek: Hold, Mixed or Toggle. Crouch gets Mixed too: a tap toggles, a press held half a second works as hold', 'Team play: a player who leaves and comes back is one row on the board, and every round starts with nobody left over', 'Teammates\' footsteps are much quieter', 'The sniper scope comes up faster: 0.22 s, down from 0.34', 'Back works again on the team screen after leaving a match', 'Alpine: walk through the bushes; the garden fence behind the corner house on the north-west, the bush beside it and the back door of the ruin on the street are gone']],
@@ -1145,6 +1171,16 @@
       for (const sec of gate.querySelectorAll('.fe-status')) { sec.textContent = ''; sec.className = 'fe-status'; }
       paint();
     }
+    /* On the way in: the map, what is being started, what is happening, and a way out. Every start goes through it (a map, the
+       mission, back into a match after a reload), so the menus never sit there greyed out. fail() is the way back, with why. */
+    function wait(title, sub, map, text) {
+      show('wait');
+      $('[data-fe="w-title"]').textContent = title; $('[data-fe="w-sub"]').textContent = sub;
+      const m = maps.list.find(x => x.id === map), img = $('[data-fe="w-img"]'); img.src = '/maps/panels/' + ((m && m.replaces) || map) + '.jpg';
+      setBusy(true); status(text, 'busy');
+    }
+    function fail(text, to = 'home') { gate.hidden = false; show(to); setBusy(false); status(text, 'err'); }
+    const waitMatch = (mode, map, text) => { const m = maps.list.find(x => x.id === map); wait(maps.name((m && m.replaces) || map), modeName(mode), map, text); };
     const showGate = () => {
       const s = session.kind === 'private' ? 'room' : 'home';
       if (screen !== s || gate.hidden) show(s);
@@ -1171,14 +1207,15 @@
     function panels(host) {
       if (!host.firstChild) for (const m of maps.list) if ((maps.shown ? maps.shown(m) : !m.beta) || m.id === pick.map) {
         const plain = m.replaces || m.id, b = document.createElement('button'); b.type = 'button'; b.className = 'fe-panel'; b.dataset.map = m.id;
-        b.innerHTML = '<img alt="" decoding="async"><span class="fe-panel-t"><i>Play</i><b></b><small></small></span>';
+        b.innerHTML = '<img alt="" decoding="async"><span class="fe-panel-t"><i>Play</i><em></em><b></b><small></small></span>';
         const img = b.querySelector('img'); img.onerror = () => { img.onerror = null; img.src = '/maps/cards/' + m.id + '.jpg'; }; img.src = '/maps/panels/' + plain + '.jpg';
         b.querySelector('b').textContent = maps.name(plain); b.querySelector('small').textContent = MAP_INFO[m.id] || '';
         if (m.replaces) b.insertAdjacentHTML('beforeend', '<span class="fe-map-beta">Beta</span>');
         b.addEventListener('click', () => { if (busy) return; pick.map = m.id; paint(); findMatch(); });
         host.appendChild(b);
       }
-      for (const b of host.children) b.classList.toggle('last', b.dataset.map === pick.map);
+      const gun = guns && guns.list && guns.list.find(g => g.id === guns.choice()), what = modeName(pick.mode) + (gun ? ' · ' + (gun.short || gun.name) : '');
+      for (const b of host.children) { b.classList.toggle('last', b.dataset.map === pick.map); b.querySelector('em').textContent = what; }
     }
     // a map: its picture from above (web/maps/cards/), the name on a dark fade
     function mapCard(id, onPick) {
@@ -1315,6 +1352,8 @@
       modeRows($('[data-fe="q-modes"]'), () => pick.mode, v => { pick.mode = v; store.set('saltline.mode', v); });
       gunRow($('[data-fe="q-guns"]'));
       panels($('[data-fe="panels"]'));
+      const m = MODE_LIST.find(x => x.id === pick.mode), hint = $('[data-fe="q-hint"]'), name = document.createElement('b'); name.textContent = m.name;
+      hint.textContent = ''; hint.append(name, ' ' + m.blurb + ' Click a map to play.');
       if (screen === 'room') paintRoom();
     }
     const guess = mapId();
@@ -1409,14 +1448,14 @@
       if (busy) return;
       store.set('saltline.mode', mode);
       if (session.kind === 'public' && room && session.mode === mode) { // already in a public room for this mode: back into its match
-        setBusy(true); status('Joining the match…', 'busy');
+        waitMatch(mode, mapId(), 'Joining the match…');
         const ok = await joinMatch(mode, team);
-        if (ok) { gate.hidden = true; status(''); } else status('Could not join. Try again.', 'err');
         setBusy(false);
+        if (ok) gate.hidden = true; else fail('Could not join. Try again.');
         return;
       }
+      waitMatch(mode, mapId(), 'Finding a match…');
       if (session.kind) { visit(mapId(), '/?play=' + mode); return; } // the game connects once per page; start over, on the same map
-      setBusy(true); status('Finding a match…', 'busy');
       try {
         const r = await post('/api/quick', { map: mapId(), mode, build: maps.build || 'old' });
         if (!r.ok) throw new Error(String(r.status));
@@ -1424,13 +1463,13 @@
         startRoom(code, 'public'); session.mode = mode;
         status(gameState() === 'title' ? 'Joining the match…' : loadingText(), 'busy');
         const ok = await joinMatch(mode, team);
-        if (ok) { gate.hidden = true; status(''); } else status('Could not join. Check your connection and try again.', 'err');
-      } catch { joining = false; status('Could not reach the server. Check your connection and try again.', 'err'); }
-      setBusy(false);
+        setBusy(false);
+        if (ok) gate.hidden = true; else if (session.kind !== 'dead') fail('Could not join. Check your connection and try again.');
+      } catch { joining = false; fail('Could not reach the server. Check your connection and try again.'); }
     }
     function findMatch() {
       if (busy) return;
-      if (pick.map !== mapId()) { setBusy(true); status('Loading ' + maps.name(pick.map) + '…', 'busy'); store.set('saltline.mode', pick.mode); maps.choose(pick.map, '/?play=' + pick.mode); return; }
+      if (pick.map !== mapId()) { waitMatch(pick.mode, pick.map, 'Loading ' + maps.name(pick.map) + '…'); store.set('saltline.mode', pick.mode); maps.choose(pick.map, '/?play=' + pick.mode); return; }
       quickPlay(pick.mode);
     }
 
@@ -1489,19 +1528,23 @@
     // straight into the mission, with the difficulty last used; options = stay on its title screen (mission or holdout, difficulty)
     async function solo(options) {
       if (busy) return;
-      if (mapId() !== 'terminal') { setBusy(true); status('Loading Saltline Terminal…', 'busy'); visit('terminal', options ? '/?play=solo' : '/?play=solo&go=1'); return; } // the mission is set in the harbour
-      if (session.kind === 'public' || session.kind === 'private' || session.kind === 'dead') { location.assign(options ? '/?play=solo' : '/?play=solo&go=1'); return; } // (a room this page left: start clean)
+      const at = options ? '/?play=solo' : '/?play=solo&go=1';
+      wait('Solo mission', 'Saltline Terminal', 'terminal', gameState() === 'title' && mapId() === 'terminal' ? 'Starting…' : 'Loading the yard…');
+      if (mapId() !== 'terminal') { visit('terminal', at); return; } // the mission is set in the harbour
+      if (session.kind === 'public' || session.kind === 'private' || session.kind === 'dead') { location.assign(at); return; } // (a room this page left: start clean)
       if (!session.kind) { session.kind = 'solo'; resolveRoom(null); }
-      setBusy(true);
-      await press('.mp-lobby [data-mp="solo"]', 30000); // the game's solo title: difficulty, settings, Deploy
-      gate.hidden = true; setBusy(false);
+      document.documentElement.classList.add('net-solo');
+      const ok = await press('.mp-lobby [data-mp="solo"]', 60000); // the game's solo title: difficulty, settings, Deploy
+      if (!ok) { fail('The mission did not load. Try again.'); return; }
       if (!options) await press('#ui .m-screen[data-s="title"] [data-act="deploy"]');
+      gate.hidden = true; setBusy(false);
     }
     gate.addEventListener('click', ev => {
       const b = ev.target.closest('button'); if (!b || b.disabled) return;
       if (b.dataset.team) { joinFromRoom(+b.dataset.team); return; }
       const a = b.dataset.act;
       if (a === 'solo') solo();
+      else if (a === 'cancel') { resume.clear(); location.assign('/'); }   // (a fresh page: whatever was on its way is dropped)
       else if (a === 'create') createRoom();
       else if (a === 'join') joinFromRoom(-1);
       else if (a === 'leave') { resume.clear(); location.assign('/'); }
@@ -1535,8 +1578,23 @@
     // the solo title's "Multiplayer" button opens these screens instead of the game's own room lobby
     addEventListener('click', ev => {
       const b = ev.target.closest && ev.target.closest('[data-mp="to-lobby-title"]');
-      if (b) { ev.stopPropagation(); ev.preventDefault(); show(session.kind === 'private' ? 'room' : 'home'); showGate(); }
+      if (b) { ev.stopPropagation(); ev.preventDefault(); location.assign('/'); }
     }, true);
+
+    /* The mouse. A browser only gives it to a page the player has clicked on, and many matches start right after a page load
+       (another map, the other side, a reload). The game asks for it as the match starts, is refused, and then plays the whole
+       match without it, whatever is clicked later. So it does not ask before there has been a click (it then says "Click once
+       to capture the mouse", and that click takes it), and after a refusal every click in play asks again. */
+    (function mouse() {
+      const g = G(), input = g && g.input;
+      if (!input || typeof input.requestLock !== 'function') { setTimeout(mouse, 50); return; }
+      const ask = input.requestLock, ua = navigator.userActivation; let had = false;
+      document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement) had = true; });
+      input.requestLock = () => { if (had || !ua || ua.isActive) ask(); };
+      addEventListener('mousedown', ev => {
+        if (input.mode === 'drag' && !input.locked && !input.touch && gameState() === 'playing' && ev.target && ev.target.tagName === 'CANVAS') input.requestLock();
+      }, true);
+    })();
 
     // back to the title after a match: bring these screens up in the same tick, not on the next poll
     (function hook() {
@@ -1640,16 +1698,22 @@
       if ((session.kind === 'public' || session.kind === 'private') && onTitle && !joining && !inSettings && gate.hidden) showGate();
       if (fsBtn.hidden === fsWanted()) fsBtn.hidden = !fsWanted();
       if (screen === 'room' && !gate.hidden) paintRoom();
-      // solo: the way back to these screens. The solo title's "Multiplayer" button says where it goes, and the pause menu of a
-      // mission gets a Main menu button (a fresh page, so nothing of the mission carries over)
+      // solo: the ways out, the same two on each of its cards (paused, down, complete): Mission options is the mission's own
+      // title screen (mission or holdout, difficulty), Main menu is home. The game's own "Back to lobby" is hidden (.net-solo)
       const toMenu = document.querySelector('[data-mp="to-lobby-title"]');
       if (toMenu && toMenu.textContent !== 'Main menu') toMenu.textContent = 'Main menu';
-      const pauseActs = session.kind === 'solo' && document.querySelector('#ui [data-s="paused"] .m-actions');
-      if (pauseActs && !pauseActs.querySelector('[data-net-menu]')) {
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.netMenu = '1'; b.textContent = 'Main menu';
-        b.addEventListener('click', ev => { ev.stopPropagation(); location.assign('/'); });
-        pauseActs.append(b);
-        const lobby = [...pauseActs.children].find(x => x.textContent.trim() === 'Back to lobby'); if (lobby) lobby.textContent = 'Mission options';   // the mission's title screen: mission or holdout, difficulty
+      if (session.kind === 'solo') {
+        for (const card of document.querySelectorAll('#ui [data-s="paused"] .m-actions, #ui [data-s="dead"] .m-actions, #ui [data-s="complete"] .m-actions')) {
+          if (card.querySelector('[data-net-menu]')) continue;
+          for (const [label, to] of [['Mission options', '/?play=solo'], ['Main menu', '/']]) {   // (each a fresh page, so nothing of the mission carries over)
+            const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.netMenu = '1'; b.textContent = label;
+            b.addEventListener('click', ev => { ev.stopPropagation(); location.assign(to); });
+            card.append(b);
+          }
+        }
+        // the game's own lobby (Join deathmatch, Join Red) is not a screen of ours: should anything lead to it, go home
+        const menu = document.querySelector('#ui .menu') || document.querySelector('.menu');
+        if (onTitle && gate.hidden && !inSettings && menu && !menu.classList.contains('mp-solo')) location.assign('/');
       }
       // Team deathmatch: the other side, from the pause screen
       const live = window.__SALTLINE_MATCH, tdmOn = !!live && live.live && live.mode === 'tdm', acts0 = document.querySelector('#ui [data-s="paused"] .m-actions');
@@ -1703,8 +1767,8 @@
         const again = resume.get();
         if (again && again.kind === 'private' && again.code === code) {   // reloaded in the middle of this room's match: straight back in
           pick.roomMode = again.mode === 'dm' ? 'dm' : 'tdm'; roomModeSet = true;
-          setBusy(true); status('Back into the match…', 'busy');
-          joinMatch(again.mode, again.team, { intro: false }).then(ok => { setBusy(false); if (ok) { gate.hidden = true; status(''); } else { resume.clear(); status('Could not get back into the match. Join it again.', 'err'); paintRoom(); } });
+          waitMatch(again.mode, mapId(), 'Back into the match…');
+          joinMatch(again.mode, again.team, { intro: false }).then(ok => { setBusy(false); if (ok) gate.hidden = true; else { resume.clear(); if (session.kind !== 'dead') fail('Could not get back into the match. Join it again.', 'room'); } });
         }
         // maps.js already asked this room for its map before the game started; if that answer came too late, load the right map now
         Promise.all([fetch('/api/rooms/' + code).then(r => r.json()), maps.ready]).then(([info, now]) => {
@@ -1718,9 +1782,9 @@
       const again = !play && resume.get();
       if (again && again.kind === 'public' && CODE_RE.test(again.code)) {   // reloaded in the middle of a quick-play match: back into the same one
         if (again.map !== mapId() && maps.list.some(m => m.id === again.map)) { visit(again.map, '/'); return; }
-        pick.mode = again.mode; show('home'); gate.hidden = false; setBusy(true); status('Back into the match…', 'busy');
+        pick.mode = again.mode; gate.hidden = false; waitMatch(again.mode, mapId(), 'Back into the match…');
         startRoom(again.code, 'public'); session.mode = again.mode;
-        joinMatch(again.mode, again.team, { intro: false }).then(ok => { setBusy(false); if (ok) { gate.hidden = true; status(''); } else { resume.clear(); status('Could not get back into the match. Find another.', 'err'); } });
+        joinMatch(again.mode, again.team, { intro: false }).then(ok => { setBusy(false); if (ok) gate.hidden = true; else { resume.clear(); if (session.kind !== 'dead') fail('Could not get back into the match. Find another.'); } });
         return;
       }
       if (play === 'dm' || play === 'tdm') { pick.mode = play; show('home'); gate.hidden = false; quickPlay(play, side); }
@@ -1749,7 +1813,7 @@
         session.kind = 'dead'; session.code = '';
         if (kind === 'public') { // the open match filled up between finding it and joining: find another
           if (quickTry < 3) { visit(mapId(), '/?play=' + mode + '&try=' + (quickTry + 1)); return; }
-          show('home'); gate.hidden = false; status('Every open match filled up just now. Try again.', 'err');
+          fail('Every open match filled up just now. Try again.');
           return;
         }
         history.replaceState(null, '', '/');
