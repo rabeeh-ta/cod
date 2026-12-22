@@ -1,10 +1,9 @@
-/* Saltline's "what's new" card: shown once on each device (this browser remembers it), on the first menu screen after
-   the game has loaded, never in a match or over the map intro. Change NEWS and its id for the next release: a new id
-   shows again to everyone. ?news=1 in the address shows it whatever was seen, for a look before it goes out.
-   Loaded by net.js. */
+/* Saltline's "what's new" card. It opens from What's new in the menus' top bar, which carries a dot until the card has been
+   opened on this device. Change NEWS and its id for the next release: a new id brings the dot back for everyone. ?news=1 in
+   the address opens it at once, for a look before it goes out. Loaded by net.js. */
 (() => {
   'use strict';
-  const NEWS = { id: '2026-12-08-voice-sniper', date: '8 Dec 2026' };
+  const NEWS = { id: '2026-12-22-one-click', date: '22 Dec 2026' };
   const KEY = 'saltline.news.seen';
   // net.js wipes the address's ?query as the page mounts, before this file runs, so read the address the page was opened at
   const opened = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return n && n.name ? new URL(n.name).search : ''; } catch { return ''; } })();
@@ -65,14 +64,14 @@
     const st = document.createElement('style'); st.id = 'news-style'; st.textContent = css; document.head.appendChild(st);
     box = document.createElement('div'); box.className = 'news';
     box.innerHTML = `<div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
-      <div class="news-head"><h2 id="news-title">Team Voice!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
-      <section class="news-page" data-title="Team Voice!">
-        <div class="news-pic"><img src="/news/voice.jpg" alt="Team play on Area 51: a teammate, Marlow, and a player of the other team, Vesper, tagged All, talking at the top left; the mic at the bottom right says Everyone" width="768" height="432" decoding="async"></div>
-        <p>In Team deathmatch, <kbd>V</kbd> talks to <b>your team</b> and <kbd>T</kbd> talks to <b>everyone</b>, both teams. One at a time: the other key moves your mic across, the same key turns it off. Someone talking to everyone is tagged <b>All</b>. On touch screens: <b>MIC</b> and <b>ALL</b>.</p>
+      <div class="news-head"><h2 id="news-title">One click to play!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
+      <section class="news-page" data-title="One click to play!">
+        <div class="news-pic"><img src="/news/menu.jpg" alt="The new first screen: five maps side by side, with Play on the one played last, and the mode and gun in a bar under them" width="768" height="432" decoding="async"></div>
+        <p><b>Click a map and you are in.</b> Your mode and gun are remembered, and Team deathmatch puts you on the smaller side: <b>Switch</b> is on the pause screen.</p>
       </section>
-      <section class="news-page" data-title="Faster Sniper!" hidden>
-        <div class="news-pic"><img src="/news/sniper.jpg" alt="The PAC-98 Lookout sniper rifle held in the yard at Area 51, five rounds loaded" width="768" height="432" decoding="async"></div>
-        <p>The <b>PAC-98 Lookout</b> is ready to fire again <b>0.9 seconds</b> after a shot, down from 1.4. Still one hit, one kill.</p>
+      <section class="news-page" data-title="Play with friends!" hidden>
+        <div class="news-pic"><img src="/news/room.jpg" alt="A private room: its code, one Start match button, the two sides and the maps" width="768" height="432" decoding="async"></div>
+        <p><b>Play with friends</b> makes a room and copies its link in one click. Got a code? Type it in and you join.</p>
       </section>
       <div class="news-foot"><span class="news-step" aria-live="polite">1 / 2</span><button type="button" class="news-ok">Next</button></div>
     </div>`;
@@ -95,7 +94,7 @@
     go(0);
     lastFocus = document.activeElement;
     box.hidden = false; box.classList.remove('off'); void box.offsetWidth; box.classList.add('on');
-    markSeen();
+    markSeen(); mark();
     setTimeout(() => { const b = box.querySelector('.news-ok'); if (b) b.focus({ preventScroll: true }); }, 30);
   }
   function close() {
@@ -105,19 +104,10 @@
     if (lastFocus && lastFocus.focus && document.contains(lastFocus)) try { lastFocus.focus({ preventScroll: true }); } catch { /* fine */ }
   }
 
-  // when: the menus are up over the loaded scene, nothing is being joined or played, no intro, no reload on its way back in
-  // a reload in a match goes straight back in (net.js); a note older than ten minutes is ignored there, so here too
-  const resuming = () => { try { const r = JSON.parse(sessionStorage.getItem('saltline.resume') || 'null'); return !!r && Date.now() - r.t < 600000; } catch { return false; } };
-  const ready = () => {
-    const h = document.documentElement, g = window.__G;
-    return h.classList.contains('net-scene') && h.classList.contains('net-gate-open') && !h.classList.contains('net-intro')
-      && !(window.__SALTLINE_MATCH && window.__SALTLINE_MATCH.live) && (!g || !g.game || g.game.state === 'title') && !resuming();
-  };
-  let calm = 0;
-  const wait = setInterval(() => {
-    if (seenThisVisit || (!forced && seen())) { clearInterval(wait); return; }
-    calm = ready() ? calm + 1 : 0;
-    if (calm >= 3) { clearInterval(wait); open(); }        // up for a moment (0.75 s), so it does not land on a screen still fading in
-  }, 250);
+  // it does not come up by itself (22 Dec: it covered Play, and on a phone opened over the next screen): What's new in the
+  // menus' top bar carries a dot until this card has been opened on this device
+  const mark = () => document.documentElement.classList.toggle('news-new', !seenThisVisit && !seen());
+  mark();
+  if (forced) { const t = setInterval(() => { if (document.documentElement.classList.contains('net-scene')) { clearInterval(t); open(); } }, 250); }
   window.__SALTLINE_NEWS = { open, close, id: NEWS.id };
 })();

@@ -10,7 +10,7 @@
    It brings in touch.js too: the layout editor for the touch buttons (Settings → Touch controls), fullmap.js: the
    whole map in the top right corner of the pause screen, fragpath.js: the path of a cooked grenade, and bag.js: the two
    things a player carries in a match and the guns left on the ground (B opens the bag, G picks a gun up), and news.js: the
-   "what's new" card shown once on each device (and again from "Latest updates!" on the home screen). */
+   "what's new" card (it opens from What's new in the menus' top bar). */
 (() => {
   'use strict';
 
@@ -28,7 +28,7 @@
   ]) { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); document.head.appendChild(e); }
 
   for (const src of ['/touch.js', '/fullmap.js', '/fragpath.js', '/bag.js', '/news.js', '/hudstats.js', '/streak.js']) { const s = document.createElement('script'); s.src = src; s.async = true; document.head.appendChild(s); }
-  // the Old | Beta switch on the home screen; only in Beta does it load the new soldier (web/beta/, his call, 16 Dec)
+  // the Normal | Beta switch at the foot of Settings; only in Beta does it load the new soldier (web/beta/, his call, 16 Dec)
   { const s = document.createElement('script'); s.src = '/beta/boot.js'; s.async = true; document.head.appendChild(s); }
   // a test tool, not a feature: the flying camera (web/fly.js) only on a page opened with ?fly=1, until ?fly=0
   try { const f = new URLSearchParams(location.search).get('fly'); if (f === '1') localStorage.setItem('saltline.fly', '1'); else if (f === '0') localStorage.removeItem('saltline.fly');
@@ -681,6 +681,47 @@
       .fe-name input::placeholder { color: var(--bone-faint, rgba(232,228,218,.3)); }
 
       .fe-body { align-self: center; padding: 28px 0 24px; min-width: 0; }
+      /* home: the maps fill the screen, one click plays; the bar under them holds the rest */
+      .net-gate[data-screen="home"] { background: var(--ink, #0b0d0f); gap: 14px; }
+      .net-gate[data-screen="home"] .fe-body { align-self: stretch; display: grid; padding: 0; }
+      .fe-home { display: grid; grid-template-rows: minmax(300px, 1fr) auto auto; gap: 12px; min-width: 0; }
+      .fe-panels { display: flex; gap: 4px; min-width: 0; }
+      .fe-panel { position: relative; flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: 2px; overflow: hidden; cursor: pointer; text-align: left; color: var(--bone, #e8e4da); background: #15181b; transition: flex-grow .28s cubic-bezier(.2,.7,.2,1); }
+      .fe-panel img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.72); transition: filter .2s ease; }
+      .fe-panel::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(5,6,7,.92) 0%, rgba(5,6,7,.5) 26%, rgba(5,6,7,0) 52%); }
+      .fe-panel-t { position: absolute; left: 20px; right: 12px; bottom: 20px; z-index: 1; display: grid; justify-items: start; gap: 7px; }
+      .fe-panel-t i { padding: 11px 26px 10px; margin-bottom: 6px; background: var(--signal, #ffb347); color: var(--ink, #0b0d0f); border-radius: 2px; font: 900 30px/.9 var(--f-display, Impact, sans-serif); letter-spacing: .03em; text-transform: uppercase; opacity: 0; transition: opacity .15s ease; }
+      .fe-panel-t b { font: 900 clamp(22px, 2.5vw, 42px)/.95 var(--f-display, Impact, sans-serif); letter-spacing: .01em; }
+      .fe-panel-t small { min-height: 2.5em; font-size: 16px; line-height: 1.25; color: var(--bone-dim, rgba(232,228,218,.7)); }
+      .fe-panel.last { flex-grow: 1.7; }
+      .fe-panels:hover .fe-panel.last:not(:hover) { flex-grow: 1; }
+      .fe-panel:hover:not(:disabled), .fe-panel:focus-visible { flex-grow: 1.7 !important; }
+      .fe-panel.last img, .fe-panel:hover:not(:disabled) img, .fe-panel:focus-visible img { filter: none; }
+      .fe-panels:hover .fe-panel.last:not(:hover) img { filter: brightness(.72); }
+      .fe-panel.last i, .fe-panel:hover i, .fe-panel:focus-visible i { opacity: 1; }
+      .fe-panels:hover .fe-panel.last:not(:hover) i { opacity: 0; }
+      .fe-panel:active:not(:disabled) i { background: var(--signal-hot, #ffc977); }
+      .fe-panel:focus-visible { outline: 2px solid var(--bone, #e8e4da); outline-offset: -4px; }
+      .fe-panel:disabled { cursor: default; }
+      .fe-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .fe-gap { flex: 1; }
+      .fe-bar .fe-code-in { width: 136px; flex: none; min-height: 44px; padding: 0 12px; font: 600 17px/1 var(--f-label, sans-serif); letter-spacing: .08em; }
+      .fe-bar .fe-code-in::placeholder { text-transform: none; letter-spacing: 0; color: var(--bone-dim, rgba(232,228,218,.64)); }
+      .fe-home .fe-status:empty { display: none; }
+
+      /* one of a short row: mode, gun */
+      .fe-seg { display: inline-flex; border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; background: rgba(11,13,15,.6); }
+      .fe-seg button { appearance: none; display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 16px; border: 0; background: none; color: var(--bone-dim, rgba(232,228,218,.7)); cursor: pointer; font-size: 17px; white-space: nowrap; transition: color .15s ease, background .15s ease; }
+      .fe-seg button + button { border-left: 1px solid var(--line, rgba(232,228,218,.2)); }
+      .fe-seg b { font-weight: 600; } .fe-seg em { font-style: normal; font-size: 14px; } .fe-seg em:empty { display: none; }
+      .fe-seg button:hover:not(:disabled) { color: var(--bone, #e8e4da); background: rgba(232,228,218,.07); }
+      .fe-seg button[aria-pressed="true"] { color: var(--signal, #ffb347); background: rgba(34,27,16,.86); }
+      .fe-seg button:focus-visible { outline: 2px solid var(--signal, #ffb347); outline-offset: 2px; }
+      .fe-seg button:disabled { cursor: default; opacity: .55; }
+      .fe-opts { display: flex; flex-wrap: wrap; gap: 0 28px; }
+      .fe-news { display: inline-flex; align-items: center; gap: 9px; }
+      .fe-news i { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--signal, #ffb347); }
+      html.news-new .fe-news i { display: block; }
       .fe-screen[hidden] { display: none !important; }
       .fe-split { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: clamp(28px, 4.5vw, 72px); align-items: start; }
       .fe-col { display: flex; flex-direction: column; min-width: 0; }
@@ -689,59 +730,15 @@
       .fe-col > .fe-k:first-child { margin-top: 0; }
 
       /* home: the mark, then the three ways in */
-      .fe-home > .fe-eyebrow, .fe-home > .fe-menu { max-width: 560px; }
-      .fe-eyebrow { display: flex; gap: 10px; align-items: center; font: 500 12px/1 var(--f-mono, monospace); letter-spacing: .14em; text-transform: uppercase; color: var(--bone-dim, rgba(232,228,218,.64)); }
-      .fe-eyebrow .tag { padding: 4px 6px; background: var(--signal, #ffb347); color: var(--ink, #0b0d0f); }
-      /* the mark, and "Latest updates!" beside it (under it where there is no room) */
-      .fe-wordrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 28px; margin: 14px 0 30px; }
-      .fe-word { margin: 0; font: 900 clamp(72px, 11vw, 148px)/.82 var(--f-display, Impact, sans-serif); letter-spacing: .01em; }
-      .fe-btn.fe-news { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; border-color: rgba(255,179,71,.5); }
       /* a shimmer every 3 s: an even band of light with soft edges crosses the button over its label and leaves it
          completely (his sweep: "evened out", "completely out", "not stuck on the right"); fast launch, long settle */
-      .fe-btn.fe-news::after { content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-110%);
-        background: linear-gradient(105deg, rgba(255,201,119,0) 18%, rgba(255,201,119,.34) 38%, rgba(255,201,119,.34) 62%, rgba(255,201,119,0) 82%);
-        animation: fe-shimmer 3s infinite; }
       @keyframes fe-shimmer { 0% { transform: translateX(-110%); animation-timing-function: cubic-bezier(.25, 0, 0, 1); } 37%, 100% { transform: translateX(110%); } }
-      .fe-news i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--signal, #ffb347); }
-      .fe-btn.fe-news:hover:not(:disabled) { border-color: var(--signal, #ffb347); color: var(--signal, #ffb347); }
-      .fe-btn.fe-news:active:not(:disabled) { border-color: var(--signal, #ffb347); color: var(--signal, #ffb347); background: rgba(34,27,16,.9); }
-      .fe-menu { display: flex; flex-direction: column; border-top: 1px solid var(--line, rgba(232,228,218,.2)); }
-      .fe-item { position: relative; appearance: none; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 16px; width: 100%; text-align: left; color: inherit;
-        background: transparent; border: 0; border-bottom: 1px solid var(--line, rgba(232,228,218,.2)); padding: 18px 8px 18px 20px; cursor: pointer;
-        transition: background .18s ease, padding .18s ease; }
-      .fe-item::before { content: ''; position: absolute; left: 0; top: -1px; bottom: -1px; width: 3px; background: var(--signal, #ffb347); transform: scaleY(0); transform-origin: 50% 50%; transition: transform .18s ease; }
-      .fe-item b { font: 700 38px/1 var(--f-display, Impact, sans-serif); letter-spacing: .02em; text-transform: uppercase; transition: color .18s ease; }
-      .fe-item span { grid-column: 1; font-size: 17px; line-height: 1.3; color: var(--bone-dim, rgba(232,228,218,.64)); }
-      .fe-item em { grid-column: 1; margin-top: 4px; font: 500 11px/1.2 var(--f-mono, monospace); font-style: normal; letter-spacing: .12em; text-transform: uppercase; color: var(--signal, #ffb347); }
-      .fe-item em:empty { display: none; }
-      .fe-item i { grid-column: 2; grid-row: 1 / span 3; font: 500 24px/1 var(--f-mono, monospace); font-style: normal; color: var(--bone-faint, rgba(232,228,218,.3)); transition: color .18s ease, transform .18s ease; }
-      .fe-item:hover:not(:disabled), .fe-item:focus-visible { padding-left: 28px; background: linear-gradient(90deg, rgba(255,179,71,.12), rgba(255,179,71,0) 70%); outline: none; }
-      .fe-item:hover:not(:disabled)::before, .fe-item:focus-visible::before { transform: scaleY(1); }
-      .fe-item:hover:not(:disabled) b, .fe-item:focus-visible b { color: var(--signal, #ffb347); }
-      .fe-item:hover:not(:disabled) i, .fe-item:focus-visible i { color: var(--signal, #ffb347); transform: translateX(4px); }
-      .fe-item:active:not(:disabled) { background: linear-gradient(90deg, rgba(255,179,71,.2), rgba(255,179,71,0) 70%); }
-      .fe-item:disabled { cursor: default; opacity: .5; }
 
       /* a mode: one row of a single choice */
-      .fe-modes { display: grid; gap: 8px; }
-      .fe-mode { position: relative; appearance: none; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px 12px; width: 100%; text-align: left; color: inherit;
-        background: rgba(11,13,15,.6); border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; padding: 14px 16px; cursor: pointer;
-        transition: border-color .18s ease, background .18s ease, box-shadow .18s ease; }
-      .fe-mode b { font: 700 24px/1 var(--f-display, Impact, sans-serif); letter-spacing: .03em; text-transform: uppercase; transition: color .18s ease; }
-      .fe-mode span { grid-column: 1; font-size: 15px; line-height: 1.3; color: var(--bone-dim, rgba(232,228,218,.64)); }
-      .fe-mode em { grid-column: 2; grid-row: 1; font: 500 11px/1 var(--f-mono, monospace); font-style: normal; letter-spacing: .12em; text-transform: uppercase; color: var(--bone-dim, rgba(232,228,218,.64)); }
-      .fe-mode em.live { color: var(--signal, #ffb347); }
-      .fe-mode:hover:not(:disabled) { border-color: var(--bone-dim, rgba(232,228,218,.64)); }
-      .fe-mode:active:not(:disabled) { background: rgba(34,27,16,.9); }
-      .fe-mode:focus-visible { outline: 2px solid var(--signal, #ffb347); outline-offset: 2px; }
-      .fe-mode[aria-pressed="true"] { border-color: var(--signal, #ffb347); background: rgba(34,27,16,.86); box-shadow: inset 3px 0 0 var(--signal, #ffb347); }
-      .fe-mode[aria-pressed="true"] b { color: var(--signal, #ffb347); }
-      .fe-mode:disabled { cursor: default; opacity: .5; }
 
       /* a map: its picture from above, the name on a dark fade at the bottom */
       /* every map on one line, however many there are */
       .fe-maps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
-      .fe-maps.one { grid-auto-flow: row; grid-template-columns: minmax(0, 520px); }
       /* the gun cards under the maps: three map columns wide, so each gun card lines up with a map card */
       .fe-col [data-fe="gun-slot"] .gun-cards { gap: 12px; width: calc((100% - 36px) * .75 + 24px); }
       .fe-map { position: relative; appearance: none; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden; cursor: pointer; text-align: left; color: var(--bone, #e8e4da);
@@ -767,7 +764,6 @@
       .fe-map[aria-pressed="true"] .fe-map-t b { color: var(--signal, #ffb347); }
       .fe-map:disabled { cursor: default; }
       @container (max-width: 250px) { .fe-map-t small { display: none; } .fe-map-t { bottom: 8px; } .fe-map-t b { font-size: 15px; } .fe-map-tag { top: 5px; padding: 3px 5px; } }
-      .fe-maps.one .fe-map { cursor: default; } .fe-maps.one .fe-map img { transform: none; }
 
       /* the one big action of a screen, and the smaller ones */
       .fe-go { margin-top: 22px; display: grid; gap: 12px; }
@@ -798,8 +794,6 @@
       .fe-code-in::placeholder { color: var(--bone-faint, rgba(232,228,218,.3)); }
       .fe-code-in:hover { border-color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-code-in:focus { outline: none; border-color: var(--signal, #ffb347); }
-      .fe-or { display: flex; align-items: center; gap: 12px; margin: 30px 0 12px; font: 500 11px/1 var(--f-mono, monospace); letter-spacing: .16em; text-transform: uppercase; color: var(--bone-dim, rgba(232,228,218,.64)); }
-      .fe-or::after { content: ''; flex: 1; height: 1px; background: var(--line, rgba(232,228,218,.2)); }
 
       /* the room lobby */
       .fe-room-h { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
@@ -824,13 +818,13 @@
       .fe-team .fe-join-team { margin: 0 10px 10px; appearance: none; border: 0; border-radius: 2px; padding: 14px 16px 13px; cursor: pointer; text-align: center;
         background: var(--team, #e8e4da); color: #0b0d0f; font: 900 22px/1 var(--f-display, Impact, sans-serif); letter-spacing: .04em; text-transform: uppercase;
         transition: filter .15s ease, transform .1s ease; }
-      .fe-team .fe-join-team:hover:not(:disabled) { filter: brightness(1.12); }
+      .net-gate .fe-team .fe-join-team { background: none; color: var(--team, #e8e4da); box-shadow: inset 0 0 0 1px var(--team, #e8e4da); padding: 11px 12px 10px; }   /* quieter than Start match */
+      .net-gate .fe-team .fe-join-team:hover:not(:disabled) { background: var(--team, #e8e4da); color: var(--ink, #0b0d0f); }
       .fe-team .fe-join-team:active:not(:disabled) { transform: translateY(1px); }
       .fe-team .fe-join-team:focus-visible { outline: 2px solid var(--bone, #e8e4da); outline-offset: 3px; }
       .fe-team .fe-join-team:disabled { cursor: default; opacity: .45; }
       .fe-team.mine { border-color: var(--team, #e8e4da); }
       .fe-lead { margin: 10px 0 0; font-size: 17px; line-height: 1.35; color: var(--bone-dim, rgba(232,228,218,.64)); }
-      .fe-team-wide { max-width: 560px; }
       .fe-idle { margin: 12px 0 0; font-size: 15px; line-height: 1.35; color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-idle:empty { display: none; }
       .fe-idle b { font-weight: 600; color: var(--bone, #e8e4da); }
@@ -838,7 +832,6 @@
 
       /* bottom bar: back (Esc) or leave on the left; fullscreen sits fixed at the right */
       .fe-foot { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-      .fe-foot kbd { display: inline-block; margin-right: 8px; padding: 3px 5px; border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .08em; color: var(--bone-dim, rgba(232,228,218,.64)); }
       .fe-foot [hidden] { display: none; }
       /* the game's place-name card is only faded out when it is not shown, and lay over Deploy, Settings and Controls of the
          solo screen on windows of about 1440 to 1920 px: nobody could click them */
@@ -894,38 +887,33 @@
         .fe-me .fe-online { display: none; }
         .fe-crumb { display: none; }
         .fe-name input { width: 110px; }
-        .fe-item b { font-size: 30px; }
         .fe-maps { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
         .fe-teams { grid-template-columns: minmax(0, 1fr); }
-        .fe-foot { padding-right: 60px; }
+        .fe-panels { flex-direction: column; }
+        .fe-panel { min-height: 96px; }
+        .fe-panel-t { bottom: 12px; left: 14px; gap: 2px; } .fe-panel-t small { min-height: 0; } .fe-panel-t b { font-size: 26px; }
+        .fe-panel-t i { position: absolute; right: 0; bottom: 0; margin: 0; padding: 9px 18px 8px; font-size: 22px; }
+        .fe-bar > * { flex: 1 1 100%; } .fe-gap { display: none; } .fe-bar .fe-code-in { width: 100%; flex: 1; } .fe-seg button { flex: 1; justify-content: center; padding: 0 8px; }
+        .fe-brand { display: none; } .fe-top { gap: 8px; } .fe-me { gap: 8px; flex: 1; justify-content: space-between; } .fe-news span, .fe-set span { display: none; } .fe-news::before { content: 'New'; }
+        html:not(.news-new) .fe-news { display: none; }
       }
       /* a phone on its side: the home screen in two columns, everything tighter, so the ways in fit without scrolling */
       @media (max-height: 500px) and (min-width: 560px) {
+        .net-gate[data-screen="home"] { gap: 8px; } .fe-home { grid-template-rows: minmax(150px, 1fr) auto auto; gap: 8px; }
+        .fe-panel-t { left: 12px; bottom: 10px; } .fe-panel-t small { display: none; } .fe-panel-t i { font-size: 20px; padding: 8px 16px 7px; margin-bottom: 2px; }
+        .fe-bar { gap: 6px; } .fe-seg button { padding: 0 9px; font-size: 15px; min-height: 40px; } .fe-bar .fe-btn { padding-left: 10px; padding-right: 10px; } .fe-bar .fe-code-in { width: 92px; min-height: 40px; font-size: 15px; padding: 0 8px; } .fe-bar .fe-btn { letter-spacing: .02em; }
+        .fe-bar .fe-btn[data-act="solo"] { margin: 0; }
         .net-gate { padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
         .fe-body { padding: 12px 0; }
-        .fe-home { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); column-gap: 32px; align-items: center; }
-        .fe-home .fe-eyebrow { grid-column: 1; grid-row: 1; align-self: end; }
-        .fe-home .fe-wordrow { grid-column: 1; grid-row: 2; align-self: start; margin: 10px 0 0; gap: 10px 20px; }
-        .fe-home .fe-word { font-size: clamp(56px, 10vw, 104px); }
-        .fe-home .fe-menu { grid-column: 2; grid-row: 1 / span 2; }
-        .fe-item { padding: 11px 8px 11px 16px; }
-        .fe-item:hover:not(:disabled), .fe-item:focus-visible { padding-left: 22px; }
-        .fe-item b { font-size: 26px; }
-        .fe-item span { font-size: 14px; }
         .fe-h { font-size: 38px; }
         .fe-k { margin: 14px 0 8px; }
-        .fe-mode { padding: 10px 14px; }
-        .fe-mode b { font-size: 20px; }
         .fe-go { margin-top: 14px; }
         .fe-cta { padding: 13px 18px 12px; }
         .fe-cta > span { font-size: 26px; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .fe-item, .fe-item::before, .fe-item b, .fe-item i, .fe-mode, .fe-map, .fe-map img, .fe-map::before, .fe-map-tag, .fe-cta, .fe-btn, .fe-name, .fe-team .fe-join-team { transition: none; }
         .fe-map:hover:not(:disabled) img, .fe-map:active:not(:disabled) img { transform: none; }
-        .fe-item:hover:not(:disabled) i, .fe-item:focus-visible i { transform: none; }
         .net-live i, .fe-status.busy::before { animation: none; }
-        .fe-btn.fe-news::after { animation: none; display: none; }
       }
 
       .net-talk { position: fixed; z-index: 800; left: var(--gl, 16px); top: calc(max(14px, env(safe-area-inset-top)) + 84px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
@@ -954,7 +942,9 @@
       .net-load .boot-sub { text-align: right; }
       .net-load .boot-bar { width: min(240px, 40vw); }
       html.net-scene .net-load { opacity: 0; }
-      @media (max-width: 900px) { .net-load { display: none; } }
+      /* home: a line along the bottom edge, clear of the bar */
+      .net-gate[data-screen="home"] .net-load { left: 0; right: 0; bottom: 0; display: block; } .net-gate[data-screen="home"] .net-load .boot-sub { display: none; } .net-gate[data-screen="home"] .net-load .boot-bar { width: 100%; }
+      @media (max-width: 900px) { .net-gate:not([data-screen="home"]) .net-load { display: none; } }
       /* fullscreen, bottom right of the front end and of the pause screen (the loading line sits above it until the scene is up) */
       .net-fs { position: fixed; z-index: 1001; right: max(var(--gr, 16px), 4vw); bottom: calc(max(18px, env(safe-area-inset-bottom)) + 2px); display: flex; align-items: center; gap: 10px;
         appearance: none; background: rgba(11,13,15,.6); border: 1px solid var(--line, rgba(232,228,218,.2)); border-radius: 2px; color: var(--bone, #e8e4da);
@@ -977,100 +967,57 @@
     `;
     document.head.appendChild(css);
 
-    /* The front end, shaped like a console shooter's: a home screen with the ways in, then a screen for each.
-         home     Quick play · Private match · Solo mission
-         quick    mode (Team deathmatch or Deathmatch), map, gun, then Find match: an open public match on that map, in that mode
-         team     after Find match in Team deathmatch: who is on Red and on Blue, and the player picks a side
-         private  create a room (mode and map) or join one with a code
-         room     the room's lobby: its code to share, its map, a mode, who is on which team (Join Red / Join Blue), your gun
-       Leaving a match brings back the screen it was started from. */
+    /* The front end: two screens, and one click to play.
+         home   the five maps, side by side: clicking one starts a match there, in the mode and with the gun in the bar under
+                them (all three are remembered). The bar also has Play with friends (makes a room at once, on the last map and
+                mode, and copies its link), a code box (joins at the sixth character) and Solo mission
+         room   a private room's lobby: its link, one Start / Join button, and what can be changed (map, mode, gun, side)
+       In Team deathmatch the game puts the player on the smaller side (autoTeam); Switch team is on the pause screen, and a
+       room's lobby also has a button for each side. After a match: a public one goes home, a private one to its lobby. */
     const gate = document.createElement('div');
     gate.className = 'net-gate'; gate.hidden = true;
     gate.innerHTML = `
       <header class="fe-top">
         <div class="fe-brand"><span class="fe-mark">SALTLINE</span><span class="fe-crumb" data-fe="crumb"></span></div>
-        <div class="fe-me"><span class="fe-online" data-net-stat="online"></span><button type="button" class="fe-btn fe-set" data-act="settings"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4h13M1.5 8h13M1.5 12h13"/><circle cx="5" cy="4" r="1.7"/><circle cx="11" cy="8" r="1.7"/><circle cx="6.5" cy="12" r="1.7"/></svg><span>Settings</span></button><label class="fe-name"><span>Name</span><input data-net="name" maxlength="16" placeholder="Breacher" autocomplete="off" spellcheck="false"></label></div>
+        <div class="fe-me"><span class="fe-online" data-net-stat="online"></span><button type="button" class="fe-btn fe-news" data-act="news" aria-haspopup="dialog"><i aria-hidden="true"></i><span>What's new</span></button><button type="button" class="fe-btn fe-set" data-act="settings"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4h13M1.5 8h13M1.5 12h13"/><circle cx="5" cy="4" r="1.7"/><circle cx="11" cy="8" r="1.7"/><circle cx="6.5" cy="12" r="1.7"/></svg><span>Settings</span></button><label class="fe-name"><span>Name</span><input data-net="name" maxlength="16" placeholder="Breacher" autocomplete="off" spellcheck="false"></label></div>
       </header>
       <main class="fe-body">
-        <section class="fe-screen fe-home" data-s="home" aria-label="Saltline">
-          <div class="fe-eyebrow"><span class="tag">B4</span><span>Port Authority Breach Unit · up to 10 a match</span></div>
-          <div class="fe-wordrow"><h1 class="fe-word">SALTLINE</h1><button type="button" class="fe-btn fe-news" data-act="news" aria-haspopup="dialog"><i aria-hidden="true"></i><span>Latest updates!</span></button></div>
-          <nav class="fe-menu" aria-label="Play">
-            <button type="button" class="fe-item" data-go="quick"><b>Quick play</b><span>Team deathmatch or deathmatch, with whoever is on.</span><em data-net-stat="dm"></em><i aria-hidden="true">&rarr;</i></button>
-            <button type="button" class="fe-item" data-go="private"><b>Private match</b><span>Make a room, share the code, play with friends.</span><em data-net-stat="rooms"></em><i aria-hidden="true">&rarr;</i></button>
-            <button type="button" class="fe-item" data-act="solo"><b>Solo mission</b><span>Cut the three relays and hold the berth. Saltline Terminal.</span><i aria-hidden="true">&rarr;</i></button>
-          </nav>
-        </section>
-
-        <section class="fe-screen fe-split" data-s="quick" aria-label="Quick play" hidden>
-          <div class="fe-col">
-            <h2 class="fe-h">Quick play</h2>
-            <div class="fe-k" id="fe-q-mode">Mode</div>
-            <div class="fe-modes" role="group" aria-labelledby="fe-q-mode" data-fe="q-modes"></div>
-            <div class="fe-go"><button type="button" class="fe-cta" data-act="find"><span>Find match</span><small data-fe="q-sub"></small></button><p class="fe-status" role="status"></p></div>
-          </div>
-          <div class="fe-col">
-            <div class="fe-k" id="fe-q-map">Map</div>
-            <div class="fe-maps" role="group" aria-labelledby="fe-q-map" data-fe="q-maps"></div>
-            <div class="fe-k">Gun</div>
-            <div data-fe="gun-slot"></div>
-          </div>
-        </section>
-
-        <section class="fe-screen fe-split" data-s="team" aria-label="Choose a team" hidden>
-          <div class="fe-col fe-team-wide">
-            <h2 class="fe-h">Choose a team</h2>
-            <p class="fe-lead" data-fe="t-sub"></p>
-            <div class="fe-k">Teams</div>
-            <div class="fe-teams" data-fe="t-teams"></div>
-            <div class="fe-go"><p class="fe-status" role="status"></p></div>
-          </div>
-          <div class="fe-col">
-            <div class="fe-k">Gun</div>
-            <div data-fe="gun-slot"></div>
-          </div>
-        </section>
-
-        <section class="fe-screen fe-split" data-s="private" aria-label="Private match" hidden>
-          <div class="fe-col">
-            <h2 class="fe-h">Private match</h2>
-            <div class="fe-k" id="fe-p-mode">New room</div>
-            <div class="fe-modes" role="group" aria-labelledby="fe-p-mode" data-fe="p-modes"></div>
-            <div class="fe-go"><button type="button" class="fe-cta" data-act="create"><span>Create room</span><small data-fe="p-sub"></small></button><p class="fe-status" role="status"></p></div>
-            <div class="fe-or">Or join with a code</div>
-            <form class="fe-join" novalidate><input class="fe-code-in" data-net="code" maxlength="6" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code"><button type="submit" class="fe-btn">Join</button></form>
-          </div>
-          <div class="fe-col">
-            <div class="fe-k" id="fe-p-map">Map for the new room</div>
-            <div class="fe-maps" role="group" aria-labelledby="fe-p-map" data-fe="p-maps"></div>
-          </div>
-        </section>
-
         <section class="fe-screen fe-split" data-s="room" aria-label="Room lobby" hidden>
           <div class="fe-col">
-            <h2 class="fe-h">Private match</h2>
+            <h2 class="fe-h">Private room</h2>
+            <p class="fe-lead" data-fe="r-lead"></p>
             <div class="fe-room-h"><div class="fe-code"><span>Room</span><b data-fe="code"></b><em data-fe="count"></em></div><button type="button" class="fe-btn" data-act="copy">Copy invite</button></div>
-            <div class="fe-k" id="fe-r-mode">Mode</div>
-            <div class="fe-modes" role="group" aria-labelledby="fe-r-mode" data-fe="r-modes"></div>
-            <div class="fe-k" data-fe="r-who">Players</div>
+            <div class="fe-go"><button type="button" class="fe-cta" data-act="join"><span data-fe="r-go">Start match</span><small data-fe="r-sub"></small></button><p class="fe-status" role="status"></p></div>
             <div class="fe-teams" data-fe="teams"></div>
             <p class="fe-idle" data-fe="idle"></p>
-            <div class="fe-go"><button type="button" class="fe-cta" data-act="join"><span>Join match</span><small data-fe="r-sub"></small></button><p class="fe-status" role="status"></p></div>
           </div>
           <div class="fe-col">
             <div class="fe-k" id="fe-r-map">Map</div>
             <div class="fe-maps" role="group" aria-labelledby="fe-r-map" data-fe="r-maps"></div>
             <div class="fe-confirm" data-fe="map-ask" role="alert" hidden><p data-fe="map-ask-t"></p><div><button type="button" class="fe-btn primary" data-act="map-yes">Change map</button><button type="button" class="fe-btn" data-act="map-no">Keep this map</button></div></div>
             <p class="fe-note">Anyone in the room can change the map. Everyone in the room moves to it.</p>
-            <div class="fe-k">Gun</div>
-            <div data-fe="gun-slot"></div>
+            <div class="fe-opts">
+              <div><div class="fe-k" id="fe-r-mode">Mode</div><div class="fe-seg" role="group" aria-labelledby="fe-r-mode" data-fe="r-modes"></div></div>
+              <div><div class="fe-k" id="fe-r-gun">Gun</div><div class="fe-seg" role="group" aria-labelledby="fe-r-gun" data-fe="r-guns"></div></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="fe-screen fe-home" data-s="home" aria-label="Play">
+          <div class="fe-panels" role="group" aria-label="Pick a map to play" data-fe="panels"></div>
+          <p class="fe-status" role="status"></p>
+          <div class="fe-bar">
+            <div class="fe-seg" role="group" aria-label="Mode" data-fe="q-modes"></div>
+            <div class="fe-seg" role="group" aria-label="Gun" data-fe="q-guns"></div>
+            <span class="fe-gap"></span>
+            <button type="button" class="fe-btn" data-act="create">Play with friends</button>
+            <form class="fe-join" novalidate><input class="fe-code-in" data-net="code" maxlength="6" placeholder="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Join a room with its code"></form>
+            <button type="button" class="fe-btn" data-act="solo">Solo mission</button>
           </div>
         </section>
       </main>
-      <footer class="fe-foot">
-        <button type="button" class="fe-btn" data-act="back" hidden><kbd>Esc</kbd>Back</button>
-        <button type="button" class="fe-btn" data-act="leave" hidden>Leave room</button>
-        <a class="fe-agents" href="/agent.txt">AI agents can play: how</a>
+      <footer class="fe-foot" hidden>
+        <button type="button" class="fe-btn" data-act="leave">Leave room</button>
       </footer>`;
     const $ = s => gate.querySelector(s);
     const nameIn = $('[data-net="name"]'), codeIn = $('[data-net="code"]');
@@ -1094,9 +1041,9 @@
       } catch { fsFail(); }
     });
     for (const t of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(t, fsShow);
-    const fsWanted = () => fsOk && (!gate.hidden || gameState() === 'paused');
+    const fsWanted = () => fsOk && gate.hidden && gameState() === 'paused';   // (on the menus it is in Settings)
 
-    new MutationObserver(() => { document.documentElement.classList.toggle('net-gate-open', !gate.hidden); if (!gate.hidden) placeShared(); fsBtn.hidden = !fsWanted(); }).observe(gate, { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(() => { document.documentElement.classList.toggle('net-gate-open', !gate.hidden); fsBtn.hidden = !fsWanted(); }).observe(gate, { attributes: true, attributeFilter: ['hidden'] });
     // the loading line: a copy of the game's own, shown until the scene is up (see .net-load above)
     const load = document.createElement('div'); load.className = 'net-load'; load.setAttribute('aria-hidden', 'true');
     load.innerHTML = '<div class="boot-sub"></div><div class="boot-bar"><i></i></div>';
@@ -1110,6 +1057,7 @@
     /* The update log: what changed in the game and when, newest first. It sits folded at the very bottom of Settings, for
        whoever goes looking (the "what's new" card for players is news.js). Add a new entry at the top with each release. */
     const UPDATES = [
+      ['22 Dec 2026', ['One click to play: the first screen is the five maps, and clicking one starts a match there. Your mode and gun are remembered and sit in a bar under the maps', 'Team deathmatch puts you on the smaller side. Switch team is on the pause screen', 'Play with friends makes a room at once and copies its link. Typing a room code joins as soon as the sixth character is in', 'A room has one Start button, and the Red and Blue buttons if you want to pick your side', 'Solo mission starts straight away; Mission options on its pause screen has the difficulty and Holdout', 'Solo: Deploy, Settings and Controls can be clicked again on screens of about 1440 to 1920 pixels', 'What\'s new no longer covers the screen by itself: a dot beside it says there is something new', 'Beta and fullscreen are in Settings']],
       ['8 Dec 2026', ['Voice chat has two channels in Team deathmatch: V talks to your team, T talks to everyone in the match, both teams. One at a time: the other key moves your mic across, the same key switches it off. The mic line says Team or Everyone, and a player talking to everyone is tagged All (red when they are on the other team). On touch screens, MIC is your team and ALL is everyone. In Deathmatch both keys talk to everyone', 'Sniper: 0.9 seconds between shots (it was 1.4)']],
       ['24 Nov 2026', ['A fifth map: Area 51, a fenced motor pool in the open desert at noon. Every flat roof can be walked on: steel stairs climb the barracks and the east wing, and the lower roofs beside them are there to drop onto. Trucks, containers, a turning radar, and canopies and a camo net that move in the wind', 'The first time you come into a match, seven seconds over the whole map with its name and the mode. Press Space twice (or tap twice) to skip it', 'What\'s new comes up once after an update, and again from Latest updates! beside the name on the first screen', 'Guns drop when a player goes down, and lie there for a minute. Walk up to one and hold G to swap it for what is in your hands: you can carry two guns, two of the same gun, or a gun and the knife, and the gun keeps its rounds (two of a kind share their spare). B opens your bag at the bottom right: drag (or the arrow keys) to change which is 1 and which is 2. The gun to come back with is chosen on the card shown when you are down', 'Kills and deaths stay right all evening: a kill on a player whose connection drops and comes back still counts, a reload (or a page the browser reloads by itself, or a map change) brings back your kills for the round, and a new round starts at zero even for anyone who was in the menus when it began', 'Team deathmatch: kills stay with the team they were made for. Change sides and your old team keeps them, as a row of their own', 'The kill feed says when someone is back, reloaded, or joined the other team', 'Ctrl+R no longer reloads the page in the middle of play (Ctrl is a crouch key); pause first to reload']],
       ['20 Nov 2026', ['Grenades: while you hold F, red dots show where it will fly up to the first thing it hits, a ring marks that spot and a small mark shows where it ends up; the two marks show through walls. Aim (right click) while holding it puts the grenade back', 'Grenades bounce less, and fly the same at any frame rate', 'Alpine: a grenade thrown high no longer ends up on top of a roof', 'A grenade thrown in at a window stays on that floor: near the ceiling it used to jump to the floor above', 'Deathmatch: choose your colour on the Quick play screen, in the room lobby and on the pause screen. A colour someone else has is crossed out and says who has it; whoever was in the room first keeps it', 'Settings → Peek: Hold, Mixed or Toggle. Crouch gets Mixed too: a tap toggles, a press held half a second works as hold', 'Team play: a player who leaves and comes back is one row on the board, and every round starts with nobody left over', 'Teammates\' footsteps are much quieter', 'The sniper scope comes up faster: 0.22 s, down from 0.34', 'Back works again on the team screen after leaving a match', 'Alpine: walk through the bushes; the garden fence behind the corner house on the north-west, the bush beside it and the back door of the ruin on the street are gone']],
@@ -1146,6 +1094,7 @@
       const pane = document.querySelector('[data-pane="settings"]'); if (!pane) return; clearInterval(logWait);
       const d = document.createElement('details'); d.className = 'net-log';
       d.innerHTML = '<summary>Update log</summary>' + logHtml();
+      const ai = document.createElement('p'); ai.className = 'panel-note'; ai.innerHTML = '<a class="fe-agents" href="/agent.txt">AI agents can play: how</a>'; pane.appendChild(ai);
       pane.appendChild(d);
       const keys = document.querySelector('[data-pane="controls"]'); if (keys) { const c = document.createElement('p'); c.className = 'panel-note'; c.textContent = CREDITS; keys.appendChild(c); }
     }, 500);
@@ -1180,49 +1129,56 @@
       { id: 'dm', name: 'Deathmatch', blurb: 'Everyone for themselves. Top of the board wins.' },
     ];
     const modeName = id => (MODE_LIST.find(m => m.id === id) || MODE_LIST[0]).name;
-    const pick = { mode: store.get('saltline.mode') === 'dm' ? 'dm' : 'tdm', map: mapId(), newMap: mapId(), newMode: store.get('saltline.mode') === 'dm' ? 'dm' : 'tdm', roomMode: 'tdm', roomMap: mapId() };
+    const pick = { mode: store.get('saltline.mode') === 'dm' ? 'dm' : 'tdm', map: mapId(), roomMode: 'tdm', roomMap: mapId() };
     let screen = 'home', roomModeSet = false;
 
-    /* The gun to go in with: three cards (web/guns.js draws them and keeps the choice). They are one set, shown on the
-       quick play and room screens, and again each time the player goes down, so they are put back whenever a screen shows them. */
+    // the gun to go in with (web/guns.js keeps the choice; its cards, with pictures, come up when the player goes down and on B)
     const guns = window.__SALTLINE_GUNS;
     const cur = () => gate.querySelector(`.fe-screen[data-s="${screen}"]`);
-    function placeShared() {
-      const slot = cur() && cur().querySelector('[data-fe="gun-slot"]');
-      if (slot && guns && guns.mount) guns.mount(slot);
-    }
     const status = (t, kind) => { const el = cur() && cur().querySelector('.fe-status'); if (!el) return; el.textContent = t || ''; el.className = 'fe-status' + (kind ? ' ' + kind : ''); };
     const setBusy = b => { busy = b; for (const x of allBtns()) x.disabled = b; };
-    const CRUMB = { home: '', quick: 'Quick play', team: 'Quick play · Team deathmatch', private: 'Private match', room: 'Room lobby' };
     function show(s) {
-      screen = s;
+      screen = s; gate.dataset.screen = s;
       for (const sec of gate.querySelectorAll('.fe-screen')) sec.hidden = sec.dataset.s !== s;
-      $('[data-fe="crumb"]').textContent = CRUMB[s] || '';
-      $('[data-act="back"]').hidden = !(s === 'quick' || s === 'private' || s === 'team');
-      $('[data-act="leave"]').hidden = s !== 'room';
+      $('[data-fe="crumb"]').textContent = '';
+      $('.fe-foot').hidden = s !== 'room';
       for (const sec of gate.querySelectorAll('.fe-status')) { sec.textContent = ''; sec.className = 'fe-status'; }
-      paint(); placeShared();
+      paint();
     }
     const showGate = () => {
-      const s = session.kind === 'private' ? 'room' : session.kind === 'public' ? (session.mode === 'tdm' ? 'team' : 'quick') : screen === 'room' || screen === 'team' ? 'home' : screen;
+      const s = session.kind === 'private' ? 'room' : 'home';
       if (screen !== s || gate.hidden) show(s);
       if (!gate.hidden) return;
       gate.hidden = false; setBusy(false);
     };
 
-    // a mode: one row of a single choice
-    function modeRows(host, get, set, counts) {
-      if (!host.firstChild) for (const m of MODE_LIST) {
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'fe-mode'; b.dataset.mode = m.id;
-        b.innerHTML = '<b></b><em></em><span></span>'; b.querySelector('b').textContent = m.name; b.querySelector('span').textContent = m.blurb;
-        b.addEventListener('click', () => { if (busy) return; set(m.id); paint(); });
+    // a mode or a gun: one of a short row
+    function segment(host, items, cls, get, set) {
+      if (!host.firstChild) for (const it of items) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.dataset[cls === 'fe-mode' ? 'mode' : 'pick'] = it.id;
+        b.append(document.createElement('b'), document.createElement('em')); b.firstChild.textContent = it.short || it.name; b.title = it.blurb || it.line || '';
+        b.addEventListener('click', () => { if (busy) return; set(it.id); paint(); });
         host.appendChild(b);
       }
-      for (const b of host.children) {
-        b.setAttribute('aria-pressed', String(b.dataset.mode === get()));
-        const n = counts ? counts[b.dataset.mode] || 0 : 0, em = b.querySelector('em'), t = counts && n ? n + ' playing' : '';
-        if (em.textContent !== t) em.textContent = t; em.classList.toggle('live', !!n);
+      for (const b of host.children) b.setAttribute('aria-pressed', String((b.dataset.mode || b.dataset.pick) === get()));
+    }
+    function modeRows(host, get, set, counts) {
+      segment(host, MODE_LIST, 'fe-mode', get, set);
+      for (const b of host.children) { const n = counts ? counts[b.dataset.mode] || 0 : 0, em = b.querySelector('em'), t = n ? n + ' playing' : ''; if (em.textContent !== t) em.textContent = t; }
+    }
+    const gunRow = host => { if (guns && guns.list) segment(host, guns.list, 'fe-gun', () => guns.choice(), id => guns.pick(id)); };
+    // home: the maps, side by side, each a tall picture (web/maps/panels/). One click plays it
+    function panels(host) {
+      if (!host.firstChild) for (const m of maps.list) if ((maps.shown ? maps.shown(m) : !m.beta) || m.id === pick.map) {
+        const plain = m.replaces || m.id, b = document.createElement('button'); b.type = 'button'; b.className = 'fe-panel'; b.dataset.map = m.id;
+        b.innerHTML = '<img alt="" decoding="async"><span class="fe-panel-t"><i>Play</i><b></b><small></small></span>';
+        const img = b.querySelector('img'); img.onerror = () => { img.onerror = null; img.src = '/maps/cards/' + m.id + '.jpg'; }; img.src = '/maps/panels/' + plain + '.jpg';
+        b.querySelector('b').textContent = maps.name(plain); b.querySelector('small').textContent = MAP_INFO[m.id] || '';
+        if (m.replaces) b.insertAdjacentHTML('beforeend', '<span class="fe-map-beta">Beta</span>');
+        b.addEventListener('click', () => { if (busy) return; pick.map = m.id; paint(); findMatch(); });
+        host.appendChild(b);
       }
+      for (const b of host.children) b.classList.toggle('last', b.dataset.map === pick.map);
     }
     // a map: its picture from above (web/maps/cards/), the name on a dark fade
     function mapCard(id, onPick) {
@@ -1238,6 +1194,20 @@
     function mapCards(host, get, set) {
       if (!host.firstChild) for (const m of maps.list) if ((maps.shown ? maps.shown(m) : !m.beta) || m.id === get()) host.appendChild(mapCard(m.id, set));    // beta mode lists a beta map instead of the one it replaces, and only beta mode lists it (maps.js); and always the one already chosen
       for (const b of host.children) b.setAttribute('aria-pressed', String(b.dataset.map === get()));
+    }
+    /* The side for a player who did not pick one: the smaller. When they are even, friends who press Start together must not
+       all land on Red, so everyone here who is not in the match yet is put in the same order on every page (by peer id) and
+       they take turns. */
+    function autoTeam() {
+      const all = room ? room.peers() : [], n = [0, 0], wait = [];
+      let me = '';
+      for (const p of all) {
+        const pr = p.presence || {}, inIt = !p.sameTab && pr.m === 'tdm' && (pr.tm === 0 || pr.tm === 1);
+        if (inIt) n[pr.tm]++; else wait.push(p.peer);
+        if (p.sameTab) me = p.peer;
+      }
+      if (n[0] !== n[1]) return n[0] < n[1] ? 0 : 1;
+      return Math.max(0, wait.sort().indexOf(me)) % 2;
     }
 
     // who is in this room right now, from the room connection (everyone's lobby presence: mode, team, name, kills this round)
@@ -1268,6 +1238,9 @@
     function paintRoom() {
       const all = people(), ok = room && room.connected();
       const counts = { dm: all.filter(e => e.m === 'dm').length, tdm: all.filter(e => e.m === 'tdm').length };
+      // the room is playing one mode and this player has not picked: be ready to join that one, not an empty match of the other
+      if (!roomModeSet && !busy && counts.dm !== counts.tdm && Math.min(counts.dm, counts.tdm) === 0) pick.roomMode = counts.dm ? 'dm' : 'tdm';
+      gunRow($('[data-fe="r-guns"]'));
       modeRows($('[data-fe="r-modes"]'), () => pick.roomMode, v => { pick.roomMode = v; roomModeSet = true; }, counts);
       $('[data-fe="code"]').textContent = session.code || '';
       $('[data-fe="count"]').textContent = ok ? all.length + '/' + MAX : 'Connecting';
@@ -1276,16 +1249,18 @@
       const sig = [pick.roomMode, ok, busy, all.map(e => [e.n, e.m, e.tm, e.k, e.c, e.me].join(',')).join(';')].join('|');
       if (sig !== teamSig) {
         teamSig = sig; teams.textContent = ''; teams.classList.toggle('ffa', !tdm);
-        $('[data-fe="r-who"]').textContent = tdm ? 'Teams' : 'Players';
         if (tdm) teamBoxes(teams, all, ok);
         else teamBox(teams, 'In the match', '', all.filter(e => e.m === 'dm'), false, -1, ok);
         const idle = all.filter(e => !e.me && e.m !== 'dm' && e.m !== 'tdm'), il = $('[data-fe="idle"]'); il.textContent = '';
         if (idle.length) { il.append('In the lobby: '); idle.forEach((e, i) => { const b = document.createElement('b'); b.textContent = e.n; il.append(b, (e.m === 'solo' ? ' (playing solo)' : '') + (i < idle.length - 1 ? ', ' : '')); }); }
-        $('[data-fe="r-sub"]').textContent = !ok ? 'Connecting to the room…' : counts.dm ? counts.dm + ' in the match' : 'Start it. Others join when they are ready';
+        const on = counts[pick.roomMode], others = all.filter(e => !e.me).length;
+        $('[data-fe="r-go"]').textContent = on ? 'Join match' : 'Start match';
+        $('[data-fe="r-sub"]').textContent = !ok ? 'Connecting to the room…' : on ? on + (on === 1 ? ' player' : ' players') + ' in the match' : tdm ? 'Puts you on the smaller side' : 'Everyone for themselves';
+        $('[data-fe="r-lead"]').textContent = others ? (on ? 'The match is on. Jump in.' : 'Start when you are ready. The others can join at any time.') : copied() ? 'Invite link copied. Send it to your friends.' : 'Send the invite to your friends. They can join at any time.';
       }
-      // Team deathmatch has no Join match: each player picks Red or Blue
-      const join = $('[data-act="join"]'); join.hidden = tdm; join.disabled = busy || !ok;
+      $('[data-act="join"]').disabled = busy || !ok;
     }
+    const copied = () => { try { return sessionStorage.getItem('saltline.invited') === session.code; } catch { return false; } };
     /* The room's map. Anyone in the lobby can change it; the server tells everyone and every page reloads into the new map,
        back in this lobby, so nobody in the room plays another map. If others are in a match, it asks first. */
     let mapWait = 0;
@@ -1306,9 +1281,13 @@
     }
     // the game's own settings panel, opened from these screens: the menu steps aside until the panel closes
     let inSettings = false;
-    function openSettings() {
+    function openSettings(tries = 0) {
       const b = document.querySelector('#ui .m-screen[data-s="title"] [data-act="settings"]'), panel = document.querySelector('#ui .panel');
-      if (!b || !panel || gameState() !== 'title') { status('Settings open once the game has loaded.', 'err'); return; }
+      if (!b || !panel || gameState() !== 'title') {   // still loading: open them as soon as they are there
+        if (tries === 0) status('Settings open as soon as the game has loaded…', 'busy');
+        if (tries < 200 && !gate.hidden) setTimeout(() => openSettings(tries + 1), 200); return;
+      }
+      if (tries) status('');
       inSettings = true; document.documentElement.classList.add('net-settings'); gate.hidden = true; b.click();
       const wait = setInterval(() => {
         if (!panel.hidden) return;
@@ -1332,29 +1311,14 @@
     function teamBoxes(host, all, ok) {
       for (const i of [0, 1]) teamBox(host, TEAMS[i].name, TEAMS[i].css, all.filter(e => e.m === 'tdm' && e.tm === i), true, i, ok, Math.max(0, ...all.filter(e => e.m === 'tdm' && e.ts).map(e => e.ts[i])));
     }
-    // quick play, Team deathmatch: the open match is found; now the player picks a side
-    let pickSig = '';
-    function paintTeam() {
-      const all = people(), ok = room && room.connected(), host = $('[data-fe="t-teams"]');
-      const inIt = all.filter(e => e.m === 'tdm').length;
-      $('[data-fe="t-sub"]').textContent = maps.name(mapId()) + ' · ' + (ok ? inIt ? inIt + (inIt === 1 ? ' player' : ' players') + ' in this match' : 'nobody in this match yet' : 'connecting…');
-      const sig = [ok, busy, all.map(e => [e.n, e.m, e.tm, e.k, e.c, e.me].join(',')).join(';')].join('|');
-      if (sig === pickSig) return;
-      pickSig = sig; host.textContent = ''; teamBoxes(host, all, ok);
-    }
     function paint() {
       modeRows($('[data-fe="q-modes"]'), () => pick.mode, v => { pick.mode = v; store.set('saltline.mode', v); });
-      mapCards($('[data-fe="q-maps"]'), () => pick.map, v => { pick.map = v; });
-      $('[data-fe="q-sub"]').textContent = maps.name(pick.map) + ' · ' + modeName(pick.mode);
-      modeRows($('[data-fe="p-modes"]'), () => pick.newMode, v => { pick.newMode = v; });
-      mapCards($('[data-fe="p-maps"]'), () => pick.newMap, v => { pick.newMap = v; });
-      $('[data-fe="p-sub"]').textContent = maps.name(pick.newMap) + ' · ' + modeName(pick.newMode);
+      gunRow($('[data-fe="q-guns"]'));
+      panels($('[data-fe="panels"]'));
       if (screen === 'room') paintRoom();
-      if (screen === 'team') paintTeam();
-      $('[data-act="solo"] span').textContent = mapId() === 'terminal' ? 'Cut the three relays and hold the berth. Saltline Terminal.' : 'Cut the three relays and hold the berth. Loads Saltline Terminal.';
     }
     const guess = mapId();
-    maps.ready.then(v => { if (pick.map === guess) pick.map = v; if (pick.newMap === guess) pick.newMap = v; pick.roomMap = v; paint(); });
+    maps.ready.then(v => { if (pick.map === guess) pick.map = v; pick.roomMap = v; paint(); });
 
     // name: the game reads it from localStorage when it starts, and from its own name field after that
     nameIn.value = store.get('saltline.mp.name') || '';
@@ -1428,9 +1392,12 @@
     })();
 
     async function joinMatch(mode, team, { intro = true } = {}) {
-      if (mode !== 'dm' && team !== 0 && team !== 1) return false;
       joining = true;
       const introDone = intro && !mapIntro.seen ? await mapIntro.play(mode) : null;
+      if (mode !== 'dm' && team !== 0 && team !== 1) {   // no side picked: once the room has said who is here, the smaller one
+        for (let k = 0; k < 40 && !(room && room.connected()); k++) await sleep(150);
+        team = autoTeam();
+      }
       const ok = await press(mode === 'dm' ? '.mp-lobby [data-mp="join-dm"]' : `.mp-lobby [data-mp="join-t${team}"]`, 30000);
       if (introDone) introDone(ok);
       joining = false;
@@ -1438,13 +1405,12 @@
       return ok;
     }
 
-    async function quickPlay(mode) {
+    async function quickPlay(mode, team = -1) {
       if (busy) return;
       store.set('saltline.mode', mode);
       if (session.kind === 'public' && room && session.mode === mode) { // already in a public room for this mode: back into its match
-        if (mode === 'tdm') { show('team'); return; }
         setBusy(true); status('Joining the match…', 'busy');
-        const ok = await joinMatch(mode);
+        const ok = await joinMatch(mode, team);
         if (ok) { gate.hidden = true; status(''); } else status('Could not join. Try again.', 'err');
         setBusy(false);
         return;
@@ -1456,13 +1422,8 @@
         if (!r.ok) throw new Error(String(r.status));
         const { code } = await r.json();
         startRoom(code, 'public'); session.mode = mode;
-        if (mode === 'tdm') { // the match is found: show who is on each side and let the player pick one
-          setBusy(false); show('team');
-          if (room) room.onPeers(() => { if (screen === 'team' && !gate.hidden) paintTeam(); });
-          return;
-        }
         status(gameState() === 'title' ? 'Joining the match…' : loadingText(), 'busy');
-        const ok = await joinMatch(mode);
+        const ok = await joinMatch(mode, team);
         if (ok) { gate.hidden = true; status(''); } else status('Could not join. Check your connection and try again.', 'err');
       } catch { joining = false; status('Could not reach the server. Check your connection and try again.', 'err'); }
       setBusy(false);
@@ -1484,9 +1445,10 @@
       if (busy) return;
       setBusy(true); status('Creating a room…', 'busy');
       try {
-        const r = await post('/api/rooms', { map: pick.newMap, mode: pick.newMode, build: maps.build || 'old' });
+        const r = await post('/api/rooms', { map: mapId(), mode: pick.mode, build: maps.build || 'old' });
         if (!r.ok) throw new Error(String(r.status));
         const { code, map, mode } = await r.json();
+        if (await toClipboard(location.origin + '/r/' + code)) try { sessionStorage.setItem('saltline.invited', code); } catch { /* the lobby then asks to copy it */ }
         if (map && map !== mapId() && maps.list.some(m => m.id === map)) { status('Loading ' + maps.name(map) + '…', 'busy'); visit(map, '/r/' + code); return; } // the room plays another map: load it, then come in
         status('');
         setBusy(false);
@@ -1504,7 +1466,7 @@
         const info = await (await fetch('/api/rooms/' + code)).json();
         if (!info.exists) status(`No room ${code}. It may have expired.`, 'err');
         else if (info.players >= info.max) status(`Room ${code} is full (${info.max} players).`, 'err');
-        else if (maps.switchBuild && (info.build || 'old') !== (maps.build || 'old')) { status(info.build === 'beta' ? 'Room ' + code + ' plays Beta: switching to Beta…' : 'Room ' + code + ' plays Old: switching to Old…', 'busy'); maps.switchBuild(info.build || 'old', '/r/' + code); return; } // the room plays the other build: switch to it, then join
+        else if (maps.switchBuild && (info.build || 'old') !== (maps.build || 'old')) { status(info.build === 'beta' ? 'Room ' + code + ' plays Beta: switching to Beta…' : 'Room ' + code + ' plays the normal game: switching to it…', 'busy'); maps.switchBuild(info.build || 'old', '/r/' + code); return; } // the room plays the other build: switch to it, then join
         else if (info.map && info.map !== mapId() && maps.list.some(m => m.id === info.map)) { status('Loading ' + maps.name(info.map) + '…', 'busy'); visit(info.map, '/r/' + code); return; } // the room plays another map: load it, then join
         else { status(''); setBusy(false); enterPrivate(code, info); return; }
       } catch { status('Could not reach the server. Check your connection and try again.', 'err'); }
@@ -1512,38 +1474,36 @@
     }
     async function joinFromRoom(team) {
       if (busy || !room) return;
-      const mode = screen === 'team' ? 'tdm' : pick.roomMode, repaint = () => (screen === 'team' ? paintTeam() : paintRoom());
+      const mode = pick.roomMode, repaint = paintRoom;
       setBusy(true); repaint(); status(gameState() === 'title' ? 'Joining the match…' : loadingText(), 'busy');
       const ok = await joinMatch(mode, team);
       if (ok) { gate.hidden = true; status(''); } else status('Could not join. Check your connection and try again.', 'err');
       setBusy(false); repaint();
     }
-    async function solo() {
+    // out of the match and back into the same one on the other side: the reload path does it, which keeps the player's kills
+    function switchTeam() {
+      const m = window.__SALTLINE_MATCH; if (!m || !m.live || m.mode !== 'tdm') return;
+      resume.set({ kind: session.kind, code: session.code, mode: 'tdm', team: m.team ? 0 : 1, map: mapId() });
+      location.reload();
+    }
+    // straight into the mission, with the difficulty last used; options = stay on its title screen (mission or holdout, difficulty)
+    async function solo(options) {
       if (busy) return;
-      if (mapId() !== 'terminal') { setBusy(true); status('Loading Saltline Terminal…', 'busy'); visit('terminal', '/?play=solo'); return; } // the mission is set in the harbour
-      if (session.kind === 'public' || session.kind === 'private' || session.kind === 'dead') { location.assign('/?play=solo'); return; } // (a room this page left: start clean)
+      if (mapId() !== 'terminal') { setBusy(true); status('Loading Saltline Terminal…', 'busy'); visit('terminal', options ? '/?play=solo' : '/?play=solo&go=1'); return; } // the mission is set in the harbour
+      if (session.kind === 'public' || session.kind === 'private' || session.kind === 'dead') { location.assign(options ? '/?play=solo' : '/?play=solo&go=1'); return; } // (a room this page left: start clean)
       if (!session.kind) { session.kind = 'solo'; resolveRoom(null); }
       setBusy(true);
       await press('.mp-lobby [data-mp="solo"]', 30000); // the game's solo title: difficulty, settings, Deploy
       gate.hidden = true; setBusy(false);
+      if (!options) await press('#ui .m-screen[data-s="title"] [data-act="deploy"]');
     }
-    function back() {
-      if (busy || !(screen === 'quick' || screen === 'private' || screen === 'team')) return false;
-      if (screen === 'team') { show('quick'); return true; }
-      const from = screen; show('home'); const to = gate.querySelector(`[data-go="${from}"]`); if (to && document.activeElement && gate.contains(document.activeElement)) to.focus({ preventScroll: true });
-      return true;
-    }
-
     gate.addEventListener('click', ev => {
       const b = ev.target.closest('button'); if (!b || b.disabled) return;
-      if (b.dataset.go) { if (busy) return; show(b.dataset.go); const first = cur().querySelector('.fe-mode[aria-pressed="true"]'); if (first && ev.detail === 0) first.focus({ preventScroll: true }); return; }
       if (b.dataset.team) { joinFromRoom(+b.dataset.team); return; }
       const a = b.dataset.act;
       if (a === 'solo') solo();
-      else if (a === 'find') findMatch();
       else if (a === 'create') createRoom();
       else if (a === 'join') joinFromRoom(-1);
-      else if (a === 'back') back();
       else if (a === 'leave') { resume.clear(); location.assign('/'); }
       else if (a === 'copy') copyInvite(b, 'Copy invite');
       else if (a === 'map-yes') changeMap(pick.askMap);
@@ -1559,19 +1519,19 @@
         b.textContent = ok ? 'Link copied' : link; b.style.textTransform = b.style.letterSpacing = ok ? '' : 'none';
         setTimeout(() => { b.textContent = label; b.style.textTransform = b.style.letterSpacing = ''; }, ok ? 1600 : 6000);
       };
+      toClipboard(link).then(done);
+    }
+    function toClipboard(text) {
       const old = () => {
-        const t = document.createElement('textarea'); t.value = link; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+        const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
         document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove(); return ok;
       };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(() => done(true), () => done(old()));
-      else done(old());
+      if (!navigator.clipboard || !navigator.clipboard.writeText) return Promise.resolve(old());
+      return Promise.race([navigator.clipboard.writeText(text).then(() => true, old), sleep(1500).then(() => false)]);   // (a browser asking for permission must not hold up the room)
     }
     $('.fe-join').addEventListener('submit', ev => { ev.preventDefault(); joinRoom(); });
     for (const inp of [nameIn, codeIn]) for (const t of ['keydown', 'keyup']) inp.addEventListener(t, ev => { if (ev.key !== 'Escape') ev.stopPropagation(); }); // keep typing out of the game
-    codeIn.addEventListener('input', () => { codeIn.value = codeIn.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); status(''); });
-    // Esc goes back a screen
-    addEventListener('keydown', ev => { if (ev.key === 'Escape' && !gate.hidden && !document.querySelector('.news.on') && back()) { ev.preventDefault(); ev.stopPropagation(); } }, true);
-
+    codeIn.addEventListener('input', () => { codeIn.value = codeIn.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); status(''); if (codeIn.value.length === 6) joinRoom(); });
     // the solo title's "Multiplayer" button opens these screens instead of the game's own room lobby
     addEventListener('click', ev => {
       const b = ev.target.closest && ev.target.closest('[data-mp="to-lobby-title"]');
@@ -1604,7 +1564,6 @@
         room.leave();
         session.kind = 'dead'; session.code = ''; resume.clear();
         document.documentElement.classList.remove('net-public');
-        if (screen === 'team') show('quick');
       }, 1000);
     })();
 
@@ -1612,21 +1571,18 @@
     async function fetchStats() {
       try { const r = await fetch('/api/online', { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; }
     }
-    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
     // live numbers on the first screen: who's online, how many in quick play, how many rooms are going. Every 10 s while up
     // and in view.
     const gateStats = (() => {
-      const onlineEl = $('[data-net-stat="online"]'), dmEl = $('[data-net-stat="dm"]'), roomsEl = $('[data-net-stat="rooms"]');
+      const onlineEl = $('[data-net-stat="online"]');
       let at = 0, inflight = false;
       function render(s) {
-        if (!s || !s.online) { onlineEl.textContent = ''; dmEl.textContent = ''; roomsEl.textContent = ''; return; }
+        if (!s || !s.online) { onlineEl.textContent = ''; return; }
         onlineEl.textContent = '';
         const live = document.createElement('span'); live.className = 'net-live';
-        live.append(document.createElement('i'), s.online + ' online');
+        live.append(document.createElement('i'), s.online + ' online' + (s.dm.players ? ', ' + s.dm.players + ' in a match' : ''));
         onlineEl.appendChild(live);
-        dmEl.textContent = s.dm.players ? plural(s.dm.players, 'player', 'players') + ' in ' + plural(s.dm.matches, 'match', 'matches') : '';
-        roomsEl.textContent = s.rooms.rooms ? plural(s.rooms.rooms, 'room', 'rooms') + ' going · ' + plural(s.rooms.players, 'player', 'players') : '';
       }
       // a tab in the background asks nothing; it asks at once when it is looked at again
       document.addEventListener('visibilitychange', () => { if (document.hidden) return; at = 0; });
@@ -1684,7 +1640,6 @@
       if ((session.kind === 'public' || session.kind === 'private') && onTitle && !joining && !inSettings && gate.hidden) showGate();
       if (fsBtn.hidden === fsWanted()) fsBtn.hidden = !fsWanted();
       if (screen === 'room' && !gate.hidden) paintRoom();
-      if (screen === 'team' && !gate.hidden) paintTeam();
       // solo: the way back to these screens. The solo title's "Multiplayer" button says where it goes, and the pause menu of a
       // mission gets a Main menu button (a fresh page, so nothing of the mission carries over)
       const toMenu = document.querySelector('[data-mp="to-lobby-title"]');
@@ -1693,8 +1648,18 @@
       if (pauseActs && !pauseActs.querySelector('[data-net-menu]')) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.netMenu = '1'; b.textContent = 'Main menu';
         b.addEventListener('click', ev => { ev.stopPropagation(); location.assign('/'); });
-        pauseActs.appendChild(b);
+        pauseActs.append(b);
+        const lobby = [...pauseActs.children].find(x => x.textContent.trim() === 'Back to lobby'); if (lobby) lobby.textContent = 'Mission options';   // the mission's title screen: mission or holdout, difficulty
       }
+      // Team deathmatch: the other side, from the pause screen
+      const live = window.__SALTLINE_MATCH, tdmOn = !!live && live.live && live.mode === 'tdm', acts0 = document.querySelector('#ui [data-s="paused"] .m-actions');
+      let sw = acts0 && acts0.querySelector('[data-net-switch]');
+      if (acts0 && tdmOn && !sw) {
+        sw = document.createElement('button'); sw.type = 'button'; sw.className = 'btn'; sw.dataset.netSwitch = '1';
+        sw.addEventListener('click', ev => { ev.stopPropagation(); switchTeam(); });
+        acts0.insertBefore(sw, acts0.lastElementChild);
+      }
+      if (sw) { sw.hidden = !tdmOn; const t = tdmOn ? 'Switch to ' + TEAMS[live.team ? 0 : 1].name : ''; if (tdmOn && sw.textContent !== t) sw.textContent = t; }
       // a private room: its code and invite link on the pause screen, in a block of its own above the game's buttons
       const paused = session.kind === 'private' && session.code && document.querySelector('#ui [data-s="paused"]');
       if (paused && !paused.querySelector('.net-invite')) {
@@ -1730,7 +1695,7 @@
       document.body.append(gate, fsBtn, talk);
       const path = location.pathname.match(/^\/r\/([A-Za-z0-9]{6})\/?$/);
       const code = path ? path[1].toUpperCase() : '';
-      const play = new URLSearchParams(location.search).get('play');
+      const asked = new URLSearchParams(location.search), play = asked.get('play'), side = { red: 0, blue: 1 }[asked.get('team')];
       if (CODE_RE.test(code)) {
         startRoom(code, 'private');
         show('room'); gate.hidden = false;
@@ -1753,13 +1718,13 @@
       const again = !play && resume.get();
       if (again && again.kind === 'public' && CODE_RE.test(again.code)) {   // reloaded in the middle of a quick-play match: back into the same one
         if (again.map !== mapId() && maps.list.some(m => m.id === again.map)) { visit(again.map, '/'); return; }
-        pick.mode = again.mode; show('quick'); gate.hidden = false; setBusy(true); status('Back into the match…', 'busy');
+        pick.mode = again.mode; show('home'); gate.hidden = false; setBusy(true); status('Back into the match…', 'busy');
         startRoom(again.code, 'public'); session.mode = again.mode;
         joinMatch(again.mode, again.team, { intro: false }).then(ok => { setBusy(false); if (ok) { gate.hidden = true; status(''); } else { resume.clear(); status('Could not get back into the match. Find another.', 'err'); } });
         return;
       }
-      if (play === 'dm' || play === 'tdm') { pick.mode = play; show('quick'); gate.hidden = false; quickPlay(play); }
-      else if (play === 'solo') { show('home'); gate.hidden = false; solo(); }
+      if (play === 'dm' || play === 'tdm') { pick.mode = play; show('home'); gate.hidden = false; quickPlay(play, side); }
+      else if (play === 'solo') { show('home'); gate.hidden = false; solo(!asked.get('go')); }
       else { show('home'); gate.hidden = false; }
     }
     if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
@@ -1784,11 +1749,11 @@
         session.kind = 'dead'; session.code = '';
         if (kind === 'public') { // the open match filled up between finding it and joining: find another
           if (quickTry < 3) { visit(mapId(), '/?play=' + mode + '&try=' + (quickTry + 1)); return; }
-          show('quick'); gate.hidden = false; status('Every open match filled up just now. Try again.', 'err');
+          show('home'); gate.hidden = false; status('Every open match filled up just now. Try again.', 'err');
           return;
         }
         history.replaceState(null, '', '/');
-        show('private'); gate.hidden = false; setBusy(false);
+        show('home'); gate.hidden = false; setBusy(false);
         codeIn.value = code;
         status(why === 'full' ? `Room ${code} is full (${MAX} players).` : why === 'not_found' ? `No room ${code}. It may have expired.` : 'Could not join that room.', 'err');
       },
@@ -1951,7 +1916,7 @@
     }
     return t;
   }
-  const modeOn = s => { const b = document.querySelector(`.fe-screen[data-s="${s}"] .fe-modes .fe-mode[aria-pressed="true"]`); return b ? b.dataset.mode : ''; };
+  const modeOn = s => { const b = document.querySelector(`.fe-screen[data-s="${s}"] .fe-mode[aria-pressed="true"]`); return b ? b.dataset.mode : ''; };
   function inDeathmatch() {
     const M = window.__SALTLINE_MATCH, sess = window.__net && window.__net.session;
     if (M && M.live) return M.mode === 'dm';
@@ -2009,12 +1974,12 @@
   function tick() {
     if (!C()) return;
     settle();
-    for (const s of ['quick', 'room']) {
+    for (const s of ['room']) {
       const scr = document.querySelector(`.fe-screen[data-s="${s}"]`), host = scr && scr.querySelector('.fe-col:last-child');
       if (!host) continue;
       const show = !scr.hidden && modeOn(s) === 'dm';
       let b = host.querySelector(':scope > .net-colors');
-      if (show) { b = box(host, 'lobby'); paint(b, s === 'quick' && !room ? 'If someone in the match already wears it, you get a free colour.' : ''); }
+      if (show) { b = box(host, 'lobby'); paint(b, ''); }
       if (b) b.hidden = !show;
     }
     const card = document.querySelector('#ui [data-s="paused"]'), M = window.__SALTLINE_MATCH;

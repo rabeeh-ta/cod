@@ -46,9 +46,8 @@ async function browser(name) {
     async until(expr, ms = 30000) { for (let k = 0; k < ms; k += 250) { if (await t.eval(expr)) return true; await sleep(250); } return false; },
     async key(code) { const key = code.slice(3).toLowerCase(); await send('Input.dispatchKeyEvent', { type: 'keyDown', code, key }); await sleep(60); await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key }); },
     async quick(team) {
-      await send('Page.navigate', { url: `${base}/?map=colosseum&play=tdm` }); await sleep(1500);
+      await send('Page.navigate', { url: `${base}/?map=colosseum&play=tdm&team=${team ? 'blue' : 'red'}` }); await sleep(1500);
       if (!await t.until('!!window.__ready', 90000)) return false;
-      await t.eval(`(async () => { for (let i = 0; i < 80 && !document.querySelector('.fe-join-team[data-team="${team}"]:not(:disabled)'); i++) await new Promise(r => setTimeout(r, 250)); document.querySelector('.fe-join-team[data-team="${team}"]').click(); })()`);
       return t.until('!!(window.__SALTLINE_MATCH && window.__SALTLINE_MATCH.live)', 60000);
     },
     peer: () => t.eval('window.__net.room().peers().find(p => p.sameTab).peer'),

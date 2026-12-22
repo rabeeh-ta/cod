@@ -13,7 +13,7 @@
 
    Beta maps (Irfan, 14 Dec 2026): a map marked beta takes the place of the map it replaces, for a player in beta mode, and
    only then (15 Dec: "when switched to beta mode, the old alpine will not be there, only the alpine map with the beta tag").
-   Beta mode is the home screen's Old | Beta switch (web/beta/boot.js, localStorage tpp.build, which wins wherever it is set),
+   Beta mode is the Normal | Beta switch in Settings (web/beta/boot.js, localStorage tpp.build, which wins wherever it is set),
    else ?beta=1 (kept in localStorage until ?beta=0). In beta mode the menus list the beta map instead of the one it
    replaces, and a pick of the replaced map (remembered, or ?map=) loads the beta one; out of it the beta map is not listed
    and a remembered pick of it loads the map it replaces. A room plays its own map either way, and ?map=<beta id> always
@@ -38,7 +38,7 @@
      the page). Written into the page rather than added to it, so it runs before the rest of the game's scripts. */
   if (qs.get('agent') === '1') write(sessionStorage, 'saltline.agent', '1'); else if (qs.get('agent') === '0') write(sessionStorage, 'saltline.agent', null);
   if (qs.get('agent') === '1' || (qs.get('agent') !== '0' && read(sessionStorage, 'saltline.agent') === '1')) document.write('<script src="/agent.js"><\/script>');
-  // the home screen's Old | Beta switch (web/beta/boot.js) is the one place the build is kept: localStorage tpp.build. ?beta=1
+  // the Normal | Beta switch in Settings (web/beta/boot.js) is the one place the build is kept: localStorage tpp.build. ?beta=1
   // or ?old=1 (and ?beta=0) choose it from a link; an older saltline.beta (?beta=1 before 16 Dec) is moved into it once
   const TPP = 'tpp.build';
   if (/[?&]beta=1/.test(location.search)) write(localStorage, TPP, 'beta');
@@ -67,7 +67,7 @@
   }
 
   // A Beta player only ever plays with Beta players (his call, 16 Dec): a room made in the other build switches this page to it
-  // (the switch is remembered, as choosing it on the home screen is) and boot.js says so once the page is up.
+  // (the switch is remembered, as choosing it in Settings is) and boot.js says so once the page is up.
   function switchBuild(b, path) {
     write(localStorage, TPP, b === 'beta' ? 'beta' : 'old');
     write(sessionStorage, 'tpp.switched', b === 'beta' ? 'beta' : 'old');

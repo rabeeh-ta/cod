@@ -50,17 +50,15 @@ try {
   wait();
 })();
 
-/* ---- the Old | Beta switch, top centre of the home screen's header (net.js's .fe-top), in the menu's own style: a strip like
-   the NAME field (1px --line border, dark fill, 2px corners, a mono caption), two segments in the label font's 600 caps;
-   the chosen one marked as the menu marks a chosen mode (dark amber fill, amber text, an amber inner edge), not in the
-   yellow of Find match. A radio group: Left/Right (or Up/Down) move between the two, Space or Enter chooses (choosing
-   reloads, so arrows alone do not), Tab comes to the chosen one. Hover, pressed, chosen, focus ring and a busy state while
-   the page reloads; transitions of 0.15 s, none under reduced motion. Narrow (under 1060 px) it drops to its own row under
-   the header, centred, so it never runs into the name field or Settings. */
+/* ---- the Beta switch, at the foot of Settings (22 Dec, his: "keep that somewhere buried, normal is normal"; it was an Old |
+   Beta tab at the top of the home screen). A radio group: Left/Right (or Up/Down) move between the two, Space or Enter
+   chooses (choosing reloads, so arrows alone do not), Tab comes to the chosen one. Only while Beta is on does the top bar of the
+   menus carry a button, Exit Beta: a room link can switch a player to Beta, and they must see it and find the way back. */
 (() => {
   const CSS = `
-    .fe-top { position: relative; }
-    .tpp-build { position: absolute; left: calc(50vw - max(var(--gl, 16px), 5vw)); top: 50%; transform: translate(-50%, -50%);   /* (the screen's centre: the header's left and right margins differ) */ display: flex; justify-content: center; }
+    .tpp-build { position: relative; margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line, rgba(232,228,218,.2)); }
+    .tpp-build p { margin: 10px 0 0; font-size: 15px; line-height: 1.35; color: var(--bone-dim, rgba(232,228,218,.64)); }
+    .tpp-exit { white-space: nowrap; border-color: var(--signal, #ffb347) !important; color: var(--signal, #ffb347) !important; }
     .tpp-seg { display: inline-flex; align-items: stretch; gap: 0; padding: 3px; border: 1px solid var(--line, rgba(232,228,218,.2)); background: rgba(11,13,15,.6); border-radius: 2px; }
     .tpp-seg-cap { display: flex; align-items: center; padding: 0 10px 0 9px; font: 500 10px/1 var(--f-mono, monospace); letter-spacing: .16em; text-transform: uppercase; color: var(--bone-dim, rgba(232,228,218,.64)); }
     .tpp-seg button { appearance: none; -webkit-appearance: none; position: relative; border: 0; border-radius: 1px; background: transparent; color: var(--bone-dim, rgba(232,228,218,.64));
@@ -74,22 +72,26 @@ try {
     .tpp-seg[aria-busy="true"] button[aria-checked="true"]::after { content: ''; position: absolute; right: 6px; top: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--signal, #ffb347); animation: net-pulse 1s ease-in-out infinite; }
     .tpp-seg button[aria-disabled="true"] { opacity: .45; }
     .tpp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    .tpp-note { position: absolute; left: 50%; top: calc(100% + 8px); transform: translate(-50%, -4px); opacity: 0; white-space: nowrap; pointer-events: none; padding: 8px 12px 7px;
+    .tpp-note { position: fixed; z-index: 1300; left: 50%; top: 76px; transform: translate(-50%, -4px); opacity: 0; white-space: nowrap; pointer-events: none; padding: 8px 12px 7px;
       border: 1px solid var(--signal, #ffb347); background: rgba(11,13,15,.92); border-radius: 2px; color: var(--bone, #e8e4da);
       font: 500 13px/1.2 var(--f-label, 'Barlow Condensed', sans-serif); letter-spacing: .04em; transition: opacity .2s ease, transform .2s ease; }
     .tpp-note b { color: var(--signal, #ffb347); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
     .tpp-note.on { opacity: 1; transform: translate(-50%, 0); }
-    @media (max-width: 1060px) { .fe-top { flex-wrap: wrap; } .tpp-build { position: relative; left: auto; top: auto; transform: none; order: 3; flex: 1 0 100%; margin-top: 10px; } }
     @media (prefers-reduced-motion: reduce) { .tpp-seg button, .tpp-note { transition: none; } .tpp-seg[aria-busy="true"] button[aria-checked="true"]::after { animation: none; } }`;
-  const OPTS = [['old', 'Old', 'The game as it is'], ['beta', 'Beta', 'The new soldier for every player, lying down, new arms and the Alpine beta map. Beta players play only with Beta players']];
-  const build = top => {
-    if (top.querySelector('.tpp-build')) return;
+  const OPTS = [['old', 'Normal', 'The game as it is'], ['beta', 'Beta', 'The new soldier for every player, lying down, new arms and the Alpine beta map. Beta players play only with Beta players']];
+  const leave = id => {   // into the other build, at the menus
+    try { localStorage.setItem('tpp.build', id); } catch (e) { return false; }
+    try { sessionStorage.removeItem('tpp.autostart'); sessionStorage.removeItem('saltline.resume'); } catch (e) { /* fine */ }   // (not into a remembered test match, nor a match of the other build)
+    setTimeout(() => location.replace('/?menu=1'), 120); return true;
+  };
+  const build = (pane, top) => {
+    if (pane.querySelector('.tpp-build')) return;
     if (!document.getElementById('tpp-build-css')) { const st = document.createElement('style'); st.id = 'tpp-build-css'; st.textContent = CSS; document.head.appendChild(st); }
     const wrap = document.createElement('div'); wrap.className = 'tpp-build';
     const seg = document.createElement('div'); seg.className = 'tpp-seg'; seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-labelledby', 'tpp-seg-cap'); seg.setAttribute('aria-describedby', 'tpp-seg-desc');
-    const cap = document.createElement('span'); cap.className = 'tpp-seg-cap'; cap.id = 'tpp-seg-cap'; cap.textContent = 'Build';
-    const desc = document.createElement('span'); desc.className = 'tpp-sr'; desc.id = 'tpp-seg-desc'; desc.textContent = 'Old is the game as it is. Beta has the new soldier for every player, lying down, new arms and the Alpine beta map, and plays only with Beta players. Choosing reloads the page.';
-    seg.append(cap, desc);
+    const cap = document.createElement('span'); cap.className = 'tpp-seg-cap'; cap.id = 'tpp-seg-cap'; cap.textContent = 'Version';
+    const desc = document.createElement('p');  desc.id = 'tpp-seg-desc'; desc.textContent = 'Beta has the new soldier for every player, lying down, new arms and the Alpine beta map. Beta players play only with Beta players. Changing it reloads the page.';
+    seg.append(cap);
     const btns = OPTS.map(([id, label, tip]) => {
       const b = document.createElement('button'); b.type = 'button'; b.dataset.build = id; b.textContent = label; b.title = tip;
       b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(id === TPP_BUILD)); b.tabIndex = id === TPP_BUILD ? 0 : -1;
@@ -97,12 +99,9 @@ try {
     });
     const choose = b => {
       const id = b.dataset.build; if (id === TPP_BUILD || seg.getAttribute('aria-busy') === 'true') return;
-      try { localStorage.setItem('tpp.build', id); } catch (e) { return; }
+      if (!leave(id)) return;
       btns.forEach(x => { x.setAttribute('aria-checked', String(x === b)); if (x !== b) x.setAttribute('aria-disabled', 'true'); });
       seg.setAttribute('aria-busy', 'true');
-      // (back to the menus on reload, not into a remembered test match)
-      try { sessionStorage.removeItem('tpp.autostart'); } catch (e) { /* fine */ }
-      setTimeout(() => location.replace('/?menu=1'), 120);
     };
     seg.addEventListener('click', e => { const b = e.target.closest('button[data-build]'); if (b) choose(b); });
     seg.addEventListener('keydown', e => {
@@ -112,17 +111,21 @@ try {
       else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); choose(btns[i]); }
       e.stopPropagation();   // (the game's own keys stay out of it)
     });
-    wrap.appendChild(seg);
-    const me = top.querySelector('.fe-me'); top.insertBefore(wrap, me || null);
-    // a room link in the other build switched this page (web/maps.js switchBuild): say so under the switch, once, for 7 s
+    wrap.append(seg, desc); pane.appendChild(wrap);
+    if (TPP_BUILD === 'beta') {
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'fe-btn tpp-exit'; x.textContent = 'Exit Beta'; x.title = 'Back to the normal game';
+      x.addEventListener('click', () => { x.disabled = true; leave('old'); });
+      const me = top.querySelector('.fe-me'); me.insertBefore(x, me.firstChild);
+    }
+    // a room link in the other build switched this page (web/maps.js switchBuild): say so at the top, once, for 7 s
     // (his: "it automatically switches, but let them know too"). Read out politely; nothing to press.
     let switched = null; try { switched = sessionStorage.getItem('tpp.switched'); sessionStorage.removeItem('tpp.switched'); } catch (e) { /* no storage: nothing to say */ }
-    const note = document.createElement('div'); note.className = 'tpp-note'; note.setAttribute('role', 'status'); note.setAttribute('aria-live', 'polite'); wrap.appendChild(note);
+    const note = document.createElement('div'); note.className = 'tpp-note'; note.setAttribute('role', 'status'); note.setAttribute('aria-live', 'polite'); document.body.appendChild(note);
     if (switched === 'beta' || switched === 'old') setTimeout(() => {
-      note.innerHTML = 'This room plays <b>' + (switched === 'beta' ? 'Beta' : 'Old') + '</b>: switched to ' + (switched === 'beta' ? 'Beta' : 'Old');
+      note.innerHTML = 'This room plays <b>' + (switched === 'beta' ? 'Beta' : 'the normal game') + '</b>: switched to it';
       note.classList.add('on'); setTimeout(() => note.classList.remove('on'), 7000);
     }, 400);
   };
-  let n = 0; const find = () => { const top = document.querySelector('.net-gate .fe-top'); if (top) build(top); else if (++n < 300) setTimeout(find, 200); };
+  let n = 0; const find = () => { const top = document.querySelector('.net-gate .fe-top'), pane = document.querySelector('[data-pane="settings"]'); if (top && pane) build(pane, top); else if (++n < 300) setTimeout(find, 200); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', find); else find();
 })();

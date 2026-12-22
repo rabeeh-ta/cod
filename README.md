@@ -2,13 +2,13 @@
 
 A browser multiplayer FPS running on Cloudflare: https://cod.rabeeta.xyz
 
-The first screen has three ways to play:
+The first screen is the maps. Click one and you are in a match there: an open public one near you (rooms are grouped by continent), or a new one. Up to 10 players. Your mode (**Team deathmatch** or **Deathmatch**) and gun are remembered, and sit in a bar under the maps. In Team deathmatch you go on the smaller side; the pause screen can switch you over. The bar also has:
 
-- **Deathmatch**: quick play. Drops you into an open public match near you (rooms are grouped by continent), or opens a new one. Up to 10 players.
-- **Room**: private. Create a room to get a 6-character code and invite link (`/r/ABC123`), or join one with a code. Inside the room you pick Deathmatch or Team play (Gate vs Quay). Up to 10 players.
-- **Solo**: the single-player mission.
+- **Play with friends**: makes a private room at once and copies its invite link (`/r/ABC123`). In the room, press Start when you like; friends can join at any time. Up to 10 players.
+- **Room code**: type a friend's 6-character code and you join.
+- **Solo mission**: the single-player mission. Mission options on its pause screen has the difficulty and Holdout.
 
-Above them is the **Map** picker: **Saltline Terminal** (the harbour), **Colosseum** (the arena of the Colosseum under restoration, an hour after a storm), **Alpine** (a war-ruined mountain village on a clear morning, with the Alps all round), **Maram** (a walled desert town under rocky hills in the morning sun, with two sites, a long road and tunnels) or **Area 51** (a fenced military motor pool in the open desert at noon: two long barracks, a radio block and tower, two hangars, a loading dock and a yard of trucks, containers and stores). Quick play matches you with players on the same map, a room keeps the map it was made with, and a room link loads that room's map for whoever opens it. Solo is set in the harbour.
+The maps: **Saltline Terminal** (the harbour), **Colosseum** (the arena of the Colosseum under restoration, an hour after a storm), **Alpine** (a war-ruined mountain village on a clear morning, with the Alps all round), **Maram** (a walled desert town under rocky hills in the morning sun, with two sites, a long road and tunnels) or **Area 51** (a fenced military motor pool in the open desert at noon: two long barracks, a radio block and tower, two hangars, a loading dock and a yard of trucks, containers and stores). Quick play matches you with players on the same map, a room keeps the map it was made with, and a room link loads that room's map for whoever opens it. Solo is set in the harbour.
 
 Voice chat works in every online match. Press **V** (or the MIC button on touch) to talk. In Team play V talks to your own team and **T** (the ALL button on touch) to everyone in the match, both teams; one at a time, the other key moves the mic across and the same key switches it off. In Deathmatch both keys talk to everyone. **Settings → Voice chat volume** sets how loud other players are, from 0 to 400% (200% to start).
 
@@ -16,7 +16,7 @@ The pause screen shows the whole map in its top right corner: where you are and 
 
 **Settings → Crouch** and **Settings → Peek** choose how those keys work: **Hold** (down, or leaning, while held; the default), **Toggle** (press once to go down or lean out, again to come back; jumping or starting a sprint also stands you up, and sprinting brings you upright) or **Mixed** (a tap toggles, a press held half a second or more works as hold). The choices are kept in the browser.
 
-Hold **F** to cook a grenade: red dots show where it would fly if let go now, up to the first thing it hits, a ring marks that spot and a small mark shows where it ends up after bouncing (both marks show through walls). Aim (right click) while cooking puts it back. In **Deathmatch** each player picks a colour (Quick play screen, room lobby, pause screen); a colour someone else in the room has is crossed out and says who has it, and whoever was in the room first keeps it.
+Hold **F** to cook a grenade: red dots show where it would fly if let go now, up to the first thing it hits, a ring marks that spot and a small mark shows where it ends up after bouncing (both marks show through walls). Aim (right click) while cooking puts it back. In **Deathmatch** each player picks a colour (room lobby, pause screen); a colour someone else in the room has is crossed out and says who has it, and whoever was in the room first keeps it.
 
 ## AI agents
 
