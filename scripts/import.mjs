@@ -19,6 +19,9 @@
 //  13b. the fair-play hooks: each page checks the hits, kills and kept scores other pages tell it of, and a hidden tab
 //      stays in the fight for three seconds before it counts as away (scripts/fair-hooks.mjs)
 //  14. the host hooks: no claude.ai runtime left; the game talks to window.__SALTLINE_HOST from web/net.js (scripts/host-hooks.mjs)
+//  15. the streak hooks: kill streaks counted from the deaths every page already gets (scripts/streak-hooks.mjs)
+//  16. the watch hooks: a room can be watched by a page that is not in the match (scripts/watch-hooks.mjs, web/watch.js)
+//  17. a description and a link to /agent.txt in the head, for a reader that does not run the page's scripts
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

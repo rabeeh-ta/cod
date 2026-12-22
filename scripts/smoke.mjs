@@ -363,6 +363,10 @@ await sleep(200);
   ok(W.slice(0, 9).every(c => c.msgs.some(m => m.t === 'hello')) && W[9].msgs.some(m => m.t === 'error' && m.code === 'full'), 'ten can watch; the eleventh is refused');
   for (const c of W) c.ws.close(); await sleep(250);
   info = await look(); ok(info.watching === 1 && info.players === 10 && !P[0].msgs.some(m => m.t === 'leave'), 'watchers who go are not announced as players who left');
+  // a watcher under a player's id, while they play: the player is not put out, and the watcher's going is not theirs
+  const m1 = P[1].msgs.length, twin = client(room, 600, '&watch=1'); await twin.in(); await sleep(150); const both = await look(); twin.ws.close(); await sleep(250);
+  P[0].send({ t: 'p', d: { p: [9, 2, 3] } }); await sleep(150); info = await look();
+  ok(both.players === 10 && info.players === 10 && !P[0].shut() && !P[1].msgs.slice(m1).some(m => m.t === 'leave' || m.t === 'join') && P[1].msgs.slice(m1).some(m => m.t === 'p' && m.peer === P[0].peer && m.d.p[0] === 9), "a watcher under a player's id neither puts them out nor takes them along when it goes");
   // the same id, first as one and then as the other: a real leave and a real join
   P[9].ws.close(); await sleep(250); const back = client(room, 609, '&watch=1'); await back.in(); await sleep(150);
   ok(P[0].msgs.some(m => m.t === 'leave' && m.peer === P[9].peer) && (await look()).players === 9, 'a player who comes back to watch has left the match');
