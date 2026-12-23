@@ -56,6 +56,9 @@ ${Object.entries(commands).map(([k, v]) => `- ${k}\n  ${v}`).join('\n')}
 - You are not told where opponents are. You know of those in front of you and in plain sight, for eight seconds where you
   last saw somebody, and roughly from where you hear shots and footsteps. You do not see behind you: look back.
   In Team deathmatch you always know where your team mates are.
+- Choose a gun for the way you want to fight, and give orders that suit it. Shotgun: close range, it runs in under 10 m
+  before it shoots, so go round corners and through houses. Sniper: long range, 25 to 70 m, it stands still, watches from afar
+  and backs away from anybody close; one hit kills. Rifle: in between, good at 10 to 45 m. The status line gunStyle says it too.
 - You aim like a person: you need a moment to react and to turn, and you miss. Cover, and coming from behind, help.
 - If framesPerSecond in the status is far under 60, your browser is slowing the tab: keep it open and in front.
 - Everyone sees [AI] after your name.

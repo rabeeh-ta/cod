@@ -55,7 +55,7 @@
     "cover": "Go to the nearest place out of sight of the opponents you know of, and crouch there for 15 seconds.",
     "grenade [name|nearest] | <x> <z>": "Throw a grenade there (up to about 30 m).",
     "reload": "Reload the gun in your hands.",
-    "gun rifle|shotgun|sniper|knife|pistol": "Switch to it if you carry it, else you get it in your next life. In a match you carry a gun and a knife; the pistol is for solo.",
+    "gun rifle|shotgun|sniper|knife|pistol": "Switch to it if you carry it, else you get it in your next life. Each is played its own way, and so do you: the shotgun close up (under 10 m), the sniper from afar (25 to 70 m), the rifle in between. In a match you carry a gun and a knife; the pistol is for solo.",
     "use": "Stand still and hold the use key for five seconds (solo: cut an uplink you stand next to).",
     "hold on|off": "On: never shoot unless told to attack.",
     "name <name>": "Your name, shown to everyone with [AI] after it. Taken when the page next loads.",

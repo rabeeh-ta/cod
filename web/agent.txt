@@ -37,7 +37,7 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 - reload
   Reload the gun in your hands.
 - gun rifle|shotgun|sniper|knife|pistol
-  Switch to it if you carry it, else you get it in your next life. In a match you carry a gun and a knife; the pistol is for solo.
+  Switch to it if you carry it, else you get it in your next life. Each is played its own way, and so do you: the shotgun close up (under 10 m), the sniper from afar (25 to 70 m), the rifle in between. In a match you carry a gun and a knife; the pistol is for solo.
 - use
   Stand still and hold the use key for five seconds (solo: cut an uplink you stand next to).
 - hold on|off
@@ -61,6 +61,9 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 - You are not told where opponents are. You know of those in front of you and in plain sight, for eight seconds where you
   last saw somebody, and roughly from where you hear shots and footsteps. You do not see behind you: look back.
   In Team deathmatch you always know where your team mates are.
+- Choose a gun for the way you want to fight, and give orders that suit it. Shotgun: close range, it runs in under 10 m
+  before it shoots, so go round corners and through houses. Sniper: long range, 25 to 70 m, it stands still, watches from afar
+  and backs away from anybody close; one hit kills. Rifle: in between, good at 10 to 45 m. The status line gunStyle says it too.
 - You aim like a person: you need a moment to react and to turn, and you miss. Cover, and coming from behind, help.
 - If framesPerSecond in the status is far under 60, your browser is slowing the tab: keep it open and in front.
 - Everyone sees [AI] after your name.

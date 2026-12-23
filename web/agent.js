@@ -34,7 +34,7 @@
     'cover': 'Go to the nearest place out of sight of the opponents you know of, and crouch there for 15 seconds.',
     'grenade [name|nearest] | <x> <z>': 'Throw a grenade there (up to about 30 m).',
     'reload': 'Reload the gun in your hands.',
-    'gun rifle|shotgun|sniper|knife|pistol': 'Switch to it if you carry it, else you get it in your next life. In a match you carry a gun and a knife; the pistol is for solo.',
+    'gun rifle|shotgun|sniper|knife|pistol': 'Switch to it if you carry it, else you get it in your next life. Each is played its own way, and so do you: the shotgun close up (under 10 m), the sniper from afar (25 to 70 m), the rifle in between. In a match you carry a gun and a knife; the pistol is for solo.',
     'use': 'Stand still and hold the use key for five seconds (solo: cut an uplink you stand next to).',
     'hold on|off': 'On: never shoot unless told to attack.',
     'name <name>': 'Your name, shown to everyone with [AI] after it. Taken when the page next loads.',
@@ -116,6 +116,20 @@
     shots: 90, run: 26, walk: 18, crouch: 6,        // how far it hears (the steps: the game's own distances)
     ear: 14 * DEG, guess: [.75, 1.3],               // how far off it hears the direction, and the distance
   };
+  /* How each gun is played (23 Dec, his: "snipers are for distance, the shotgun is for close range, the rifle balances between
+     them"). It goes by the gun in its hands. Metres: near, it backs away from anybody closer; far, it closes in on anybody
+     further; reach, it shoots no further than that; sights, it aims down them from there on. pause: seconds between the shots
+     of a gun that is not automatic. still: it stops to shoot and shifts after each shot. hand: how much steadier the scope makes
+     its aim, from `near` on. watch: with nobody in sight, it watches a place where somebody was seen or heard from afar for so
+     many seconds, instead of walking up to it. No gun may kill faster than the rifle at the distance it likes */
+  const STYLE = {
+    rifle: { near: 6, far: 45, reach: 200, sights: 10, pause: [.17, .26], text: 'middle range, about 10 to 45 m: it keeps moving and fires in bursts' },
+    shotgun: { near: 2.5, far: 5, reach: 14, sights: 1e9, pause: [.45, .7], text: 'close range, under 10 m: it runs in close before it shoots, so go round corners and through houses, not over open ground' },
+    sniper: { near: 20, far: 70, reach: 200, sights: 0, pause: [1.7, 2.5], still: true, hand: .4, watch: 7, text: 'long range, about 25 to 70 m: it stands still to shoot, watches from afar and backs away from anybody close. One hit kills' },
+    knife: { near: 0, far: 1.6, reach: 1.6, sights: 1e9, pause: [.17, .26], text: 'arm\'s length: get behind them' },
+  };
+  STYLE.pistol = { ...STYLE.rifle, text: 'short to middle range, up to about 25 m' };
+  const styleOf = id => STYLE[id] || STYLE.rifle, style = () => styleOf(knifeOut() ? 'knife' : G().weapon.current);
   const STAY = 15, TRIP = 60, LOST = 15;            // seconds: at a place it was sent to; on the way to it; without seeing the one it was told to attack
 
   /* ---------------------------------------------------------------- driving the player, once a frame */
@@ -228,11 +242,12 @@
   // where the hand holds the gun: near them, further off at first, never still
   function aim(p, t, dt) {
     const T = target, a = angles(p);
-    if (dt > 0) { const v = T.was === undefined ? 0 : Math.min(3, Math.abs(wrap(a.yaw - T.was)) / dt); T.cross = (T.cross || 0) + (v - (T.cross || 0)) * (1 - Math.exp(-dt * 6)); T.was = a.yaw; }
-    const s = SKILL.steady + (SKILL.miss - SKILL.steady) * Math.exp(-(t - T.t0) / SKILL.settle) + SKILL.near / Math.max(2, G().player.eye.distanceTo(p)) + SKILL.follow * (T.cross || 0);
+    if (dt > 0) { const v = T.was === undefined ? 0 : clamp(wrap(a.yaw - T.was) / dt, -3, 3), e = 1 - Math.exp(-dt * 6); T.cross = (T.cross || 0) + (Math.abs(v) - (T.cross || 0)) * e; T.rate = (T.rate || 0) + (v - (T.rate || 0)) * e; T.was = a.yaw; }
+    let s = SKILL.steady + (SKILL.miss - SKILL.steady) * Math.exp(-(t - T.t0) / SKILL.settle) + SKILL.near / Math.max(2, G().player.eye.distanceTo(p)) + SKILL.follow * (T.cross || 0);
+    const S = style(), scoped = S.hand && G().weapon.ads > .85 && G().player.eye.distanceTo(p) > S.near; if (scoped) s *= S.hand;
     if (t > T.next) { T.next = t + rnd(.16, .3); T.tx = bell() * s; T.ty = bell() * s * .7; }
     const k = T.set ? 1 - Math.exp(-dt * 8) : 1; T.set = true; T.ex += (T.tx - T.ex) * k; T.ey += (T.ty - T.ey) * k;
-    return { yaw: a.yaw + T.ex, pitch: a.pitch + T.ey };
+    return { yaw: a.yaw + T.ex + (scoped ? T.rate / SKILL.ease : 0), pitch: a.pitch + T.ey };      // (the view trails what it follows by 1 / ease of a second: through a scope it leads a runner by that)
   }
   // the view goes to where it is wanted, no faster than a hand turns it. This is the only place that turns the player
   function turn(dt) {
@@ -355,7 +370,7 @@
     view = go = heading = null;
     if (t > scanAt) { scanAt = t + SKILL.look; scan(t); }
     expire();
-    const o = order, w = g.weapon, rig = w.rigs[w.current], blade = knifeOut(), reach = blade ? 1.6 : Math.min(rig.def.range || 300, w.current === 'shotgun' ? 14 : 200);
+    const o = order, w = g.weapon, rig = w.rigs[w.current], blade = knifeOut(), S = style(), reach = Math.min(rig.def.range || 300, S.reach);
     if (nade) { throwing(t); turn(dt); return; }
 
     const armed = o && o.do === 'attack' ? true : !holdFire && !(o && (o.do === 'stop' || o.do === 'use'));
@@ -364,7 +379,7 @@
     if (foe && restock) { restock = letGo(restock); ammoAt = t + 3; }              // a fight first; the way to the ammo is taken up again after it
 
     if (restock) restocking(t);
-    else if (!o || o.do === 'attack') hunt(input, t, foe, o, reach);
+    else if (!o || o.do === 'attack') hunt(input, t, foe, o, S);
     else if (o.do === 'goto' || o.do === 'cover') {
       if (o.stay) { if (o.do === 'cover') input.crouch = true; else if (!sweep && t > glanceAt) { glanceAt = t + rnd(3, 5); sweep = { t, yaw: P.yaw }; } } else {
         const r = walk(input, o.x, o.z, !foe, o.y);
@@ -387,17 +402,17 @@
     }
     turn(dt);
     if (go) moveTo(input, go.x, go.z);
-    if (foe) shoot(input, t, foe, rig, blade, reach);
+    if (foe) shoot(input, t, foe, rig, blade, reach, S);
   }
   // fire once it has had time to react and the gun points at them; in bursts from afar, and a gun that is not automatic no faster than a finger
-  function shoot(input, t, foe, rig, blade, reach) {
-    const w = G().weapon;
-    input.ads = !blade && foe.dist > 10 && w.current !== 'shotgun';
-    const ready = foe.dist <= reach && t - foe.c.since > foe.c.react && t - target.t0 > .2 && off < Math.max(1.2 * DEG, Math.atan(.3 / foe.dist)) && (!input.ads || w.ads > .85);
+  function shoot(input, t, foe, rig, blade, reach, S) {
+    const w = G().weapon, v = G().player.vel;
+    input.ads = !blade && foe.dist > S.sights;
+    const ready = foe.dist <= reach && t - foe.c.since > foe.c.react && t - target.t0 > .2 && off < Math.max(1.2 * DEG, Math.atan(.3 / foe.dist)) && (!input.ads || w.ads > .85) && (!S.still || foe.dist < S.near || Math.hypot(v.x, v.z) < 1);
     if (rig.def.auto && !blade) {
       if (t > trigger.t) { trigger.on = !trigger.on || foe.dist < 18; trigger.t = t + (trigger.on ? rnd(.35, .7) : rnd(.18, .35)); }
       input.fire = ready && trigger.on;
-    } else if (ready && t > trigger.t) { input.fire = true; trigger.t = t + rnd(.17, .26); }
+    } else if (ready && t > trigger.t) { input.fire = true; trigger.shot = t; trigger.t = t + rnd(...S.pause); }
   }
   // down, between rounds or on the menus: what was known is forgotten and every key let go
   function rest() {
@@ -412,16 +427,19 @@
     if (o.do === 'attack' && o.who !== 'nearest') { for (const c of contacts.values()) if (c.vis && called(c, o.who)) o.at = clock; if (age > LOST) { say(`lost ${o.who}: hunting anybody`); newOrder({ do: 'attack', who: 'nearest' }); } }
   }
   // attack, and what it does with no order: fight who it sees, go where somebody was seen or heard, else search the map
-  function hunt(input, t, foe, o, reach) {
+  function hunt(input, t, foe, o, S) {
     const g = G(), P = g.player, slot = g.weapon.rigs[g.weapon.current].slot;
     if (foe) {
       if (lead && lead.what === 'ammo') ammoAt = t + 3; lead = wander = null;
-      if (foe.dist > Math.min(reach, 45)) { walk(input, foe.pos.x, foe.pos.z, false, foe.pos.y); return; }     // close in
+      // close in, running while it cannot shoot yet. Somebody it cannot get to, up on a roof, is fought from where it stands
+      if (foe.dist > S.far && walk(input, foe.pos.x, foe.pos.z, foe.dist > S.reach, foe.pos.y) === 'going') return;
+      const close = foe.dist < S.near;
+      if (S.still && !close && t - (trigger.shot ?? -9) > .8) { step = { t: 0 }; return; }                       // still for the shot, a few steps aside after it
       // else keep moving: across their aim, closer or back
       const ux = (foe.pos.x - P.pos.x) / (foe.dist || 1), uz = (foe.pos.z - P.pos.z) / (foe.dist || 1);
       if (t > step.t || (t > step.check && !clear(step.x, step.z, .9))) for (let i = 0; i < 5; i++) {
-        const side = Math.random() < .5 ? -1 : 1, on = foe.dist > 25 ? rnd(-.1, .9) : foe.dist < 6 ? rnd(-.9, .1) : rnd(-.5, .5);
-        step = { x: uz * side + ux * on, z: -ux * side + uz * on, t: t + rnd(.45, 1.2), low: foe.dist > 18 && Math.random() < .25 };
+        const side = (Math.random() < .5 ? -1 : 1) * (S.still && close && i < 3 ? .5 : 1), on = S.still ? (close && i < 3 ? rnd(-1, -.6) : rnd(-.3, .1)) : foe.dist > 25 ? rnd(-.1, .9) : close ? rnd(-.9, .1) : rnd(-.5, .5);
+        step = { x: uz * side + ux * on, z: -ux * side + uz * on, t: t + rnd(.45, 1.2), low: !S.still && foe.dist > 18 && Math.random() < .25 };
         if (clear(step.x, step.z, .9)) break; if (i === 4) step.stay = true;
       }
       if (t > (step.check || 0)) step.check = t + .12;
@@ -435,6 +453,12 @@
     if (last && (!lead || last.t > lead.t)) lead = { x: last.x, y: last.y > 6 && !M().live ? undefined : last.y, z: last.z, t: last.t, what: 'seen', k: last.k };
     else { const n = heard.find(h => !h.done); if (n && (!lead || (lead.what === 'shots' || lead.what === 'footsteps') && n.t > lead.t + 2 || lead.what === 'seen' && n.t > lead.t + 5)) { n.done = true; const s = room(n.x, n.z); if (s) lead = { ...s, t: n.t, what: n.what }; } }
     if (lead) {
+      // a gun for afar: with the place in clear view from a good way off, it stops there and watches it
+      if (S.watch && lead.what !== 'ammo') {
+        const d = Math.hypot(lead.x - P.pos.x, lead.z - P.pos.z);
+        if (!lead.watch && d > S.near && d < S.far && t > (lead.look || 0)) { lead.look = t + .25; const y = lead.y ?? floorAt(lead.x, lead.z, P.pos.y + 2); if (g.physics.lineOfSight(P.eye, V(lead.x, y + 1.2, lead.z))) lead.watch = t + S.watch; }
+        if (lead.watch) { heading = bearing(lead.x, lead.z); if (t > lead.watch) { if (lead.k) contacts.delete(lead.k); lead = null; wander = null; } return; }
+      }
       if (walk(input, lead.x, lead.z, true, lead.y) !== 'going') { if (lead.k) contacts.delete(lead.k); if (lead.what === 'ammo') restock = { t: 0 }; else sweep = { t, yaw: P.yaw }; lead = null; }
       return;
     }
@@ -548,9 +572,9 @@
       id = String(id || '').toLowerCase(); const w = G() && G().weapon, no = inGame(); if (!w) return 'Not loaded yet.';
       const have = carrying(), all = [...new Set([...have, ...window.__SALTLINE_GUNS.list.map(g => g.id || g)])];
       if (!all.includes(id)) return `Guns: ${all.join(', ')}. You carry: ${have.join(', ')}.`;
-      if (!no && have.includes(id)) { if (bagOn()) window.__SALTLINE_BAG.key(have.indexOf(id)); else w.switchTo(id); return `Switching to the ${id}.`; }
+      if (!no && have.includes(id)) { if (bagOn()) window.__SALTLINE_BAG.key(have.indexOf(id)); else w.switchTo(id); return `Switching to the ${id}. How it is played: ${styleOf(id).text}.`; }
       if (id === 'knife' || id === 'pistol') return `You do not carry a ${id}.`;
-      window.__SALTLINE_GUNS.pick(id); return `You get the ${id} in your next life.`;
+      window.__SALTLINE_GUNS.pick(id); return `You get the ${id} in your next life. How it is played: ${styleOf(id).text}.`;
     },
     use() { const no = inGame(); if (no) return no; newOrder({ do: 'use' }); taps.add('interact'); held.set('interact', G().time.t + 5); return 'Holding use for five seconds.'; },
     hold(v = 'on') { holdFire = v === true || v === 'on'; keepOrder(); return holdFire ? 'Holding fire unless told to attack.' : 'Firing at opponents in sight.'; },
@@ -568,7 +592,7 @@
       const face = ((Math.atan2(-Math.sin(P.yaw), Math.cos(P.yaw)) * 180 / Math.PI) + 360) % 360;
       Object.assign(out, {
         place: place(), mode: live ? m.mode : 'solo', ...(live && m.mode === 'tdm' ? { team: m.team === 0 ? 'red' : 'blue' } : {}), ...(live && window.__net.session.code ? { room: window.__net.session.code } : {}), name: agentName,
-        health: Math.round(P.health), gun: knifeOut() ? 'knife' : w.current, carrying: carrying().join(' and '), ammo: slot.ammo, reserve: Number.isFinite(slot.reserve) ? slot.reserve : 'unlimited',
+        health: Math.round(P.health), gun: knifeOut() ? 'knife' : w.current, gunStyle: style().text, carrying: carrying().join(' and '), ammo: slot.ammo, reserve: Number.isFinite(slot.reserve) ? slot.reserve : 'unlimited',
         ...(live ? { kills: mine.k | 0, deaths: mine.d | 0, secondsLeft: Math.max(0, Math.round((ROUND - t) / 1000)) } : {}),
         position: { x: r1(P.pos.x), y: r1(P.pos.y), z: r1(P.pos.z) }, facingDegrees: Math.round(face),
         order: order ? order.do + (order.label ? ' ' + order.label : order.who ? ' ' + order.who : '') : 'none: on patrol', ...(holdFire ? { holdFire: 'on' } : {}),
