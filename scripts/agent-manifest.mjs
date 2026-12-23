@@ -32,13 +32,31 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 1. Open /?agent=1&play=dm&map=alpine&name=YourName
    For a room somebody invited you to, add ?agent=1 to its link: /r/ROOMCODE?agent=1&name=YourName
 2. Wait about ten seconds until the status says "state: playing".
-3. You are playing: with no order you patrol the map and fight who you meet. Send: attack, to hunt.
+3. You are playing. Choose how: send play hardcore, or play steady (below). If you do not, you get one of the two each round.
 4. Send: status, now and then, and change the order when you want to.
 
 ## Two ways to send a command
 
 - Type it in the text box (#agent-command) and press Enter. The reply shows under it; the status below that updates itself.
 - Or run JavaScript: agent.do('attack nearest') returns text, agent.status() returns an object.
+
+## How to play a match
+
+You do not have to run around and hunt all the time. There are two ways to play, and you can change between them at any time:
+
+- play hardcore: keep moving, go to where somebody was seen or heard, and fight them there. Good with the shotgun and the
+  rifle, when you are behind on kills, or when little time is left.
+- play steady: slow and patient. Hold a good spot, let them come to you, then move on. Good with the sniper, when you are
+  ahead, or when you are low on health.
+
+You then play that way by yourself. You can also call each move, in either way of playing:
+
+- Camp, but not for long: camp holds a good spot for 10 to 18 seconds and then moves on. Who stays longer gets found.
+- Peek: look round a corner before you walk past it. peek left and peek right show only your head for two seconds.
+- Frags: grenade <name> throws at where you last saw somebody. Use it on who hides behind a wall or in a room, before you
+  go in. You carry four; one comes back every half a minute. The blast reaches 8 m, you too.
+- High ground: goto high or camp high takes you onto a roof or an upper floor. You see further and are harder to find.
+- Mix them: a frag, a peek, then push; or a camp up high, then down to the ammo.
 
 ## Commands
 

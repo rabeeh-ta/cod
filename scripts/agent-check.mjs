@@ -37,7 +37,7 @@ const PLAYING = `!!window.agent && agent.status().state === 'playing'`;
 // two agents in a new room; watched: every shot, whether anybody was in sight of it, and the fastest turn
 async function pair(names) {
   const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, mode: 'dm' }) })).json();
-  const l = await Promise.all(names.map(n => tab(`${base}/r/${code}?agent=1&name=${n}`))), into = await Promise.all(l.map(async t => (await t.until(PLAYING, 45)) && t.js(WATCH)));     // watched from its first moment: the first in may shoot the second as they arrive
+  const l = await Promise.all(names.map(n => tab(`${base}/r/${code}?agent=1&name=${n}`))), into = await Promise.all(l.map(async t => (await t.until(PLAYING, 45)) && (await t.js(`agent.do('play hardcore')`), t.js(WATCH))));     // watched from its first moment: the first in may shoot the second as they arrive
   return { code, l, in: into.every(Boolean) };
 }
 const WATCH = `(() => {
@@ -137,7 +137,7 @@ async function guns() {
   const go = async (gun, far, first, look) => {
     const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map: 'area51', mode: 'dm' }) })).json();
     const t = await tab(`${base}/r/${code}?agent=1&name=${gun}`, GUN(gun));
-    if (!ok(await t.until(PLAYING, 45) && await t.js(WATCH) && await t.js(`agent.status().gun`) === gun, `an agent with the ${gun}`)) return t;
+    if (!ok(await t.until(PLAYING, 45) && await t.js(WATCH) && /hardcore/.test(await t.js(`agent.do('play hardcore')`)) && await t.js(`agent.status().gun`) === gun, `an agent with the ${gun}`)) return t;
     await t.js(`agent.do('stop')`); const o = await t.js(OPEN(far)); if (!ok(o, `an open place of ${far} m for the ${gun}`)) return t;
     let at = o.l[first - 1]; const ws = new WebSocket(`${base.replace('http', 'ws')}/api/rooms/${code}/ws?peer=stand${gun}1&uid=stand-${gun}`); await new Promise(r => { ws.onopen = r; });
     const tick = setInterval(() => ws.send(JSON.stringify({ t: 'p', d: { m: 'dm', tm: -1, n: 'Stand', p: [at.x, at.y, at.z], r: [0, 0], st: 1, hp: 100, w: 0, ln: 0, k: 0, d: 0, c: '#7fb2e5' } })), 60);
@@ -154,9 +154,53 @@ async function guns() {
     go('rifle', 25, 20, async ({ t, put, watch }) => { await put(20); const l = await watch(12), n = Math.min(...l), m = Math.max(...l); ok(n > 5 && m < 40, `the rifle fights in between (from 20 m: ${n.toFixed(0)} to ${m.toFixed(0)} m)`); ok(await t.js(`__w.shots`) > 5 && /middle range/.test(await t.js(`agent.status().gunStyle`)) && /close range/.test(await t.js(`agent.do('gun shotgun')`)), 'and an agent is told how its gun is played'); }),
   ]);
 }
+// the two ways to play: steady holds a spot for a while and moves on, gets onto roofs, shoots round corners, and throws frags at who hides
+async function pace() {
+  const enter = async (name, before = '') => {
+    const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map: 'area51', mode: 'dm' }) })).json();
+    const t = await tab(`${base}/r/${code}?agent=1&name=${name}`, before); if (!ok(await t.until(PLAYING, 45) && await t.js(WATCH), `an agent for ${name.toLowerCase()}`)) return null;
+    let at = null; const ws = new WebSocket(`${base.replace('http', 'ws')}/api/rooms/${code}/ws?peer=stand${name.toLowerCase()}1&uid=stand-${name.toLowerCase()}`); await new Promise(r => { ws.onopen = r; });
+    const tick = setInterval(() => at && ws.send(JSON.stringify({ t: 'p', d: { m: 'dm', tm: -1, n: 'Stand', p: [at.x, at.y, at.z], r: [0, 0], st: 1, hp: 100, w: 0, ln: 0, k: 0, d: 0, c: '#7fb2e5' } })), 60);
+    return { t, stand: p => { at = p; }, end: () => { clearInterval(tick); ws.close(); } };
+  };
+  const camping = async () => {
+    const e = await enter('Camping'); if (!e) return []; const { t } = e; await t.js(`agent.do('play steady')`); const holds = []; let on = null;
+    for (let i = 0; i < 400 && !(holds.length > 1); i++) { const s = await t.js(`(() => { const s = agent.status(); return { h: /^holding/.test(s.doing), t: __G.time.t, x: s.position.x, z: s.position.z }; })()`); if (s.h && !on) on = s; else if (!s.h && on) { holds.push({ s: s.t - on.t, x: on.x, z: on.z }); on = null; } await sleep(250); }
+    ok(holds.length > 1 && holds.every(h => h.s > 7 && h.s < 27), `steady holds a spot, but not for long (${holds.map(h => h.s.toFixed(0) + ' s').join(', ')})`);
+    ok(holds.length > 1 && Math.hypot(holds[0].x - holds[1].x, holds[0].z - holds[1].z) > 8, 'and the next one is somewhere else'); e.end(); return [t];
+  };
+  const climbing = async () => {
+    const e = await enter('Climbing'); if (!e) return []; const { t } = e; let r = ''; for (let i = 0; i < 20 && !/^On|^Going/.test(r); i++) { r = await t.js(`agent.do('goto high')`); if (/Still/.test(r)) await sleep(1500); else break; }
+    const up = await t.until(`__G.player.pos.y > 2.4 && __G.player.onGround && agent.status().events.some(e => /arrived at a high place/.test(e))`, 58); ok(up, `goto high gets onto a roof (${r}; at ${await t.js(`__G.player.pos.y.toFixed(1)`)} m)`); e.end(); return [t];
+  };
+  const peeking = async () => {
+    const e = await enter('Peeking', GUN('rifle')); if (!e) return []; const { t } = e;
+    await t.js(`(() => { window.__lean = window.__still = 0; __G.events.on('weapon:fire', () => { if (__SALTLINE_PEEK(__G)) __lean++; else __still++; }); agent.do('stop'); })()`); let hit = false, met = 0;
+    // a corner: nothing but a wall ahead, a clear line of 11 m from half a metre to one side, and somebody standing on that line
+    const CORNER = `(() => { const g = __G, B = g.physics.bounds, V = (x, y, z) => new g.THREE.Vector3(x, y, z), ray = (x, y, z, dx, dz, far) => { const h = g.physics.raycast(V(x, y, z), V(dx, 0, dz), far); return h ? h.dist : far; };
+      for (let i = 0; i < 40000; i++) { const x = B.min.x + 2 + Math.random() * (B.max.x - B.min.x - 4), z = B.min.z + 2 + Math.random() * (B.max.z - B.min.z - 4), y = g.physics.groundHeight(x, z, .5), a = Math.floor(Math.random() * 16) * Math.PI / 8, s = Math.random() < .5 ? 1 : -1; if (y > .3 || !g.physics.nav.isWalkable(x, z)) continue;
+        const f = [-Math.sin(a), -Math.cos(a)], r = [Math.cos(a) * s, -Math.sin(a) * s]; if (ray(x, 1.55, z, f[0], f[1], 3) > 2.2 || ray(x, 1.55, z, r[0], r[1], .9) < .9 || ray(x + r[0] * .5, 1.55, z + r[1] * .5, f[0], f[1], 13) < 13) continue;
+        const X = x + r[0] * .5 + f[0] * 11, Z = z + r[1] * .5 + f[1] * 11; if (!g.physics.nav.isWalkable(X, Z) || [1.05, 1.63].some(h => g.physics.lineOfSight(V(x, 1.63, z), V(X, h, Z)))) continue; return { me: { x, y, z }, a, p: { x: X, y: g.physics.groundHeight(X, Z, .5), z: Z } }; } return null; })()`;
+    for (let i = 0; i < 4 && !hit; i++) {
+      const c = await t.js(CORNER); if (!c) break; met++; await t.js(`__put(${spot(c.me)}), __G.player.yaw = ${c.a}, agent.do('camp here')`); e.stand(c.p); hit = await t.until(`__lean > 1`, 12); e.stand({ ...c.p, y: -40 }); await t.js(`agent.do('stop')`); await sleep(300);
+    }
+    ok(hit, `camp here at a corner: it shoots while it leans round it (${met} tried, ${await t.js('__lean')} shots leaning)`); await sleep(400);
+    await t.js(`agent.do('peek left')`); const l = await t.until(`__SALTLINE_PEEK(__G) === -1`, 1.5); await sleep(2600); ok(l && await t.js(`__SALTLINE_PEEK(__G) === 0 && agent.status().events.some(e => /^peeked left/.test(e))`), 'peek left leans out and back, and says who was there'); e.end(); return [t];
+  };
+  const frags = async () => {
+    const e = await enter('Frags', GUN('rifle')); if (!e) return []; const { t } = e; const o = await t.js(OPEN(17)); if (!ok(o, 'an open place for the frags')) return [t]; await t.js(`agent.do('play steady')`); let thrown = 0;
+    for (let i = 0; i < 7 && thrown < 2; i++) {   // somebody at 16 m, and then gone
+      await t.js(`__put(${spot(o.from)}), __face(${JSON.stringify(o.l[15])}), agent.do('play steady')`); e.stand(o.l[15]); await t.until(`agent.status().opponents.some(o => o.known === 'in sight')`, 3); await t.js(`(__put(${spot(o.from)}), 1)`); e.stand({ ...o.l[15], y: -40 });
+      if (await t.until(`agent.status().events.some(e => /threw a grenade/.test(e))`, 5.5)) { thrown++; await sleep(4200); }
+    }
+    ok(thrown > 0, `a frag at who just hid (${thrown} thrown)`); ok(await t.js(`agent.status().deaths`) === 0, 'and never one that kills the thrower');
+    await t.js(`agent.do('stop')`); ok(/Too close|in the way/.test(await t.js(`agent.do('grenade ' + (__G.player.pos.x + 3) + ' ' + __G.player.pos.z)`)), 'nor one thrown at its own feet when told to'); e.end(); return [t];
+  };
+  return (await Promise.all([camping(), climbing(), peeking(), frags()])).flat();
+}
 async function plain() { const n = await tab(base + '/?old=1'); ok(await n.until('!!window.__saltlineMaps', 20) && await n.js(`!window.agent && !document.querySelector('#agent') && !window.__SALTLINE_AGENT_BOOT`), 'a normal page has nothing of agent mode'); n.close(); return [n]; }      // closed at once: it draws the whole game, on several processor cores where there is no graphics card
 
-const only = (process.env.ONLY || 'fight,senses,orders,guns,plain').split(','), parts = { fight, senses, orders, guns, plain };
+const only = (process.env.ONLY || 'fight,senses,orders,guns,pace,plain').split(','), parts = { fight, senses, orders, guns, pace, plain };
 for (const [k, l] of await Promise.all(only.map(async k => [k, await parts[k]()]))) { const errors = l.flatMap(t => t.errors).concat(k === 'plain' ? [] : (await Promise.all(l.map(t => t.js(`agent.status().problem`)))).filter(Boolean)); if (errors.length) ok(false, 'errors on a page' + [...new Set(errors)].slice(0, 5).map(e => '\n     ' + e).join('')); }
 console.log(failed ? `${failed} failed` : 'all right');
 end();
