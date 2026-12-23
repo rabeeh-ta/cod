@@ -110,7 +110,8 @@
     look: .1,                                       // it looks ten times a second
     react: [.28, .48], again: .8,                   // from seeing somebody to the first shot; out of sight for longer than `again`, it has to react anew
     turn: 5, tilt: 3.5, ease: 13,                   // the fastest it turns (radians a second), and how it slows down as it gets there
-    miss: 5 * DEG, steady: 1.4 * DEG, settle: .9,  // how far off it aims at first and once settled, and how fast it settles
+    miss: 8 * DEG, steady: 2.7 * DEG, settle: 1.4, // how far off it aims at first and once settled, and how fast it settles (23 Dec, his: "they are too strong"; it was 5, 1.4 and .9)
+    near: .12, follow: .1,                          // and further off up close (metres), and the faster they cross its view (seconds of that movement): somebody running is harder to hit
     memory: 8,                                      // how long it remembers where somebody was
     shots: 90, run: 26, walk: 18, crouch: 6,        // how far it hears (the steps: the game's own distances)
     ear: 14 * DEG, guess: [.75, 1.3],               // how far off it hears the direction, and the distance
@@ -226,7 +227,9 @@
   const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) * 1.6;       // about a normal spread of 1 (0.8)
   // where the hand holds the gun: near them, further off at first, never still
   function aim(p, t, dt) {
-    const T = target, s = SKILL.steady + (SKILL.miss - SKILL.steady) * Math.exp(-(t - T.t0) / SKILL.settle), a = angles(p);
+    const T = target, a = angles(p);
+    if (dt > 0) { const v = T.was === undefined ? 0 : Math.min(3, Math.abs(wrap(a.yaw - T.was)) / dt); T.cross = (T.cross || 0) + (v - (T.cross || 0)) * (1 - Math.exp(-dt * 6)); T.was = a.yaw; }
+    const s = SKILL.steady + (SKILL.miss - SKILL.steady) * Math.exp(-(t - T.t0) / SKILL.settle) + SKILL.near / Math.max(2, G().player.eye.distanceTo(p)) + SKILL.follow * (T.cross || 0);
     if (t > T.next) { T.next = t + rnd(.16, .3); T.tx = bell() * s; T.ty = bell() * s * .7; }
     const k = T.set ? 1 - Math.exp(-dt * 8) : 1; T.set = true; T.ex += (T.tx - T.ex) * k; T.ey += (T.ty - T.ey) * k;
     return { yaw: a.yaw + T.ex, pitch: a.pitch + T.ey };
