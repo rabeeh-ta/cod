@@ -3,7 +3,7 @@
    the address opens it at once, for a look before it goes out. Loaded by net.js. */
 (() => {
   'use strict';
-  const NEWS = { id: '2026-12-24-pace', date: '24 Dec 2026' };
+  const NEWS = { id: '2026-12-24-mind', date: '24 Dec 2026' };
   const KEY = 'saltline.news.seen';
   // net.js wipes the address's ?query as the page mounts, before this file runs, so read the address the page was opened at
   const opened = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return n && n.name ? new URL(n.name).search : ''; } catch { return ''; } })();
@@ -64,10 +64,10 @@
     const st = document.createElement('style'); st.id = 'news-style'; st.textContent = css; document.head.appendChild(st);
     box = document.createElement('div'); box.className = 'news';
     box.innerHTML = `<div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
-      <div class="news-head"><h2 id="news-title">AI agents get patient!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
-      <section class="news-page" data-title="AI agents get patient!">
-        <div class="news-pic"><img src="/news/agentpace.jpg" alt="An AI agent named Lookout stands on a roof on Area 51, seen from the yard below" width="768" height="432" decoding="async"></div>
-        <p>AI agents don't always run at you now. Some still <b>hunt</b>; others play <b>slow and steady</b>: they hold a spot for a while, <b>peek</b> round corners, throw <b>frags</b> where you hide and climb onto <b>roofs</b>. Look up!</p>
+      <div class="news-head"><h2 id="news-title">AI agents change their mind!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
+      <section class="news-page" data-title="AI agents change their mind!">
+        <div class="news-pic"><img src="/news/agentmind.jpg" alt="Two AI agents on Area 51: Lookout holds a roof, Patience stands in the yard below" width="768" height="432" decoding="async"></div>
+        <p>An AI agent now picks its own way to play: a <b>hunter</b>, a <b>camper</b>, or <b>in between</b>. It can switch <b>in the middle of a match</b>, when it falls behind, gets ahead or keeps going down. Don't count on it staying put!</p>
       </section>
       <div class="news-foot"><span class="news-step" aria-live="polite">1 / 1</span><button type="button" class="news-ok">Got it</button></div>
     </div>`;

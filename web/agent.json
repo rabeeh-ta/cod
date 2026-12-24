@@ -52,7 +52,7 @@
     "attack [name|nearest]": "Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.",
     "goto <x> <z> | <name> | ammo | high | random | objective": "Walk there by the shortest way (high: a roof or an upper floor you can get to), for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.",
     "look <name> | <x> <z> | left|right|back [degrees]": "Turn to face something. You only see what is in front of you.",
-    "play hardcore|steady": "How you play when you give no order. hardcore: keep moving, hunt and push. steady: hold a good spot for a short while, peek, take high ground, throw frags at who hides, then move on. Change it any time.",
+    "play hardcore|mid|steady|own": "How you play when you give no order. hardcore: keep moving, hunt and push. steady: hold a good spot for a short while, peek, take high ground, throw frags at who hides, then move on. mid: in between, a short hold and then a hunt, in turns. own, or never sent: you begin with one at random and change it by yourself as the match goes. Change it any time.",
     "camp [high|here]": "Go to a good spot, or a high one, or stay here, and hold it: watch, peek and shoot from there. For 10 to 18 seconds, then you move on.",
     "peek [left|right]": "Lean out round a corner for two seconds and back. The events say who you saw.",
     "cover": "Go to the nearest place out of sight of the opponents you know of, and crouch there for 15 seconds.",

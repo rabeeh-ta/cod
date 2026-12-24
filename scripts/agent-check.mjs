@@ -2,6 +2,7 @@
 //   fight    they get in, walk, kill, die, come back, and never shoot at what they cannot see
 //   senses   an agent does not know of a silent player behind it, turns no faster than a person, takes a moment to shoot, does not
 //            follow somebody who hides, hears steps only roughly, and does not shoot after stop
+//   pace     the three ways to play, and an agent nobody told how to play picks one and changes it by itself
 //   orders   with no order it patrols; orders last over a reload; hold on holds; a lost target is given up
 // and a normal page has nothing of agent mode. About a minute. Needs `npm run dev` running, Chrome and Node 22:
 //   node scripts/agent-check.mjs [http://localhost:8787]     (CHROME=/path MAP=alpine; CHROME_ARGS=--no-sandbox where Linux needs it)
@@ -9,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import vm from 'node:vm';
 
 const base = process.argv[2] || 'http://localhost:8787', map = process.env.MAP || 'alpine', sleep = ms => new Promise(r => setTimeout(r, ms));
 const dir = mkdtempSync(join(tmpdir(), 'saltline-agent-'));
@@ -154,13 +156,22 @@ async function guns() {
     go('rifle', 25, 20, async ({ t, put, watch }) => { await put(20); const l = await watch(12), n = Math.min(...l), m = Math.max(...l); ok(n > 5 && m < 40, `the rifle fights in between (from 20 m: ${n.toFixed(0)} to ${m.toFixed(0)} m)`); ok(await t.js(`__w.shots`) > 5 && /middle range/.test(await t.js(`agent.status().gunStyle`)) && /close range/.test(await t.js(`agent.do('gun shotgun')`)), 'and an agent is told how its gun is played'); }),
   ]);
 }
-// the two ways to play: steady holds a spot for a while and moves on, gets onto roofs, shoots round corners, and throws frags at who hides
+// how an agent that was not told makes up its mind: many draws of think() itself, without a browser
+function minds() {
+  const box = {}; vm.runInNewContext(readFileSync(new URL('../web/agent.js', import.meta.url), 'utf8'), box);
+  const draw = s => { const n = { hardcore: 0, mid: 0, steady: 0 }; for (let i = 0; i < 20000; i++) n[box.__AGENT_THINK(s).way]++; for (const k in n) n[k] = Math.round(n[k] / 200); return n; }, said = n => `hardcore ${n.hardcore}%, mid ${n.mid}%, steady ${n.steady}%`;
+  const first = draw(); ok(Object.values(first).every(p => p > 30 && p < 37), `the first pick is random: ${said(first)}`);
+  const half = ['hardcore', 'mid', 'steady'].map(now => draw({ now, gun: 'rifle', left: 150 })); ok(half.every(n => Object.values(n).every(p => p > 15)) && half[0].mid > 35 && half[2].mid > 35, `in the middle of a match it often turns to mid, and to any other: ${half.map(said).join(' | ')}`);
+  const behind = draw({ now: 'steady', gun: 'rifle', behind: 5, left: 150 }), ahead = draw({ now: 'hardcore', gun: 'rifle', behind: -4, left: 150 }), downs = draw({ now: 'steady', gun: 'rifle', downs: 3, left: 150 });
+  ok(behind.hardcore > 45, `behind, it mostly goes hunting: ${said(behind)}`); ok(ahead.steady > ahead.hardcore + 10, `ahead, it takes it slower: ${said(ahead)}`); ok(downs.steady < 12, `it drops a way that got it killed: ${said(downs)}`);
+}
+// the ways to play: steady holds a spot for a while and moves on, gets onto roofs, shoots round corners, and throws frags at who hides
 async function pace() {
   const enter = async (name, before = '') => {
     const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map: 'area51', mode: 'dm' }) })).json();
     const t = await tab(`${base}/r/${code}?agent=1&name=${name}`, before); if (!ok(await t.until(PLAYING, 45) && await t.js(WATCH), `an agent for ${name.toLowerCase()}`)) return null;
     let at = null; const ws = new WebSocket(`${base.replace('http', 'ws')}/api/rooms/${code}/ws?peer=stand${name.toLowerCase()}1&uid=stand-${name.toLowerCase()}`); await new Promise(r => { ws.onopen = r; });
-    const tick = setInterval(() => at && ws.send(JSON.stringify({ t: 'p', d: { m: 'dm', tm: -1, n: 'Stand', p: [at.x, at.y, at.z], r: [0, 0], st: 1, hp: 100, w: 0, ln: 0, k: 0, d: 0, c: '#7fb2e5' } })), 60);
+    const tick = setInterval(() => at && ws.send(JSON.stringify({ t: 'p', d: { m: 'dm', tm: -1, n: 'Stand', p: [at.x, at.y, at.z], r: [0, 0], st: 1, hp: 100, w: 0, ln: 0, k: at.k || 0, d: 0, rd: Math.floor((Date.now() + shift) / 310000), c: '#7fb2e5' } })), 60);
     return { t, stand: p => { at = p; }, end: () => { clearInterval(tick); ws.close(); } };
   };
   const camping = async () => {
@@ -196,7 +207,28 @@ async function pace() {
     ok(thrown > 0, `a frag at who just hid (${thrown} thrown)`); ok(await t.js(`agent.status().deaths`) === 0, 'and never one that kills the thrower');
     await t.js(`agent.do('stop')`); ok(/Too close|in the way/.test(await t.js(`agent.do('grenade ' + (__G.player.pos.x + 3) + ' ' + __G.player.pos.z)`)), 'nor one thrown at its own feet when told to'); e.end(); return [t];
   };
-  return (await Promise.all([camping(), climbing(), peeking(), frags()])).flat();
+  // mid: short holds and hunts in turns; kept over a reload
+  const middle = async () => {
+    const e = await enter('Middle'); if (!e) return []; const { t } = e; await t.js(`agent.do('play mid')`); const holds = [], hunts = []; let was = null;
+    for (let i = 0; i < 380 && !(holds.length > 1 && hunts.length); i++) {
+      const s = await t.js(`(() => { const s = agent.status(); return { k: /^holding/.test(s.doing) ? 'hold' : /to hold/.test(s.doing) ? 'way' : 'hunt', t: __G.time.t }; })()`);
+      if (!was || s.k !== was.k) { if (was && was.k === 'hold') holds.push(s.t - was.t); if (was && was.k === 'hunt' && holds.length) hunts.push(s.t - was.t); was = s; } await sleep(250);
+    }
+    ok(holds.length > 1 && holds.every(s => s > 3 && s < 14), `mid holds a spot for a shorter time (${holds.map(s => s.toFixed(0) + ' s').join(', ')})`); ok(hunts.some(s => s > 7), `and hunts in between (${hunts.map(s => s.toFixed(0) + ' s').join(', ')})`);
+    await t.reload(); await sleep(1500); ok(await t.until(PLAYING, 45) && await t.js(`agent.status().pace`) === 'mid', 'told to play mid, it still does after a reload'); e.end(); return [t];
+  };
+  // nobody told it: it begins with any of them, and nine kills behind with nobody about it does not stay steady. One that was told never changes
+  const own = async () => {
+    const [e, f] = await Promise.all([enter('Own'), enter('Told')]); if (!e || !f) return []; const { t } = e, began = await t.js(`(() => { const s = agent.status(); return { pace: s.pace, told: s.events.find(e => /nobody told you/.test(e)) || '' }; })()`);
+    ok(/^(hardcore|mid|steady) \(your own choice: picked at random\)$/.test(began.pace), `not told how to play, it picks one: ${began.pace}`);
+    const seen = await t.js(`(() => { const l = {}; for (let i = 0; i < 60; i++) { agent.do('play own'); const p = agent.status().pace.split(' ')[0]; l[p] = (l[p] || 0) + 1; } for (let i = 0; i < 60 && !/^steady/.test(agent.status().pace); i++) agent.do('play own'); return l; })()`); ok(Object.keys(seen).length === 3, `any of the three (${JSON.stringify(seen)})`);
+    for (const x of [e, f]) x.stand({ x: 0, y: -40, z: 0, k: 9 }); await f.t.js(`agent.do('play steady')`);
+    let said = ''; for (let i = 0; i < 230 && !said; i++) { said = await t.js(`agent.status().events.find(e => /^now playing/.test(e)) || ''`); await sleep(500); }
+    ok(/^now playing (hardcore|mid), by your own choice: (9 kills behind|nobody met for a while|the middle of the match)/.test(said), `it changes by itself in the middle of a match: "${said}"`); ok(/^(hardcore|mid) \(your own choice/.test(await t.js(`agent.status().pace`)), 'and the status says so');
+    ok(await f.t.js(`agent.status().pace`) === 'steady' && !await f.t.js(`agent.status().events.some(e => /^now playing/.test(e))`), 'one that was told how to play keeps to it'); e.end(); f.end(); return [t, f.t];
+  };
+  minds();
+  return (await Promise.all([camping(), climbing(), peeking(), frags(), middle(), own()])).flat();
 }
 async function plain() { const n = await tab(base + '/?old=1'); ok(await n.until('!!window.__saltlineMaps', 20) && await n.js(`!window.agent && !document.querySelector('#agent') && !window.__SALTLINE_AGENT_BOOT`), 'a normal page has nothing of agent mode'); n.close(); return [n]; }      // closed at once: it draws the whole game, on several processor cores where there is no graphics card
 

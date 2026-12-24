@@ -31,7 +31,7 @@
     'attack [name|nearest]': 'Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.',
     'goto <x> <z> | <name> | ammo | high | random | objective': 'Walk there by the shortest way (high: a roof or an upper floor you can get to), for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.',
     'look <name> | <x> <z> | left|right|back [degrees]': 'Turn to face something. You only see what is in front of you.',
-    'play hardcore|steady': 'How you play when you give no order. hardcore: keep moving, hunt and push. steady: hold a good spot for a short while, peek, take high ground, throw frags at who hides, then move on. Change it any time.',
+    'play hardcore|mid|steady|own': 'How you play when you give no order. hardcore: keep moving, hunt and push. steady: hold a good spot for a short while, peek, take high ground, throw frags at who hides, then move on. mid: in between, a short hold and then a hunt, in turns. own, or never sent: you begin with one at random and change it by yourself as the match goes. Change it any time.',
     'camp [high|here]': 'Go to a good spot, or a high one, or stay here, and hold it: watch, peek and shoot from there. For 10 to 18 seconds, then you move on.',
     'peek [left|right]': 'Lean out round a corner for two seconds and back. The events say who you saw.',
     'cover': 'Go to the nearest place out of sight of the opponents you know of, and crouch there for 15 seconds.',
@@ -44,7 +44,31 @@
     'stop': 'Stand still and do not shoot, until another order.',
     'leave': 'Leave the match.',
   };
-  if (typeof document === 'undefined') { globalThis.__AGENT_COMMANDS = COMMANDS; globalThis.__AGENT_PLACES = PLACES; return; } // read by scripts/agent-manifest.mjs
+  /* A mind of its own (his, 24 Dec 2026): an agent nobody told how to play begins a round with a way picked at random, and
+     thinks again as the match goes. It goes by what any player goes by: the scoreboard, the clock, its gun, how its last
+     lives went and whether it meets anybody. Each of these makes a way more or less likely, and then it draws, so nobody can
+     count on what it does next. No now: the first pick, all three alike. behind: kills behind the best other player (or the
+     other team), less than 0 when ahead; downs and kills: since it plays this way; quiet: seconds without seeing anybody;
+     left: seconds of the round. Gives back the way and what spoke for it most */
+  const WAYS = ['hardcore', 'mid', 'steady'];
+  function think({ now, gun, behind = 0, downs = 0, kills = 0, quiet = 0, left = 300 } = {}) {
+    const w = { hardcore: 1, mid: 1, steady: 1 }, why = {}, top = {};
+    const lean = (way, by, because) => { w[way] *= by; if (by > (top[way] || 1.25)) { top[way] = by; why[way] = because; } };
+    if (now) {
+      const away = WAYS.filter(k => k !== now);
+      lean(now, 1.25);
+      if (left > 75 && left < 225) lean('mid', 1.5, 'the middle of the match');
+      if (gun === 'sniper') lean('steady', 1.5, 'a sniper likes to wait'); if (gun === 'shotgun') lean('hardcore', 1.5, 'a shotgun wants to be close');
+      if (behind >= 2) { const s = `${behind} kills behind`; lean('hardcore', 1 + Math.min(behind, 6) / 2, s); lean('mid', 1.4, s); if (left < 75) lean('hardcore', 2, s + ' and little time left'); }
+      if (behind <= -2) { const s = `${-behind} kills ahead`; lean('steady', left < 75 ? 4 : 2.5, s); lean('mid', 1.4, s); }
+      if (downs >= 2 && downs > kills) { lean(now, .2); for (const k of away) lean(k, 1.3, `went down ${downs} times playing ${now}`); }
+      else if (kills >= 2 && kills > downs) lean(now, 2.5, 'it works');
+      if (quiet > 40) { lean('hardcore', 2, 'nobody met for a while'); lean('mid', 1.6, 'nobody met for a while'); }
+    }
+    let r = Math.random() * (w.hardcore + w.mid + w.steady), way = 'steady'; for (const k of WAYS) { r -= w[k]; if (r < 0) { way = k; break; } }
+    return { way, why: now ? why[way] || (way === now ? 'no reason to change' : 'for a change') : 'picked at random' };
+  }
+  if (typeof document === 'undefined') { globalThis.__AGENT_COMMANDS = COMMANDS; globalThis.__AGENT_PLACES = PLACES; globalThis.__AGENT_THINK = think; return; } // read by scripts/agent-manifest.mjs
 
   const TAG = ' [AI]', NAME = 'saltline.agent.name', WANT = 'saltline.agent.want', ORDER = 'saltline.agent.order', READ = 'saltline.agent.read', GAME_NAME = 'saltline.mp.name', CYCLE = 310000, ROUND = 300000;
   const G = () => window.__G, M = () => window.__SALTLINE_MATCH;
@@ -149,7 +173,7 @@
   const keepOrder = () => ss.set(ORDER, order || holdFire || pace ? JSON.stringify({ order: order && { do: order.do, who: order.who, x: order.x, y: order.y, z: order.z, label: order.label, ammo: order.ammo, high: order.high, map: order.map }, hold: holdFire, pace }) : null);
   try {
     const k = JSON.parse(ss.get(ORDER) || 'null'), nav = performance.getEntriesByType('navigation')[0], anew = qs.get('agent') === '1' && !(nav && nav.type === 'reload');
-    if (k) { holdFire = !!k.hold; if (k.pace === 'hardcore' || k.pace === 'steady') pace = k.pace; if (k.order && k.order.do !== 'use' && (!anew || k.order.do === 'attack')) order = { ...k.order, at: 0 }; }
+    if (k) { holdFire = !!k.hold; if (WAYS.includes(k.pace)) pace = k.pace; if (k.order && k.order.do !== 'use' && (!anew || k.order.do === 'attack')) order = { ...k.order, at: 0 }; }
   } catch { /* none kept */ }
 
   function hookInput(input) {
@@ -397,6 +421,7 @@
     if (M().live && surveyed !== 'all' && P.onGround || survey) { survey ||= (surveyed = 'part', overlook()); if (survey.next().done) { survey = null; surveyed = 'all'; } }
     if (nade && nade.own && !nade.t && [...contacts.values()].some(c => c.vis)) nade = null;      // they came back into sight: the gun is quicker
     if (nade) { leaning = nade.lean || 0; throwing(t); turn(dt); return; }
+    rethink();
 
     const armed = o && o.do === 'attack' ? true : !holdFire && !(o && (o.do === 'stop' || o.do === 'use'));
     const foe = armed ? pick(t, o && o.who) : null;
@@ -404,7 +429,7 @@
     if (foe && restock) { restock = letGo(restock); ammoAt = t + 3; }              // a fight first; the way to the ammo is taken up again after it
 
     if (restock) restocking(t);
-    else if (o ? o.do === 'camp' : paceNow() === 'steady') steady(input, t, foe, S, o);
+    else if (o ? o.do === 'camp' : waits(t, foe)) steady(input, t, foe, S, o);
     else if (!o || o.do === 'attack') hunt(input, t, foe, o, S);
     else if (o.do === 'goto' || o.do === 'cover') {
       if (o.stay) { if (o.do === 'cover') input.crouch = true; else if (!sweep && t > glanceAt) { glanceAt = t + rnd(3, 5); sweep = { t, yaw: P.yaw }; } } else {
@@ -453,21 +478,47 @@
   }
   /* ---------------------------------------------------------------- how it plays a match (his, 23 Dec: "they don't necessarily
      have to hunt and kill always"): hardcore hunts all the time; steady goes from one good spot to the next, holds each a
-     short while, peeks, and takes high ground. Chosen with the order play; an agent that has not chosen gets one of the two
-     each round, by its gun. An attack order hunts whatever the pace. Solo is always hunted */
+     short while, peeks, and takes high ground; mid does the two in turns, a shorter hold somewhere near and then a hunt.
+     Chosen with the order play, and then kept; an agent that has not chosen decides by itself (think, at the top). An attack
+     order hunts whatever the pace. Solo is always hunted */
   const PACE = {
     hardcore: 'keep moving, go to where somebody was seen or heard and fight them there',
+    mid: 'in between: hold a spot near you for five to nine seconds, then hunt for a while, and so on in turns',
     steady: 'hold a good spot for ten to eighteen seconds, peek, take high ground, throw frags at who hides, then move on',
   };
+  const MID = { hold: [5, 9], most: 13, hunt: [9, 16], met: [3, 5], near: 35 };        // seconds, and how far off a spot may be. met: what is left of its turn to hunt after a fight on the way to a spot
   const POST = { hold: [10, 18], most: 26, again: 60, apart: 15, out: [1.5, 2.1], back: [.5, .75], wait: [.9, 1.8], high: 2.4 };   // seconds and metres. out and back: a peek, and the time behind the corner between two
-  const LOB = { near: 10, far: 26, off: 2, every: [11, 18], steady: .65, hardcore: .4 };      // a frag at somebody who just went out of sight: from how near (its blast reaches 7.5 m) to how far, how far off, how often, and how likely
-  let mood = null, post = null, posts = [], survey = null, surveyed = '', peeking = null, leaning = 0, hurt = false, lobAt = 0, misses = 0, roam = 0, blast = null;       // blast: where its own frag is about to go off
+  const LOB = { near: 10, far: 26, off: 2, every: [11, 18], steady: .65, mid: .5, hardcore: .4 };      // a frag at somebody who just went out of sight: from how near (its blast reaches 7.5 m) to how far, how far off, how often, and how likely
+  let mood = null, post = null, posts = [], survey = null, surveyed = '', peeking = null, leaning = 0, hurt = false, lobAt = 0, misses = 0, roam = 0, metAt = 0, blast = null;       // blast: where its own frag is about to go off
   const held4 = new Map();                       // spots held lately, and when it left them
   const paceNow = () => {
     if (!M() || !M().live) return 'hardcore'; if (pace) return pace;
-    const round = Math.floor(Date.now() / CYCLE); if (!mood || mood.round !== round) mood = { round, v: Math.random() < ({ sniper: .8, shotgun: .25 }[G().weapon.current] ?? .5) ? 'steady' : 'hardcore' };
-    return mood.v;
+    const round = Math.floor(Date.now() / CYCLE); if (!mood || mood.round !== round) feel(think(), round);
+    return mood.way;
   };
+  // its own choice, and from when it counts: how often it went down and what it got since, and when it thinks again (seconds in play)
+  const myRow = () => { const r = window.__net.room() && window.__net.room().mine(); return r && r.rd === Math.floor(Date.now() / CYCLE) ? r : {}; };      // (last round's counts are still in it for a moment when a round begins)
+  function feel(m, round) { const me = myRow(); mood = { ...m, round, k: me.k | 0, d: me.d | 0, next: clock + rnd(35, 60) }; metAt = Math.max(metAt, clock - 20); }
+  // how many kills behind the best other player, or the other team: what the scoreboard shows
+  function behind(me) {
+    const m = M(); if (m.mode === 'tdm') return Array.isArray(me.ts) && (m.team === 0 || m.team === 1) ? (me.ts[1 - m.team] | 0) - (me.ts[m.team] | 0) : 0;
+    const l = [...m.players()].filter(R => R.pr).map(R => R.k | 0); return l.length ? Math.max(...l) - (me.k | 0) : 0;
+  }
+  // in the middle of a match: not while it fights, sits in a spot, restocks or has an order. Sooner when this way got it killed twice
+  function rethink() {
+    for (const c of contacts.values()) if (c.vis) metAt = clock;
+    if (pace || order || target || peeking || restock || post && post.since || !M().live) return; const now = paceNow(), me = myRow(), downs = Math.max(0, (me.d | 0) - mood.d), kills = Math.max(0, (me.k | 0) - mood.k);
+    if (clock < mood.next && !(downs >= 2 && downs > kills)) return;
+    const others = [...M().players()].some(R => R.pr), n = think({ now, gun: G().weapon.current, behind: behind(me), downs, kills, quiet: others ? clock - metAt : 0, left: (ROUND - Date.now() % CYCLE) / 1000 });
+    feel(n, mood.round); if (n.way === now) return;
+    post = path = trip = finder = null; leaning = 0; roam = 0; say(`now playing ${n.way}, by your own choice: ${n.why}`);
+  }
+  // whether it goes to a spot now, or holds one. mid: in turns with a hunt, and never when somebody is about
+  function waits(t, foe) {
+    const p = paceNow(); if (p !== 'mid') return p === 'steady';
+    if (foe && post && !post.since) { post = path = trip = finder = null; roam = t + rnd(...MID.met); }
+    return !!post || t >= roam && !foe && (!lead || t > roam + 5);
+  }
   const fragsLeft = () => document.querySelectorAll('.mp-frag span i:not(.off)').length;
   // the way it faces at yaw, and its right hand
   const ahead1 = y => [-Math.sin(y), -Math.cos(y)], right1 = y => [Math.cos(y), -Math.sin(y)];
@@ -508,21 +559,21 @@
   }
   // the next spot: one that suits the gun, not too open, not far, and not where it has just been
   function choose(t, high) {
-    const S = style(), P = G().player.pos; let best = null, top = -1e9;
+    const S = style(), P = G().player.pos, far = high ? 110 : !order && paceNow() === 'mid' ? MID.near : 60; let best = null, top = -1e9;
     for (const p of posts) {
-      if (high && !p.high) continue; const d = Math.hypot(p.x - P.x, p.z - P.z); if (d > (high ? 110 : 60) || (!high && held4.size && d < POST.apart) || t - (held4.get(p.key) ?? -99) < POST.again) continue;
+      if (high && !p.high) continue; const d = Math.hypot(p.x - P.x, p.z - P.z); if (d > far || (!high && held4.size && d < POST.apart) || t - (held4.get(p.key) ?? -99) < POST.again) continue;
       const long = Math.min(S.far, 45), short = Math.max(S.near, 4), fit = p.len < short ? -8 : p.len > long * 2.5 ? -3 : 4;
       const score = fit + (p.side ? 5 : 0) + (p.high ? (S.watch ? 7 : 4) : 0) - Math.min(p.open, 8) * .6 - d / 9 + rnd(0, 6); if (score > top) { top = score; best = p; }
     }
     return best && { ...best, from: t, since: 0 };
   }
   function leave(t, why) {
-    if (!post) return; held4.set(post.key, t); post = null; leaning = 0; path = trip = finder = null;
+    if (!post) return; held4.set(post.key, t); post = null; leaning = 0; path = trip = finder = null; if (paceNow() === 'mid') roam = t + rnd(...MID.hunt);
     if (order && order.do === 'camp') { say(why); newOrder(null); }
   }
   // one frame of it. o: the order camp, else nothing
   function steady(input, t, foe, S, o) {
-    const g = G(), P = g.player;
+    const g = G(), P = g.player, mid = !o && paceNow() === 'mid';
     if (hurt) { hurt = false; if (post && post.since) leave(t, 'hit from another side: left the spot'); return; }
     // somebody in sight: from its spot it fights from there; on the way, or once they are on top of it, as in the open, but it does not run after them
     const here = post && post.since;
@@ -532,18 +583,18 @@
       if (!o && t < roam) { hunt(input, t, foe, null, S); return; }
       post = o && o.here ? { x: P.pos.x, y: P.pos.y, z: P.pos.z, yaw: P.yaw, side: corner(P.pos.x, P.eye.y, P.pos.z, P.yaw).side, len: 0, key: 'here', from: t, since: 0 } : choose(t, o && o.high);
       path = trip = finder = null;
-      if (!post) { if (o && (surveyed === 'all' || clock - o.at > 40)) { say(o.high ? 'found no high place it can get to' : 'found no good spot to camp'); newOrder(null); } else hunt(input, t, foe, null, S); return; }
+      if (!post) { if (o && (surveyed === 'all' || clock - o.at > 40)) { say(o.high ? 'found no high place it can get to' : 'found no good spot to camp'); newOrder(null); } else { if (mid) roam = t + 6; hunt(input, t, foe, null, S); } return; }
     }
     if (!post.since) {
       const r = walk(input, post.x, post.z, !foe, post.y), near = Math.hypot(post.x - P.pos.x, post.z - P.pos.z) < 1.2 && Math.abs(post.y - P.pos.y) < 1;
       if (!P.onGround) return;                 // (dropping onto it)
-      if (near && r !== 'going') { misses = 0; Object.assign(post, { since: t, until: t + rnd(...POST.hold), out: false, turn: t + .5 }); path = trip = finder = null; if (o) say(`camping at ${r1(post.x)} ${r1(post.z)}`); }
+      if (near && r !== 'going') { misses = 0; Object.assign(post, { since: t, until: t + rnd(...(mid ? MID : POST).hold), out: false, turn: t + .5 }); path = trip = finder = null; if (o) say(`camping at ${r1(post.x)} ${r1(post.z)}`); }
       else if (t - post.from > 45 || (r !== 'going' && (post.tries = (post.tries || 0) + 1) > 2)) { if (++misses > 2) { misses = 0; roam = t + 8; } leave(t, 'could not get to a spot to camp'); }      // (three in a row: it goes about for a while first)
       else if (r !== 'going') path = trip = finder = null;
       return;
     }
     let last = null; for (const c of contacts.values()) if (t - c.t < 6 && (!last || c.t > last.t)) last = c;
-    if (t > post.until && !(last && t - last.t < 4) || t - post.since > POST.most) { leave(t, 'camped long enough: moving on'); return; }
+    if (t > post.until && (mid || !(last && t - last.t < 4)) || t - post.since > (mid ? MID : POST).most) { leave(t, 'camped long enough: moving on'); return; }
     // out to look (or to shoot), and back: round the corner if there is one, else up from a crouch
     if (t > post.turn) { post.out = !post.out; post.turn = t + rnd(...(post.out ? POST.out : last ? POST.back : POST.wait)); }
     if (post.side) leaning = post.out ? post.side : 0; else input.crouch = !post.out;
@@ -721,8 +772,10 @@
       if (!best) return 'No cover found within 24 m.'; newOrder({ do: 'cover', x: best.x, y: best.y, z: best.z }); return `Taking cover ${bd} m away.`;
     },
     play(how = '') {
-      how = String(how).toLowerCase(); if (how === 'slow') how = 'steady'; if (!PACE[how]) return `Say: play hardcore (${PACE.hardcore}) or play steady (${PACE.steady}).`;
-      pace = how; if (order && order.do === 'attack') newOrder(null); else keepOrder(); post = null; return `You play ${how}: ${PACE[how]}.${place() === 'solo' ? ' Against machines you always hunt.' : ''}`;
+      how = String(how).toLowerCase(); how = { slow: 'steady', hard: 'hardcore', mixed: 'mid', middle: 'mid', medium: 'mid', balanced: 'mid', auto: 'own', random: 'own', any: 'own' }[how] || how;
+      if (how !== 'own' && !Object.hasOwn(PACE, how)) return `Say: play hardcore (${PACE.hardcore}), play mid (${PACE.mid}), play steady (${PACE.steady}) or play own (a random one, and you change it by yourself as the match goes).`;
+      pace = how === 'own' ? '' : how; mood = null; roam = 0; if (order && order.do === 'attack') newOrder(null); else keepOrder(); post = path = trip = finder = null;
+      if (!pace) return `You play as you see fit: a way picked at random, and you change it by yourself as the match goes.${M() && M().live ? ` Now: ${paceNow()}.` : ''}`; return `You play ${how}: ${PACE[how]}.${place() === 'solo' ? ' Against machines you always hunt.' : ''}`;
     },
     camp(where = '') {
       const no = inGame(); if (no) return no; if (!M().live) return 'Camping is for matches against players.'; where = String(where).toLowerCase(); newOrder({ do: 'camp', high: where === 'high' || where === 'roof', here: where === 'here' });
@@ -767,7 +820,7 @@
         ...(live ? { kills: mine.k | 0, deaths: mine.d | 0, secondsLeft: Math.max(0, Math.round((ROUND - t) / 1000)) } : {}),
         position: { x: r1(P.pos.x), y: r1(P.pos.y), z: r1(P.pos.z) }, facingDegrees: Math.round(face),
         order: order ? order.do + (order.label ? ' ' + order.label : order.who ? ' ' + order.who : '') : 'none: on patrol', ...(holdFire ? { holdFire: 'on' } : {}),
-        ...(live ? { pace: paceNow() + (pace ? '' : ' (not chosen: say play hardcore or play steady)'), doing: nade ? 'throwing a frag' : target ? 'fighting' : post ? (post.since ? `holding a spot${post.high ? ' high up' : ''} for ${Math.max(0, Math.round(post.until - g.time.t))} s more` : `going to a spot${post.high ? ' high up' : ''} to hold`) : lead ? 'going to where somebody was seen or heard' : 'moving', grenades: fragsLeft() } : {}),
+        ...(live ? { pace: paceNow() + (pace ? '' : ` (your own choice: ${mood.why})`), doing: nade ? 'throwing a frag' : target ? 'fighting' : post ? (post.since ? `holding a spot${post.high ? ' high up' : ''} for ${Math.max(0, Math.round(post.until - g.time.t))} s more` : `going to a spot${post.high ? ' high up' : ''} to hold`) : lead ? 'going to where somebody was seen or heard' : 'moving', grenades: fragsLeft() } : {}),
         opponents: [...contacts.values()].map(c => ({ name: c.name, x: r1(c.x), z: r1(c.z), distance: Math.round(Math.hypot(c.x - P.pos.x, c.z - P.pos.z)), known: c.vis ? 'in sight' : `last seen ${Math.round(g.time.t - c.t)} s ago` })).sort((a, b) => a.distance - b.distance).slice(0, 12),
         heard: heard.map(h => { const dx = h.x - P.pos.x, dz = h.z - P.pos.z; return { sound: h.what, direction: wind(dx, dz), distance: `about ${Math.max(5, Math.round(Math.hypot(dx, dz) / 10) * 10)} m`, ago: `${Math.round(g.time.t - h.t)} s` }; }),
         ...(live ? { playersInMatch: 1 + [...m.players()].filter(R => R.pr).length } : { objectives: objectives() }),
@@ -819,7 +872,7 @@
     const b = button(`button[data-team="${pickTeam()}"]`) || (want.room && button('[data-act="join"]'));
     if (b) { joinT = performance.now(); b.click(); }
   }, 300);
-  function setWantDone() { if (want) { setWant(null); lastWhy = ''; say('joined the match'); if (!pace && place() !== 'solo') say(`choose how you play. play hardcore: ${PACE.hardcore}. play steady: ${PACE.steady}. Or give orders: camp, peek, grenade, goto high, attack`); } }
+  function setWantDone() { if (want) { setWant(null); lastWhy = ''; say('joined the match'); if (!pace && place() !== 'solo') say(`nobody told you how to play, so you begin with a way picked at random and change it by yourself as the match goes. If somebody did tell you: play hardcore, play mid or play steady. Or give orders: camp, peek, grenade, goto high, attack`); } }
 
   // the kill feed, into the events
   const told = new WeakSet();

@@ -32,7 +32,8 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 1. Open /?agent=1&play=dm&map=alpine&name=YourName
    For a room somebody invited you to, add ?agent=1 to its link: /r/ROOMCODE?agent=1&name=YourName
 2. Wait about ten seconds until the status says "state: playing".
-3. You are playing. Choose how: send play hardcore, or play steady (below). If you do not, you get one of the two each round.
+3. You are playing. Did somebody tell you how to play? Then send it: play hardcore, play mid or play steady (below). If not,
+   send nothing: you begin with one at random and change it by yourself as the match goes.
 4. Send: status, now and then, and change the order when you want to.
 
 ## Two ways to send a command
@@ -42,14 +43,22 @@ the game runs in it. You do not need to see the game, aim, or be fast. You give 
 
 ## How to play a match
 
-You do not have to run around and hunt all the time. There are two ways to play, and you can change between them at any time:
+You do not have to run around and hunt all the time. There are three ways to play:
 
 - play hardcore: keep moving, go to where somebody was seen or heard, and fight them there. Good with the shotgun and the
   rifle, when you are behind on kills, or when little time is left.
-- play steady: slow and patient. Hold a good spot, let them come to you, then move on. Good with the sniper, when you are
-  ahead, or when you are low on health.
+- play mid: in between. Hold a spot near you for a few seconds, peek, then go and hunt for a while, in turns. Good in the
+  middle of a match, and when you are not sure.
+- play steady: slow and patient. Hold a good spot, let them come to you, then move on. Good with the sniper, or when you
+  are ahead.
 
-You then play that way by yourself. You can also call each move, in either way of playing:
+If somebody told you how to play, send that one and you keep to it. If nobody did, do not send any: it is up to you. You
+begin each round with a way picked at random, and you change it by yourself in the middle of the match: when you are behind
+or ahead, when a way got you killed twice, when you meet nobody, or just to be hard to read. The status line pace says how
+you play now and why. You can do that thinking yourself too: read the status and send another way when the match changes.
+A way you send stays until you send another one; play own gives the choice back to the page.
+
+You can also call each move, in any way of playing:
 
 - Camp, but not for long: camp holds a good spot for 10 to 18 seconds and then moves on. Who stays longer gets found.
 - Peek: look round a corner before you walk past it. peek left and peek right show only your head for two seconds.
