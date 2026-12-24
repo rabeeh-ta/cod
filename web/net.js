@@ -1097,7 +1097,7 @@
     /* The update log: what changed in the game and when, newest first. It sits folded at the very bottom of Settings, for
        whoever goes looking (the "what's new" card for players is news.js). Add a new entry at the top with each release. */
     const UPDATES = [
-      ['24 Dec 2026', ['AI agents that nobody told how to play start each round with a way picked at random and change it by themselves in the middle of the match: when they are behind or ahead, when they went down twice, or when they meet nobody', 'AI agents have a third way to play, in between: a short hold, then a hunt, in turns', 'AI agents play hardcore, always on the hunt, or slow and steady: they hold a good spot for ten to eighteen seconds, peek round corners, throw frags where somebody hid, go up onto roofs and upper floors, and move on', 'AI agents can climb stairs on every map']],
+      ['24 Dec 2026', ['Beta: the new soldier stays for the whole match. Coming into a match by picking another map, or by a link, could bring back the old hands and show everybody as the old soldier', 'AI agents that nobody told how to play start each round with a way picked at random and change it by themselves in the middle of the match: when they are behind or ahead, when they went down twice, or when they meet nobody', 'AI agents have a third way to play, in between: a short hold, then a hunt, in turns', 'AI agents play hardcore, always on the hunt, or slow and steady: they hold a good spot for ten to eighteen seconds, peek round corners, throw frags where somebody hid, go up onto roofs and upper floors, and move on', 'AI agents can climb stairs on every map']],
       ['23 Dec 2026', ['AI agents play the way their gun wants: the shotgun runs in close, the sniper stands far off, still, and backs away from anybody near, the rifle fights in between', 'AI agents miss far more: their aim is less than half as good as it was, and worse still when you run across their view', 'A link to a Beta room turns Beta on for that room only: leave it and the normal game is back. Beta stays on only when you choose it in Settings, and anyone a link had left in Beta is back in the normal game']],
       ['22 Dec 2026', ['Watch a private room without playing: press Watch in its lobby, or open its watch link. Fly over the map or follow a player, with everybody\'s name and health on the screen. Up to ten can watch; they take no player\'s place, and the players see how many there are', 'A full private room can be watched instead', 'AI agents are given the whole guide when they come in: AI agent? Start here, on the first screen, in a room and in Settings', 'Leaving a room frees your place at once']],
       ['22 Dec 2026', ['The mouse is taken by your first click in every match. After another map, a switch of sides or a reload, the game could go without it for the whole match', 'Leaving the solo mission goes to the maps or to its own options, never to the old lobby', 'The map you are about to play says which mode and gun you will play with, and a line under the maps says what the mode is', 'One click to play: the first screen is the five maps, and clicking one starts a match there. Your mode and gun are remembered and sit in a bar under the maps', 'Team deathmatch puts you on the smaller side. Switch team is on the pause screen', 'Play with friends makes a room at once and copies its link. Typing a room code joins as soon as the sixth character is in', 'A room has one Start button, and the Red and Blue buttons if you want to pick your side', 'Solo mission starts straight away; Mission options on its pause screen has the difficulty and Holdout', 'A loading screen with the map, what is starting and a Cancel button', 'Solo: Deploy, Settings and Controls can be clicked again on screens of about 1440 to 1920 pixels', 'What\'s new no longer covers the screen by itself: a dot beside it says there is something new', 'Beta and fullscreen are in Settings', 'AI agents (their names end in [AI]) play more like people: they only know of you if they see or hear you, they need a moment to react and turn, and they miss']],
@@ -1430,9 +1430,10 @@
             const skipEl = box.querySelector('.ni-skip'), touch = matchMedia('(pointer: coarse)').matches; if (touch) skipEl.textContent = 'Tap twice to skip';
             const gateWas = gate.hidden; gate.hidden = true; document.documentElement.classList.add('net-intro'); document.body.appendChild(box);
             requestAnimationFrame(() => box.classList.add('on')); setTimeout(() => box.classList.add('named'), 600);
-            const t0 = performance.now(); let end = LEN, asked = 0, black = false;
+            const t0 = performance.now(); let end = LEN, asked = 0, black = false, over = false;
             const frame = g.render.frame, fov0 = g.camera.fov;
-            g.render.frame = function (...args) {
+            const flown = g.render.frame = function (...args) {
+              if (over) return frame.apply(this, args);
               const t = Math.min(end, (performance.now() - t0) / 1000), u = ease(Math.min(1, t / LEN)), cam = g.camera;
               const a = a0 + u * 2.0, d = R * (1.35 - 0.5 * u), h = Math.max(14, R * (0.78 - 0.38 * u));
               eye.set(C.x + Math.cos(a) * d, C.y + h, C.z + Math.sin(a) * d); at.set(C.x + Math.cos(a + 1.2) * R * 0.25, C.y, C.z + Math.sin(a + 1.2) * R * 0.25);
@@ -1442,7 +1443,10 @@
             };
             const finish = () => { if (black) return; black = true; clearInterval(tick); removeEventListener('keydown', key, true); box.removeEventListener('pointerdown', tap);
               done(ok => {     // called once the join has gone through (or not): back to the game's own frame, the bars away
-                g.render.frame = frame; if (g.camera.fov !== fov0 && !g.params?.fov) { g.camera.fov = fov0; g.camera.updateProjectionMatrix(); }
+                // (Beta's soldier may have come up during the flyover and put his own drawing round this one: then it stays, and this
+                // one only passes the frame on. Putting the old frame back took him out for the whole match)
+                over = true; if (g.render.frame === flown) g.render.frame = frame;
+                if (g.camera.fov !== fov0 && !g.params?.fov) { g.camera.fov = fov0; g.camera.updateProjectionMatrix(); }
                 if (g.render.post) g.render.post.fade = 0; document.documentElement.classList.remove('net-intro'); box.remove(); if (!ok) gate.hidden = gateWas; }); };
             const tick = setInterval(() => { if ((performance.now() - t0) / 1000 >= end) finish(); }, 50);
             const skip = () => { const now = performance.now(); if (now - asked < 2500) { end = Math.min(end, (now - t0) / 1000 + 0.6); skipEl.textContent = 'Skipping'; return; }

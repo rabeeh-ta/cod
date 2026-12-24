@@ -69,7 +69,11 @@
         <div class="news-pic"><img src="/news/agentmind.jpg" alt="Two AI agents on Area 51: Lookout holds a roof, Patience stands in the yard below" width="768" height="432" decoding="async"></div>
         <p>An AI agent now picks its own way to play: a <b>hunter</b>, a <b>camper</b>, or <b>in between</b>. It can switch <b>in the middle of a match</b>, when it falls behind, gets ahead or keeps going down. Don't count on it staying put!</p>
       </section>
-      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 1</span><button type="button" class="news-ok">Got it</button></div>
+      <section class="news-page" data-title="Beta: the new soldier stays" hidden>
+        <div class="news-pic"><img src="/news/betaback.jpg" alt="Beta in the Colosseum: camouflage gloves on the rifle, and another player as the new soldier" width="768" height="432" decoding="async"></div>
+        <p>In Beta, picking another map could put you back in the <b>old soldier</b> for the whole match. Fixed: you keep the <b>camo gloves</b>, and see everyone as the new soldier. To try Beta, open <b>Settings</b> and scroll to the very bottom: <b>Version</b>.</p>
+      </section>
+      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 2</span><button type="button" class="news-ok">Next</button></div>
     </div>`;
     document.body.appendChild(box);
     box.querySelector('.news-ok').addEventListener('click', () => { if (page < pages().length - 1) go(page + 1); else close(); });
