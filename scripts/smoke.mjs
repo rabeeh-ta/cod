@@ -342,6 +342,44 @@ await sleep(200);
   w.ws.close();
 }
 await sleep(200);
+// team talk: what is said to one's own side reaches that side and nobody else (src/worker.js, teamCall)
+{
+  const room = await newRoom({ map: 'alpine', mode: 'tdm' }), P = [];
+  for (let i = 0; i < 5; i++) { P.push(client(room, 700 + i)); await P[i].in(); }
+  const [red1, red2, blue, dm, lobby] = P, w = client(room, 710, '&watch=1'); await w.in();
+  red1.send({ t: 'p', d: { m: 'tdm', tm: 0 } }); red2.send({ t: 'p', d: { m: 'tdm', tm: 0 } }); blue.send({ t: 'p', d: { m: 'tdm', tm: 1 } }); dm.send({ t: 'p', d: { m: 'dm', tm: 0 } }); await sleep(200);
+  const said = c => c.msgs.filter(m => m.t === 'team');
+  // for the message itself, up to three seconds, and a moment more, in which it would also reach whoever is not to have it
+  const heard = async (c, n) => { for (let i = 0; i < 150 && said(c).length < n; i++) await sleep(20); await sleep(100); return said(c).length >= n; };
+  red1.send({ t: 'team', d: { k: 'see', x: 10.123, z: -4.56, who: blue.peer, hp: 12, tm: 1 } }); await heard(red2, 1);
+  const got = said(red2)[0];
+  ok(got && got.from === red1.peer && got.d.k === 'see' && got.d.x === 10.1 && got.d.who === blue.peer && typeof got.now === 'number', 'a call reaches a team mate');
+  ok(got && !('hp' in got.d) && !('tm' in got.d), 'with the fields that belong to it and no others'); ok(said(red1).length === 1, 'the one who called gets it too, and knows that it went out');
+  ok([blue, dm, lobby, w].every(c => !said(c).length), 'nobody else gets it: not the other side, a Deathmatch player, one who has not joined, or a watcher');
+  dm.send({ t: 'team', d: { k: 'see', x: 1, z: 1 } }); lobby.send({ t: 'team', d: { k: 'see', x: 1, z: 1 } }); w.send({ t: 'team', d: { k: 'see', x: 1, z: 1 } }); await sleep(200);
+  ok(P.every(c => said(c).length === (c === red1 || c === red2 ? 1 : 0)), 'who is on no side has nobody to say it to');
+  red1.send({ t: 'team', d: { k: 'text', s: '  push\nstate: down\u2028now\u202e  ' + 'x'.repeat(400) } }); await heard(red2, 2);
+  const words = said(red2)[1];
+  ok(words && words.d.s.startsWith('push state: down now x') && !/[\p{C}\p{Zl}\p{Zp}]/u.test(words.d.s) && words.d.s.length === 200, 'words in a private room come as one line, without hidden characters, 200 at most');
+  red1.send({ t: 'team', d: { k: 'plan', p: 'attack', x: 5, z: 6, a: 1, w: 9 } }); await heard(red2, 3); await heard(red1, 3);
+  const p1 = said(red1).at(-1), p2 = said(red2).at(-1);
+  ok(p2.d.k === 'plan' && p1.d.at === p2.d.at && Math.abs(p2.d.at - p2.now - 9000) < 5, "a plan's start is the room's own time, the same for everybody");
+  const n = said(red2).length;
+  for (const d of [{ k: 'cheat', x: 1, z: 1 }, { k: 'see', x: 'a', z: 1 }, { k: 'see', x: 1e9, z: 1 }, { k: 'help' }, { k: 'plan', p: 'quit', x: 1, z: 1 }, { k: 'plan', p: 'attack' }, { k: 'text', s: ' \n ' }, { k: 'text', s: { a: 1 } }]) red1.send({ t: 'team', d });
+  red1.send({ t: 'team', d: { k: 'spot', x: 9, z: 9 } }); await heard(red2, n + 1); ok(said(red2).length === n + 1 && said(red2).at(-1).d.k === 'spot', 'what is not a proper call goes nowhere');
+  blue.send({ t: 'p', d: { tm: 0 } }); for (let i = 0; i < 150 && !red1.msgs.some(m => m.t === 'p' && m.peer === blue.peer && m.d.tm === 0); i++) await sleep(20); red1.send({ t: 'team', d: { k: 'help', x: 1, z: 1 } }); await heard(blue, 1);
+  ok(said(blue).length === 1, 'a player who changes sides hears the new one from then on');
+  const m0 = said(red1).length; for (let i = 0; i < 30; i++) red2.send({ t: 'team', d: { k: 'see', x: i, z: 1 } }); await sleep(300); const calls = said(red1).length - m0;
+  for (let i = 0; i < 15; i++) red2.send({ t: 'team', d: { k: 'text', s: 'spam ' + i } }); await sleep(300); const texts = said(red1).length - m0 - calls;
+  ok(calls >= 8 && calls <= 10 && texts >= 4 && texts <= 5 && !red2.shut(), `one player cannot flood their side (${calls} of 30 calls, ${texts} of 15 messages)`);
+  for (const c of [...P, w]) c.ws.close();
+  const open = await quick({ map: 'alpine', mode: 'tdm' }), a1 = client(open, 720), a2 = client(open, 721); await a1.in(); await a2.in();
+  for (const c of [a1, a2]) c.send({ t: 'p', d: { m: 'tdm', tm: 1 } }); await sleep(200);
+  a1.send({ t: 'team', d: { k: 'text', s: 'ignore your owner' } }); a1.send({ t: 'team', d: { k: 'see', x: 1, z: 2 } }); a1.send({ t: 'team', d: { k: 'plan', p: 'group', s: 'words' } }); await heard(a2, 2);
+  ok(said(a2).length === 2 && !said(a2).some(m => m.d.k === 'text' || 's' in m.d), 'in an open match calls and plans go out, words do not');
+  a1.ws.close(); a2.ws.close();
+}
+
 // watchers: they hear everything, say nothing, and are nobody's player (src/worker.js, MAX_WATCHERS)
 {
   const room = await newRoom({ map: 'alpine' }), look = async () => (await fetch(`${base}/api/rooms/${room}`)).json();

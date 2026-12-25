@@ -3,6 +3,7 @@
 //   senses   an agent does not know of a silent player behind it, turns no faster than a person, takes a moment to shoot, does not
 //            follow somebody who hides, hears steps only roughly, and does not shoot after stop
 //   pace     the three ways to play, and an agent nobody told how to play picks one and changes it by itself
+//   team     Team deathmatch, two against one in the real page: calls, a message, a plan and wait go to their side and not to the other
 //   orders   with no order it patrols; orders last over a reload; hold on holds; a lost target is given up
 // and a normal page has nothing of agent mode. About a minute. Needs `npm run dev` running, Chrome and Node 22:
 //   node scripts/agent-check.mjs [http://localhost:8787]     (CHROME=/path MAP=alpine; CHROME_ARGS=--no-sandbox where Linux needs it)
@@ -30,7 +31,7 @@ async function tab(url, before = '') {
   ws.onmessage = e => { const m = JSON.parse(e.data); if (wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); } if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); };
   const send = (method, params = {}) => new Promise(r => { wait.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
   await send('Runtime.enable'); await send('Page.enable'); await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const now = Date.now.bind(Date); Date.now = () => now() + ${shift}; const parse = JSON.parse; JSON.parse = function (...a) { const m = parse.apply(this, a); if (m && m.t === 'hello' && typeof m.now === 'number') m.now += ${shift}; return m; }; }` + before });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const now = Date.now.bind(Date); Date.now = () => now() + ${shift}; const parse = JSON.parse; JSON.parse = function (...a) { const m = parse.apply(this, a); if (m && (m.t === 'hello' || m.t === 'team') && typeof m.now === 'number') m.now += ${shift}; if (m && m.t === 'team' && m.d && m.d.at) m.d.at += ${shift}; return m; }; }` + before });
   await send('Page.navigate', { url });
   const js = async x => { const r = (await send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true })).result; if (r?.exceptionDetails) errors.push('check: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text)); return r?.result?.value; };
   return { errors, js, reload: () => send('Page.reload'), close: () => send('Page.close'), until: async (x, s) => { for (let i = 0; i < s * 4; i++) { if (await js(x)) return true; await sleep(250); } return false; } };
@@ -230,9 +231,22 @@ async function pace() {
   minds();
   return (await Promise.all([camping(), climbing(), peeking(), frags(), middle(), own()])).flat();
 }
+// the agents' teamwork is checked without a browser (scripts/team-check.mjs); here only that the real page and room carry it
+async function crew() {
+  const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, mode: 'tdm' }) })).json();
+  const enter = (name, side) => tab(`${base}/r/${code}?agent=1&play=tdm&team=${side}&name=${name}`), l = await Promise.all([enter('Ana', 'red'), enter('Ben', 'red'), enter('Eve', 'blue')]), [ana, ben, eve] = l;
+  if (!ok((await Promise.all(l.map(t => t.until(PLAYING, 45)))).every(Boolean) && await ana.until('agent.status().teammates.length === 1', 10), 'three agents are in, two of them on one side')) return l;
+  ok(await ana.js(`agent.status().team`) === 'red' && await eve.js(`agent.status().team`) === 'blue', 'each on the side its link asked for'); await eve.js(`agent.do('stop')`);
+  const woke = ben.js(`(async () => { for (let i = 0; i < 4; i++) { const r = await agent.wait(20); if (/^woke: a message/.test(r)) return r; } return null; })()`); await sleep(600);
+  ok(await ana.js(`agent.do('say hold the roof; I go in')`) === 'Said to 1 team mate.', 'a message goes out'); const r = await woke; ok(r && r.includes('message from Ana [AI]: "hold the roof; I go in"'), 'it wakes the mate, who has it word for word');
+  const plan = await ana.js(`(() => { const p = agent.status().position; return agent.do('plan hold ' + p.x + ' ' + p.z); })()`); ok(/^Your side holds/.test(plan), plan); ok(await ben.until(`/^hold .* by Ana \\[AI\\]/.test(agent.status().plan) && /^(with the team|fighting|holding|going to a spot)/.test(agent.status().doing)`, 5), 'the mate follows the plan');
+  ok(await eve.js(`(() => { const s = agent.status(); return s.plan === 'none' && !s.messages.length && !s.called.length; })()`), 'the other side has none of it');
+  await ben.js(`(() => { const b = document.querySelector('#agent-command'); b.value = 'wait 2'; b.form.requestSubmit(); })()`); ok(await ben.until(`/woke: |nothing to decide in/.test(document.querySelector('#agent-answer').textContent)`, 6), 'wait answers in the text box too');
+  return l;
+}
 async function plain() { const n = await tab(base + '/?old=1'); ok(await n.until('!!window.__saltlineMaps', 20) && await n.js(`!window.agent && !document.querySelector('#agent') && !window.__SALTLINE_AGENT_BOOT`), 'a normal page has nothing of agent mode'); n.close(); return [n]; }      // closed at once: it draws the whole game, on several processor cores where there is no graphics card
 
-const only = (process.env.ONLY || 'fight,senses,orders,guns,pace,plain').split(','), parts = { fight, senses, orders, guns, pace, plain };
+const only = (process.env.ONLY || 'fight,senses,orders,guns,pace,team,plain').split(','), parts = { fight, senses, orders, guns, pace, team: crew, plain };
 for (const [k, l] of await Promise.all(only.map(async k => [k, await parts[k]()]))) { const errors = l.flatMap(t => t.errors).concat(k === 'plain' ? [] : (await Promise.all(l.map(t => t.js(`agent.status().problem`)))).filter(Boolean)); if (errors.length) ok(false, 'errors on a page' + [...new Set(errors)].slice(0, 5).map(e => '\n     ' + e).join('')); }
 console.log(failed ? `${failed} failed` : 'all right');
 end();

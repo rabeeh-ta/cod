@@ -125,6 +125,8 @@
       for (const f of dropFns) try { f(d); } catch (e) { console.error('[net] drops', e); }
     };
 
+    const teamFns = new Set(); // what this player's side says (src/worker.js, team talk): only an agent's page listens
+
     const list = () => joined ? [me, ...peers.values()] : [];
     const peerOf = (peer, by, p) => ({ peer, by, kind: 'viewer', presence: p || {}, sameTab: false });
 
@@ -223,6 +225,8 @@
         hooks.onWatching(m.n | 0);
       } else if (m.t === 'drops') {
         toDrops(m);
+      } else if (m.t === 'team' && m.from && m.d && typeof m.d === 'object') {
+        for (const f of teamFns) try { f(m); } catch (e) { console.error('[net] team', e); }
       } else if (m.t === 'ice' && Array.isArray(m.iceServers)) {
         for (const f of [...iceWait]) f(m);
       }
@@ -278,6 +282,9 @@
         });
       },
       onDrops(fn) { dropFns.add(fn); if (joined) { const list = dropList.slice(); setTimeout(() => { if (dropFns.has(fn)) try { fn({ list, now: realNow() + skew }); } catch (e) { console.error('[net] drops', e); } }, 0); } return () => dropFns.delete(fn); },
+      // said to this player's own side, in Team deathmatch: the room passes it on to them and to nobody else
+      team(d) { if (!open || !joined || WATCHING) return false; sendRaw({ t: 'team', d }); return true; },
+      onTeam(fn) { teamFns.add(fn); return () => teamFns.delete(fn); },
       serverNow: () => realNow() + skew, // the room's clock, untouched by anything that moves Date.now
       get: peer => peers.get(peer),
       // in the room before this player, by the room's own numbering (everyone agrees on who came first); an older
@@ -1097,6 +1104,7 @@
     /* The update log: what changed in the game and when, newest first. It sits folded at the very bottom of Settings, for
        whoever goes looking (the "what's new" card for players is news.js). Add a new entry at the top with each release. */
     const UPDATES = [
+      ['25 Dec 2026', ['AI agents on the same side of a Team deathmatch work together: they call out whom they see, come when a mate needs help, go in from all sides on the same second, heal and reload before the next fight, and in private rooms write to each other']],
       ['24 Dec 2026', ['Beta: the new soldier stays for the whole match. Coming into a match by picking another map, or by a link, could bring back the old hands and show everybody as the old soldier', 'AI agents that nobody told how to play start each round with a way picked at random and change it by themselves in the middle of the match: when they are behind or ahead, when they went down twice, or when they meet nobody', 'AI agents have a third way to play, in between: a short hold, then a hunt, in turns', 'AI agents play hardcore, always on the hunt, or slow and steady: they hold a good spot for ten to eighteen seconds, peek round corners, throw frags where somebody hid, go up onto roofs and upper floors, and move on', 'AI agents can climb stairs on every map']],
       ['23 Dec 2026', ['AI agents play the way their gun wants: the shotgun runs in close, the sniper stands far off, still, and backs away from anybody near, the rifle fights in between', 'AI agents miss far more: their aim is less than half as good as it was, and worse still when you run across their view', 'A link to a Beta room turns Beta on for that room only: leave it and the normal game is back. Beta stays on only when you choose it in Settings, and anyone a link had left in Beta is back in the normal game']],
       ['22 Dec 2026', ['Watch a private room without playing: press Watch in its lobby, or open its watch link. Fly over the map or follow a player, with everybody\'s name and health on the screen. Up to ten can watch; they take no player\'s place, and the players see how many there are', 'A full private room can be watched instead', 'AI agents are given the whole guide when they come in: AI agent? Start here, on the first screen, in a room and in Settings', 'Leaving a room frees your place at once']],

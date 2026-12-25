@@ -18,7 +18,8 @@
    hears shots and footsteps from as far as a player does, but only roughly from where; and it feels from which side it is
    hit. It does not get the minimap's red dots. Team mates it always knows, as a player does. It aims like a person: it takes
    a moment to react, turns at a limited speed and is a little off (SKILL). All this binds the orders and the status; a
-   program that reads the page's own variables can still find everybody, as in any player's browser. */
+   program that reads the page's own variables can still find everybody, as in any player's browser. In Team deathmatch its
+   mates also tell it, roughly, of those they see (25 Dec 2026: the team, below). */
 (() => {
   'use strict';
   // where agents may play. All on for now (owner's call, 22 Dec 2026); turn one off here to keep agents out of it
@@ -27,7 +28,7 @@
   const COMMANDS = {
     'join dm|tdm|solo [map] [red|blue]': 'Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.',
     'guide': 'The whole guide to playing, as this page shows it before your first order.',
-    'status': 'Your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status.',
+    'status [full]': 'In a few lines: your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status. full: everything, with the ammo piles, what you carry and how your gun is played.',
     'attack [name|nearest]': 'Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.',
     'goto <x> <z> | <name> | ammo | high | random | objective': 'Walk there by the shortest way (high: a roof or an upper floor you can get to), for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.',
     'look <name> | <x> <z> | left|right|back [degrees]': 'Turn to face something. You only see what is in front of you.',
@@ -40,6 +41,14 @@
     'gun rifle|shotgun|sniper|knife|pistol': 'Switch to it if you carry it, else you get it in your next life. Each is played its own way, and so do you: the shotgun close up (under 10 m), the sniper from afar (25 to 70 m), the rifle in between. In a match you carry a gun and a knife; the pistol is for solo.',
     'use': 'Stand still and hold the use key for five seconds (solo: cut an uplink you stand next to).',
     'hold on|off': 'On: never shoot unless told to attack.',
+    'wait [seconds] [all]': 'Answers when there is something for you to decide (a message, a plan your own order keeps you out of, you arrived, your order is done or cannot be done, a new round), or after the seconds (20 if you give none). What the page sees to by itself does not wake you: with all it does. Use it instead of asking for the status over and over. In JavaScript: await agent.wait(20).',
+    'when <event> <order> | off': 'A standing order, given once: each time it happens the page carries the order out at once, without you. After one that ends (goto, cover, camp) it goes on with what it did before; play and attack stay until something changes them. Events: hurt, seen (you see somebody), help (a mate calls), back (in play again after you went down), behind and ahead (by three kills or more), late (the last minute), quiet (nobody met for half a minute), start (a round begins). For example: when hurt cover; when behind play hardcore. when alone lists them, when hurt off drops one, when off all.',
+    'plan attack|hold <x> <z> | <name> | nearest': 'Team deathmatch: a plan for all agents of your side. attack: they go round the place, wait for each other and go in from all sides on the same second. hold: they take spots round the place and keep it for 45 seconds.',
+    'plan group|free': 'Team deathmatch. group: the agents of your side come to you and stay with you for 30 seconds. free: calls the plan off.',
+    'call enemy|help [<x> <z> | <name>]': 'Team deathmatch: tell your side where an opponent is, or that you need help. You do both by yourself when you see somebody or are badly hurt.',
+    'say <text>': 'Team deathmatch in a private room: a message to the agents of your side, up to 200 characters. Nobody else gets it.',
+    'follow on|off': 'Whether you carry out plans of your team mates. Not said: in a private room yes, in an open match no, as they are strangers there. An order you give yourself always comes first.',
+    'mute <name>|off': 'You hear no more of that team mate: no messages, calls or plans. off: you hear everybody again.',
     'name <name>': 'Your name, shown to everyone with [AI] after it. Taken when the page next loads.',
     'stop': 'Stand still and do not shoot, until another order.',
     'leave': 'Leave the match.',
@@ -161,7 +170,7 @@
 
   /* ---------------------------------------------------------------- driving the player, once a frame */
   const taps = new Set(), held = new Map();     // keys pressed for one frame; keys held until a game time
-  let order = null, holdFire = false, pace = '', path = null, wp = 0, planAt = 0, wpAt = 0, wpD = 1e9, ahead = 0, trip = null, finder = null, wander = null, nade = null, lastWhy = '';
+  let order = null, rules = [], holdFire = false, follow = '', pace = '', path = null, wp = 0, planAt = 0, wpAt = 0, wpD = 1e9, ahead = 0, trip = null, finder = null, wander = null, nade = null, lastWhy = '';
   let clock = 0, scanAt = 0, placeAt = 0;       // clock: seconds this page has been in play, so an order does not run out while down
   let view = null, off = 9, go = null, heading = null;                    // where to look, how far the view is from it, where to walk (world), and the way the path goes
   let target = null, trigger = { on: false, t: 0 }, step = { t: 0 }, lead = null, gaze = null, alert = null, sweep = null, glance = null, glanceAt = 0, reloadAt = 0, restock = null, ammoAt = 0;
@@ -170,10 +179,10 @@
   const rnd = (a, b) => a + Math.random() * (b - a), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
   // the order is kept for the tab, as a reload or a change of map loads the page again. A link opened anew starts afresh, but for an attack
-  const keepOrder = () => ss.set(ORDER, order || holdFire || pace ? JSON.stringify({ order: order && { do: order.do, who: order.who, x: order.x, y: order.y, z: order.z, label: order.label, ammo: order.ammo, high: order.high, map: order.map }, hold: holdFire, pace }) : null);
+  const keepOrder = () => ss.set(ORDER, order || holdFire || pace || follow || rules.length ? JSON.stringify({ follow, rules: rules.map(r => ({ on: r.on, do: r.do })), order: order && { do: order.do, who: order.who, x: order.x, y: order.y, z: order.z, label: order.label, ammo: order.ammo, high: order.high, map: order.map }, hold: holdFire, pace }) : null);
   try {
     const k = JSON.parse(ss.get(ORDER) || 'null'), nav = performance.getEntriesByType('navigation')[0], anew = qs.get('agent') === '1' && !(nav && nav.type === 'reload');
-    if (k) { holdFire = !!k.hold; if (WAYS.includes(k.pace)) pace = k.pace; if (k.order && k.order.do !== 'use' && (!anew || k.order.do === 'attack')) order = { ...k.order, at: 0 }; }
+    if (k) { holdFire = !!k.hold; if (k.follow === 'on' || k.follow === 'off') follow = k.follow; if (WAYS.includes(k.pace)) pace = k.pace; if (Array.isArray(k.rules)) rules = k.rules.filter(r => r && typeof r.on === 'string' && typeof r.do === 'string').slice(0, 8); if (k.order && k.order.do !== 'use' && (!anew || k.order.do === 'attack')) order = { ...k.order, at: 0 }; }
   } catch { /* none kept */ }
 
   function hookInput(input) {
@@ -224,7 +233,8 @@
       here.add(f.key); const c = contacts.get(f.key);
       if (sees(f)) {
         const back = c && t - c.t < SKILL.again;
-        contacts.set(f.key, { name: f.name, x: f.pos.x, y: f.pos.y, z: f.pos.z, t, vis: true, since: back ? c.since : t, react: back ? c.react : rnd(...SKILL.react) });
+        contacts.set(f.key, { name: f.name, x: f.pos.x, y: f.pos.y, z: f.pos.z, t, vis: true, since: back ? c.since : t, react: back ? c.react : rnd(...SKILL.react), speak: back ? c.speak : rnd(...TALK.speak) });
+        if (t - metLast > 8) { ring(`you see ${f.name}`); due('seen'); } metLast = t;
       } else { if (c) c.vis = false; listen(f, t); }
       shotsHeard.set(f.key, f.shot);
     }
@@ -248,7 +258,7 @@
   function wire(g) {
     const own = window.__SALTLINE_PEEK; window.__SALTLINE_PEEK = G => leaning || (own ? own(G) : 0);      // (net.js has set its own long before a match)
     wire.done = true; const t = () => g.time.t, unseen = e => e && e.enemy && e.pos && playing() && !M().live && !(contacts.get(machine(e.enemy)) || {}).vis;
-    g.events.on('player:hit', e => { if (e && playing() && !target) hurt = true; if (e && e.fromPos && playing() && !target) alert = { yaw: bearing(e.fromPos.x, e.fromPos.z) + rnd(-.2, .2), from: t() + rnd(.15, .3), until: t() + 1.6 }; });
+    g.events.on('player:hit', e => { hitAt = t(); if (e && playing() && !target) hurt = true; if (e && e.fromPos && playing() && !target) alert = { yaw: bearing(e.fromPos.x, e.fromPos.z) + rnd(-.2, .2), from: t() + rnd(.15, .3), until: t() + 1.6 }; });
     g.events.on('enemy:fire', e => { if (unseen(e) && g.player.eye.distanceTo(e.pos) < SKILL.shots) noise(machine(e.enemy), 'shots', e.pos, t()); });
     g.events.on('enemy:step', e => { if (unseen(e) && g.player.eye.distanceTo(e.pos) < SKILL.walk) noise(machine(e.enemy), 'footsteps', e.pos, t()); });
   }
@@ -256,6 +266,7 @@
   // who to fight: the one ordered if in sight, else the one already being fought, unless somebody else is far closer
   const called = (c, who) => !who || who === 'nearest' || c.name.toLowerCase().includes(who);
   function pick(t, who) {
+    let any = false; for (const c of contacts.values()) if (c.vis) { any = true; break; } if (!any) return null;
     const g = G(), eye = g.player.eye, l = [];
     for (const f of foes()) { const c = contacts.get(f.key); if (!f.alive || f.prot || !c || !c.vis) continue; f.at = sees(f); if (!f.at) { c.vis = false; continue; } f.c = c; f.dist = eye.distanceTo(f.aim[0]); l.push(f); }
     l.sort((a, b) => a.dist - b.dist);
@@ -294,14 +305,21 @@
      4 m is taken (a longer one hurts). A search runs a few milliseconds a frame; steps already tried are remembered. */
   const CELL = .5, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]], steps = new Map(), bad = new Map();
   let stepsAt = 0;
-  const id = (i, k, y) => i + ',' + k + ',' + Math.round(y * 2);
-  // the game's boxes filed by 2 m squares: its own test goes through all of them (thousands on Area 51) for every step
-  let cells = null; const SQ = 2, STEP = .42, WIDE = .32, TALL = 1.8, at = (x, z) => cells.get(Math.floor(x / SQ) + ',' + Math.floor(z / SQ)) || [];
+  /* The game's boxes filed by 1 m squares: its own test goes through all of them (tens of thousands on Maram) for every step.
+     (2 m squares, the first try, took twice as long for a new way there: most of the work is the boxes looked at) */
+  const SQ = 1, STEP = .42, WIDE = .32, TALL = 1.8, NONE = [], EDGE = 30;               // EDGE: metres past the map's bounds that are filed too
+  let cells = null, filed = '', gi = 0, gk = 0, gw = 0, gh = 0, i0 = 0, k0 = 0, nk = 1;
+  const id = (i, k, y) => ((i - i0) * nk + k - k0) * 128 + Math.max(0, Math.min(127, Math.round(y * 2) + 8));
+  const at = (x, z) => { const i = Math.floor(x / SQ) - gi, k = Math.floor(z / SQ) - gk; return i >= 0 && k >= 0 && i < gw && k < gh && cells[i * gh + k] || NONE; };
+  const sum = () => { const l = G().physics.boxes; let n = 0; for (const b of l) n += b.min.x + b.max.y * 3 + b.max.z * 7; return l.length + ' ' + n; };
+  // files them, unless nothing has changed since: walls can be blown open, on some maps
   function file() {
-    cells = new Map();
+    const now = sum(); if (cells && now === filed) return; filed = now; steps.clear(); const B = G().physics.bounds;
+    i0 = Math.floor(B.min.x / CELL) - 40; k0 = Math.floor(B.min.z / CELL) - 40; nk = Math.ceil(B.max.z / CELL) + 41 - k0;
+    gi = Math.floor((B.min.x - EDGE) / SQ); gk = Math.floor((B.min.z - EDGE) / SQ); gw = Math.floor((B.max.x + EDGE) / SQ) - gi + 1; gh = Math.floor((B.max.z + EDGE) / SQ) - gk + 1; cells = new Array(gw * gh).fill(null);
     for (const b of G().physics.boxes) {
-      if (b.bulletOnly) continue;
-      for (let i = Math.floor((b.min.x - .4) / SQ); i <= Math.floor((b.max.x + .4) / SQ); i++) for (let k = Math.floor((b.min.z - .4) / SQ); k <= Math.floor((b.max.z + .4) / SQ); k++) { const c = i + ',' + k; if (!cells.has(c)) cells.set(c, []); cells.get(c).push(b); }
+      if (b.bulletOnly) continue; const I = Math.min(gw - 1, Math.floor((b.max.x + .4) / SQ) - gi), K = Math.min(gh - 1, Math.floor((b.max.z + .4) / SQ) - gk);
+      for (let i = Math.max(0, Math.floor((b.min.x - .4) / SQ) - gi); i <= I; i++) for (let k = Math.max(0, Math.floor((b.min.z - .4) / SQ) - gk); k <= K; k++) (cells[i * gh + k] ||= []).push(b);
     }
   }
   const floorAt = (x, z, top) => { const W = G().consts.world; let y = x <= W.quayX ? W.groundY : W.seaY; for (const b of at(x, z)) if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z && b.max.y <= top && b.max.y > y) y = b.max.y; return y; };
@@ -353,7 +371,7 @@
     while (heap.length && count < 60000) {
       const n = pop(); if (n.g > best.get(n.id)) continue; count++;
       const d = far(n); if (d < nd) { nd = d; near = n; } if (d < .6) break;
-      for (const m of around(n)) { const g = n.g + m.c + (bad.get(n.id + '>' + m.id) || 0); if (best.has(m.id) && best.get(m.id) <= g) continue; best.set(m.id, g); push({ i: m.i, k: m.k, y: m.y, jump: m.jump, id: m.id, g, f: g + far(m) * 1.1, up: n }); }
+      for (const m of around(n)) { const g = n.g + m.c + (bad.size && bad.get(n.id + '>' + m.id) || 0); if (best.has(m.id) && best.get(m.id) <= g) continue; best.set(m.id, g); push({ i: m.i, k: m.k, y: m.y, jump: m.jump, id: m.id, g, f: g + far(m) * 1.1, up: n }); }
       if (performance.now() - t0 > 4) { yield null; t0 = performance.now(); }
     }
     const way = []; for (let n = near; n; n = n.up) way.unshift({ ...clearOf(n.i * CELL, n.y, n.k * CELL), y: n.y, jump: !!n.jump, id: n.id });
@@ -381,7 +399,7 @@
   function walk(input, x, z, free, y) {
     const g = G(), P = g.player, t = g.time.t;
     if (Math.hypot(x - P.pos.x, z - P.pos.z) < .8 && (y === undefined || Math.abs(y - P.pos.y) < 1.5)) { path = null; return 'there'; }
-    if (!cells || t - stepsAt > 60) { file(); stepsAt = t; steps.clear(); bad.clear(); }        // walls can be blown open
+    if (!cells || t - stepsAt > 60) { file(); stepsAt = t; bad.clear(); }
     // the goal moved: a search under way is finished first if it is still roughly right (starting it over each time, it never ended and the player stood still)
     const gone = trip ? Math.hypot(trip.x - x, trip.z - z) : 1e9;
     if (gone > 1.5 && !(finder && gone < 15)) { trip = { x, z, y, fails: trip && gone < 15 ? trip.fails : 0 }; finder = null; planAt = 0; }
@@ -411,12 +429,15 @@
     const g = G(), P = g.player, t = g.time.t;
     if (!wire.done) wire(g);
     for (const [k, until] of held) if (t > until) held.delete(k);
-    if (!playing()) { rest(); return; }
+    fresh();
+    if (!playing()) { if (up && M()?.live && !M().alive) fell(); up = false; rest(); return; }
+    if (!up) { up = true; if (plan) plan.slot = plan.there = plan.goal = null; if (M()?.live) { ring('you are in play'); if (fallen) due('back'); } fallen = false; }
     clock += dt; if (!cells) { file(); stepsAt = t; }
     input.move.x = input.move.y = 0; input.fire = input.ads = input.sprint = false; input.crouch = held.has('crouch');
     view = go = heading = null; leaning = 0;
     if (t > scanAt) { scanAt = t + SKILL.look; scan(t); }
-    expire();
+    if (P.health < TALK.help && (target || t - hitAt < 2) && t > hurtAt) { hurtAt = t + TALK.helps; ring('you are badly hurt'); due('hurt'); }
+    standing(); expire(); if (teamed()) { heed(t); speak(t); }
     const o = order, w = g.weapon, rig = w.rigs[w.current], blade = knifeOut(), S = style(), reach = Math.min(rig.def.range || 300, S.reach);
     if (M().live && surveyed !== 'all' && P.onGround || survey) { survey ||= (surveyed = 'part', overlook()); if (survey.next().done) { survey = null; surveyed = 'all'; } }
     if (nade && nade.own && !nade.t && [...contacts.values()].some(c => c.vis)) nade = null;      // they came back into sight: the gun is quicker
@@ -428,15 +449,21 @@
     if (!foe && target && t - target.t > .5) target = null;
     if (foe && restock) { restock = letGo(restock); ammoAt = t + 3; }              // a fight first; the way to the ammo is taken up again after it
 
-    if (restock) restocking(t);
-    else if (o ? o.do === 'camp' : waits(t, foe)) steady(input, t, foe, S, o);
+    // a mate who needs help comes before its own spot
+    if (!foe && !o && !restock && !back && !(lead && lead.help) && teamed() && !(follows() && plan.p !== 'group')) { const c = wanted(t, true); if (c) { leave(t); respond(c, t); } }
+
+    resting(t, foe); if (back && order && order.do !== 'attack') back = null;
+    if (back && healing(input, t, foe)) { /* out of sight till it is whole */ }
+    else if (restock) restocking(t);
+    else if (follows() && !(lead && lead.help) && together(input, t, foe, S)) { /* the team's plan */ }
+    else if (o ? o.do === 'camp' : waits(t, foe) && !(lead && lead.help)) steady(input, t, foe, S, o);
     else if (!o || o.do === 'attack') hunt(input, t, foe, o, S);
     else if (o.do === 'goto' || o.do === 'cover') {
       if (o.stay) { if (o.do === 'cover') input.crouch = true; else if (!sweep && t > glanceAt) { glanceAt = t + rnd(3, 5); sweep = { t, yaw: P.yaw }; } } else {
         const r = walk(input, o.x, o.z, !foe, o.y);
-        if (r === 'no way') { say(o.do === 'cover' ? 'could not get to cover' : `could not get to ${o.label}`); newOrder(null); }
+        if (r === 'no way') { const s = o.do === 'cover' ? 'could not get to cover' : `could not get to ${o.label}`; say(s); over(s); }
         else if (r !== 'going') {
-          if (!o.told) say(o.do === 'cover' ? 'in cover' : r === 'there' ? `arrived at ${o.label}` : `got as close to ${o.label} as one can: ${r1(P.pos.x)} ${r1(P.pos.z)}`);
+          if (!o.told) { const s = o.do === 'cover' ? 'in cover' : r === 'there' ? `arrived at ${o.label}` : `got as close to ${o.label} as one can: ${r1(P.pos.x)} ${r1(P.pos.z)}`; say(s); if (!o.rule) ring(s, true); }
           o.told = true; if (!o.ammo) o.stay = clock; else if (!foe) restock = { t: 0 };
         }
       }
@@ -489,6 +516,7 @@
   const MID = { hold: [5, 9], most: 13, hunt: [9, 16], met: [3, 5], near: 35 };        // seconds, and how far off a spot may be. met: what is left of its turn to hunt after a fight on the way to a spot
   const POST = { hold: [10, 18], most: 26, again: 60, apart: 15, out: [1.5, 2.1], back: [.5, .75], wait: [.9, 1.8], high: 2.4 };   // seconds and metres. out and back: a peek, and the time behind the corner between two
   const LOB = { near: 10, far: 26, off: 2, every: [11, 18], steady: .65, mid: .5, hardcore: .4 };      // a frag at somebody who just went out of sight: from how near (its blast reaches 7.5 m) to how far, how far off, how often, and how likely
+  let up = false, metLast = -99;                 // in play a frame ago; when it last saw somebody
   let mood = null, post = null, posts = [], survey = null, surveyed = '', peeking = null, leaning = 0, hurt = false, lobAt = 0, misses = 0, roam = 0, metAt = 0, blast = null;       // blast: where its own frag is about to go off
   const held4 = new Map();                       // spots held lately, and when it left them
   const paceNow = () => {
@@ -507,7 +535,7 @@
   // in the middle of a match: not while it fights, sits in a spot, restocks or has an order. Sooner when this way got it killed twice
   function rethink() {
     for (const c of contacts.values()) if (c.vis) metAt = clock;
-    if (pace || order || target || peeking || restock || post && post.since || !M().live) return; const now = paceNow(), me = myRow(), downs = Math.max(0, (me.d | 0) - mood.d), kills = Math.max(0, (me.k | 0) - mood.k);
+    if (pace || order || follows() || target || peeking || restock || post && post.since || !M().live) return; const now = paceNow(), me = myRow(), downs = Math.max(0, (me.d | 0) - mood.d), kills = Math.max(0, (me.k | 0) - mood.k);
     if (clock < mood.next && !(downs >= 2 && downs > kills)) return;
     const others = [...M().players()].some(R => R.pr), n = think({ now, gun: G().weapon.current, behind: behind(me), downs, kills, quiet: others ? clock - metAt : 0, left: (ROUND - Date.now() % CYCLE) / 1000 });
     feel(n, mood.round); if (n.way === now) return;
@@ -532,12 +560,12 @@
   /* The good spots of the map, found once by walking all of it in the mind, a few milliseconds a frame: corners to peek round
      (hidden until it leans), nooks open to few sides, and high places that can be reached on foot */
   function* overlook() {
-    const g = G(), P = g.player.pos, seen = new Set(), line = [], squares = new Map(), floor = new Set(), sq = (x, z) => Math.floor(x / 3) + ',' + Math.floor(z / 3);
+    const g = G(), P = g.player.pos, seen = new Set(), line = [], squares = new Map(), floor = new Set(), sq = (x, z) => (Math.floor(x / 3) + 500) * 1000 + Math.floor(z / 3) + 500;
     const ys = (g.level.enemySpawns || []).filter(s => s && s.pos && s.type === 'ground').map(s => s.pos.y).sort((a, b) => a - b), base = ys.length ? ys[ys.length >> 1] : P.y;
     const I = Math.round(P.x / CELL), K = Math.round(P.z / CELL); let t0 = performance.now(); const late = () => performance.now() - t0 > 3;
     for (let di = -1; di <= 1; di++) for (let dk = -1; dk <= 1; dk++) { const i = I + di, k = K + dk; if (!pass(P.x, P.y, P.z, i * CELL, k * CELL, true)) continue; const y = floorAt(i * CELL, k * CELL, P.y + .45), n = { i, k, y, id: id(i, k, y) }; if (y > P.y - 4 && !seen.has(n.id)) { seen.add(n.id); line.push(n); } }
     for (let h = 0; h < line.length && line.length < 120000; h++) {
-      const n = line[h], l = around(n, false), x = n.i * CELL, z = n.k * CELL, key = sq(x, z) + ',' + Math.round(n.y / 2); floor.add(sq(x, z));
+      const n = line[h], l = around(n, false), x = n.i * CELL, z = n.k * CELL, key = sq(x, z) * 64 + Math.round(n.y / 2) + 8; floor.add(sq(x, z));
       for (const m of l) if (!seen.has(m.id)) { seen.add(m.id); line.push(m); }
       let s = squares.get(key); if (!s) squares.set(key, s = { any: n, walls: [], n: 0 });
       if (l.length > 2 && l.length < 7) { s.n++; if (s.walls.length < 3) s.walls.push(n); else if (Math.random() < 3 / s.n) s.walls[Math.floor(Math.random() * 3)] = n; }
@@ -558,10 +586,10 @@
     }
   }
   // the next spot: one that suits the gun, not too open, not far, and not where it has just been
-  function choose(t, high) {
+  function choose(t, high, near) {
     const S = style(), P = G().player.pos, far = high ? 110 : !order && paceNow() === 'mid' ? MID.near : 60; let best = null, top = -1e9;
     for (const p of posts) {
-      if (high && !p.high) continue; const d = Math.hypot(p.x - P.x, p.z - P.z); if (d > far || (!high && held4.size && d < POST.apart) || t - (held4.get(p.key) ?? -99) < POST.again) continue;
+      if (high && !p.high) continue; const d = near ? Math.hypot(p.x - near.x, p.z - near.z) : Math.hypot(p.x - P.x, p.z - P.z); if (d > (near ? 20 : far) || (!near && !high && held4.size && d < POST.apart) || t - (held4.get(p.key) ?? -99) < (near ? 12 : POST.again) || taken(p.x, p.z, near ? 5 : TALK.apart)) continue;
       const long = Math.min(S.far, 45), short = Math.max(S.near, 4), fit = p.len < short ? -8 : p.len > long * 2.5 ? -3 : 4;
       const score = fit + (p.side ? 5 : 0) + (p.high ? (S.watch ? 7 : 4) : 0) - Math.min(p.open, 8) * .6 - d / 9 + rnd(0, 6); if (score > top) { top = score; best = p; }
     }
@@ -569,26 +597,28 @@
   }
   function leave(t, why) {
     if (!post) return; held4.set(post.key, t); post = null; leaning = 0; path = trip = finder = null; if (paceNow() === 'mid') roam = t + rnd(...MID.hunt);
-    if (order && order.do === 'camp') { say(why); newOrder(null); }
+    if (order && order.do === 'camp') { say(why); over(why); }
   }
   // one frame of it. o: the order camp, else nothing
-  function steady(input, t, foe, S, o) {
-    const g = G(), P = g.player, mid = !o && paceNow() === 'mid';
+  function steady(input, t, foe, S, o, near) {   // near: the place a plan holds
+    const g = G(), P = g.player, mid = !o && !near && paceNow() === 'mid';
     if (hurt) { hurt = false; if (post && post.since) leave(t, 'hit from another side: left the spot'); return; }
     // somebody in sight: from its spot it fights from there; on the way, or once they are on top of it, as in the open, but it does not run after them
     const here = post && post.since;
     if (foe && foe.dist <= S.reach && (!here || foe.dist < Math.max(5, S.near * .6))) { if (here) leave(t, 'somebody came too close: left the spot'); hunt(input, t, foe, null, { ...S, far: 1e9 }); return; }
     if (!foe && !(o && o.do === 'camp')) { supplies(t); if (lead && lead.what === 'ammo' && !here) { hunt(input, t, null, null, S); return; } } else if (!foe) supplies(t, true);
     if (!post) {
-      if (!o && t < roam) { hunt(input, t, foe, null, S); return; }
-      post = o && o.here ? { x: P.pos.x, y: P.pos.y, z: P.pos.z, yaw: P.yaw, side: corner(P.pos.x, P.eye.y, P.pos.z, P.yaw).side, len: 0, key: 'here', from: t, since: 0 } : choose(t, o && o.high);
+      if (!o && !near && t < roam) { hunt(input, t, foe, null, S); return; }
+      post = o && o.here ? { x: P.pos.x, y: P.pos.y, z: P.pos.z, yaw: o.yaw ?? P.yaw, side: corner(P.pos.x, P.eye.y, P.pos.z, o.yaw ?? P.yaw).side, len: 0, key: 'here', from: t, since: 0 } : choose(t, o && o.high, near);
+      if (!post && near) { const n = 1 + allies().filter(R => R.alive && bot(R) && R.peer < M().peer).length, s = room(near.x + Math.cos(n * 2.4) * 5, near.z + Math.sin(n * 2.4) * 5) || near; post = { x: s.x, z: s.z, yaw: Math.atan2(-(s.x - near.x), -(s.z - near.z)), side: 0, len: 0, key: 'plan', from: t, since: 0 }; }      // no good spot there: all round it, facing out
+      if (post && !(o && o.here) && teamed()) tell({ k: 'spot', x: r1(post.x), z: r1(post.z) });
       path = trip = finder = null;
-      if (!post) { if (o && (surveyed === 'all' || clock - o.at > 40)) { say(o.high ? 'found no high place it can get to' : 'found no good spot to camp'); newOrder(null); } else { if (mid) roam = t + 6; hunt(input, t, foe, null, S); } return; }
+      if (!post) { if (o && (surveyed === 'all' || clock - o.at > 40)) { const s = o.high ? 'found no high place it can get to' : 'found no good spot to camp'; say(s); over(s); } else { if (mid) roam = t + 6; hunt(input, t, foe, null, S); } return; }
     }
     if (!post.since) {
-      const r = walk(input, post.x, post.z, !foe, post.y), near = Math.hypot(post.x - P.pos.x, post.z - P.pos.z) < 1.2 && Math.abs(post.y - P.pos.y) < 1;
+      const r = walk(input, post.x, post.z, !foe, post.y), here1 = Math.hypot(post.x - P.pos.x, post.z - P.pos.z) < 1.2 && (post.y === undefined || Math.abs(post.y - P.pos.y) < 1);
       if (!P.onGround) return;                 // (dropping onto it)
-      if (near && r !== 'going') { misses = 0; Object.assign(post, { since: t, until: t + rnd(...(mid ? MID : POST).hold), out: false, turn: t + .5 }); path = trip = finder = null; if (o) say(`camping at ${r1(post.x)} ${r1(post.z)}`); }
+      if (here1 && r !== 'going') { misses = 0; Object.assign(post, { since: t, until: t + rnd(...(mid ? MID : POST).hold), out: false, turn: t + .5 }); path = trip = finder = null; if (o) say(`camping at ${r1(post.x)} ${r1(post.z)}`); }
       else if (t - post.from > 45 || (r !== 'going' && (post.tries = (post.tries || 0) + 1) > 2)) { if (++misses > 2) { misses = 0; roam = t + 8; } leave(t, 'could not get to a spot to camp'); }      // (three in a row: it goes about for a while first)
       else if (r !== 'going') path = trip = finder = null;
       return;
@@ -609,7 +639,7 @@
   }
   const safe = (to, pitch) => { const l = lands(to, pitch), P = G().player.pos; return Math.hypot(l.x - to.x, l.z - to.z) < 3.5 && Math.hypot(l.x - P.x, l.z - P.z) > LOB.near - 1; };
   function lob(t) {
-    if (t < lobAt || !M().live || !fragsLeft() || knifeOut()) return; const g = G(), P = g.player.pos; if ([...contacts.values()].some(c => c.vis)) return;
+    if (t < lobAt || !contacts.size || !M().live || knifeOut() || ![...contacts.values()].some(c => !c.vis && t - c.t >= .5 && t - c.t <= 4) || !fragsLeft()) return; const g = G(), P = g.player.pos; if ([...contacts.values()].some(c => c.vis)) return;
     for (const c of contacts.values()) {
       const age = t - c.t; if (age < .5 || age > 4) continue; c.lob ??= Math.random() < LOB[paceNow()] ? { x: c.x + (Math.random() + Math.random() - 1) * LOB.off * 1.5, z: c.z + (Math.random() + Math.random() - 1) * LOB.off * 1.5 } : null; if (!c.lob) continue;
       const D = Math.hypot(c.lob.x - P.x, c.lob.z - P.z); if (D < LOB.near || D > LOB.far || mates().some(m => Math.hypot(m.x - c.lob.x, m.z - c.lob.z) < 9)) continue;
@@ -617,22 +647,44 @@
       nade = { ...to, pitch: s.pitch, t: 0, own: true, lean: leaning }; lobAt = t + rnd(...LOB.every); return;
     }
   }
+  /* With nobody in sight it does not walk into the next fight half dead: out of sight of those it knows of it waits till the
+     game has healed it (some seconds after the last hit), and somebody who comes is fought from there */
+  let back = null, restAt = 0, hurtAt = 0;
+  // the nearest place, no further than this, that none of them sees
+  function shelter(from, far) {
+    const g = G(), P = g.player.pos;
+    for (let r = 2; r <= far; r += 2) for (let a = 0; a < 16; a++) {
+      const x = P.x + Math.cos(a * .3927) * r, z = P.z + Math.sin(a * .3927) * r, y = floorAt(x, z, P.y + 1.5); if (Math.abs(y - P.y) > 1.2 || !pass(x, y, z, x, z, true)) continue;
+      if (from.every(s => !g.physics.lineOfSight(V(s.x, s.y + 1.6, s.z), V(x, y + 1, z)))) return { x, y, z, r };
+    }
+    return null;
+  }
+  function resting(t, foe) {
+    const P = G().player; if (!PLAYS.heal || !teamed() || back || foe || P.health >= HEAL.under || order && order.do !== 'attack' || t < restAt || follows() && plan.p === 'attack') return; restAt = t + 1;
+    const from = [...contacts.values()].filter(c => t - c.t < 6).concat([...calls.values()].filter(c => !c.help && t - c.t < 5).map(c => ({ x: c.x, y: P.pos.y, z: c.z }))), open = from.some(s => G().physics.lineOfSight(V(s.x, s.y + 1.6, s.z), V(P.pos.x, P.pos.y + 1, P.pos.z))), s = open ? shelter(from, HEAL.far) : { x: P.pos.x, y: P.pos.y, z: P.pos.z, r: 0 }; if (!s) return;
+    const H = P.tuning || {}; path = trip = finder = null; back = { ...s, there: !open, until: t + s.r / 4 + (H.regenDelay || 5) + (100 - P.health) / (H.regenRate || 20) + 2 };
+  }
+  function healing(input, t, foe) {
+    if (G().player.health >= HEAL.whole || t > back.until || foe) { back = path = trip = finder = null; return false; }
+    supplies(t, true); if (!back.there) { if (walk(input, back.x, back.z, true, back.y) !== 'going') { back.there = true; path = trip = finder = null; } return true; }
+    let last = null; for (const c of contacts.values()) if (!last || c.t > last.t) last = c; if (last) { heading = bearing(last.x, last.z); glanceAt = t + 2; } input.crouch = true; return true;
+  }
   // down, between rounds or on the menus: what was known is forgotten and every key let go
   function rest() {
-    path = trip = finder = target = lead = gaze = alert = sweep = view = post = peeking = blast = null; leaning = 0; hurt = false; contacts.clear(); heard.length = 0; ears.clear();
+    path = trip = finder = target = lead = gaze = alert = sweep = view = post = peeking = blast = back = null; leaning = 0; hurt = false; restAt = hurtAt = 0; contacts.clear(); heard.length = 0; ears.clear();
     if (nade && nade.t) key('keyup', nade.code); nade = null; if (restock) restock = letGo(restock);
   }
   // orders that have had their time
   function expire() {
     const o = order; if (!o) return; const age = clock - (o.stay ?? o.at);
     if (o.map && o.map !== maps().id) { newOrder(null); return; }                                              // (kept from another map)
-    if (o.do === 'use' ? age > 5.3 : o.do === 'goto' || o.do === 'cover' ? age > (o.stay !== undefined ? STAY : TRIP) : false) { if (o.stay === undefined && o.do !== 'use') say(`gave up on ${o.label || 'cover'} after ${TRIP} seconds`); say('no order: on patrol'); newOrder(null); return; }
+    if (o.do === 'use' ? age > 5.3 : o.do === 'goto' || o.do === 'cover' ? age > (o.stay !== undefined ? STAY : TRIP) : false) { if (o.stay === undefined && o.do !== 'use') say(`gave up on ${o.label || 'cover'} after ${TRIP} seconds`); over(); say(order ? `back to: ${order.do}${order.label || order.who ? ' ' + (order.label || order.who) : ''}` : 'no order: on patrol'); return; }
     if (o.do === 'attack' && o.who !== 'nearest') { for (const c of contacts.values()) if (c.vis && called(c, o.who)) o.at = clock; if (age > LOST) { say(`lost ${o.who}: hunting anybody`); newOrder({ do: 'attack', who: 'nearest' }); } }
   }
   // with nobody in sight: a new magazine, and the way to more rounds when they run low
   function supplies(t, stay) {
     const g = G(), slot = g.weapon.rigs[g.weapon.current].slot;
-    if (!knifeOut() && t > reloadAt && slot.ammo < slot.magSize * .4 && slot.reserve > 0) { reloadAt = t + 4; taps.add('reload'); }
+    if (!knifeOut() && t > reloadAt && (slot.ammo < slot.magSize * .4 || PLAYS.load && teamed() && slot.ammo < slot.magSize * .7 && t - metLast > 1.2) && slot.reserve > 0) { reloadAt = t + 4; taps.add('reload'); }
     if (!stay && M().live && !lead && t > ammoAt && slot.ammo + slot.reserve < slot.magSize) { ammoAt = t + 30; const a = nearAmmo(); if (a) { lead = { x: a.x, z: a.z, t, what: 'ammo' }; say('low on ammo: going for more'); } }
   }
   // attack, and what it does with no order: fight who it sees, go where somebody was seen or heard, else search the map
@@ -660,6 +712,8 @@
     let last = null; for (const [k, c] of contacts) if (!c.vis && called(c, o && o.who) && (!last || c.t > last.t)) last = { ...c, k };
     if (last && (!lead || last.t > lead.t)) lead = { x: last.x, y: last.y > 6 && !M().live ? undefined : last.y, z: last.z, t: last.t, what: 'seen', k: last.k };
     else { const n = heard.find(h => !h.done); if (n && (!lead || (lead.what === 'shots' || lead.what === 'footsteps') && n.t > lead.t + 2 || lead.what === 'seen' && n.t > lead.t + 5)) { n.done = true; const s = room(n.x, n.z); if (s) lead = { ...s, t: n.t, what: n.what }; } }
+    // a mate saw somebody: worth more than a noise, less than what it saw itself
+    if (teamed() && (!o || o.who === 'nearest') && (!lead || lead.what === 'shots' || lead.what === 'footsteps')) { const c = wanted(t); if (c) respond(c, t); }
     if (lead) {
       // a gun for afar: with the place in clear view from a good way off, it stops there and watches it
       if (S.watch && lead.what !== 'ammo') {
@@ -667,29 +721,30 @@
         if (!lead.watch && d > S.near && d < S.far && t > (lead.look || 0)) { lead.look = t + .25; const y = lead.y ?? floorAt(lead.x, lead.z, P.pos.y + 2); if (g.physics.lineOfSight(P.eye, V(lead.x, y + 1.2, lead.z))) lead.watch = t + S.watch; }
         if (lead.watch) { heading = bearing(lead.x, lead.z); if (t > lead.watch) { if (lead.k) contacts.delete(lead.k); lead = null; wander = null; } return; }
       }
-      if (walk(input, lead.x, lead.z, true, lead.y) !== 'going') { if (lead.k) contacts.delete(lead.k); if (lead.what === 'ammo') restock = { t: 0 }; else sweep = { t, yaw: P.yaw }; lead = null; }
+      if (walk(input, lead.x, lead.z, true, lead.y) !== 'going') { if (lead.then) { lead = { ...lead, ...lead.then, then: null }; return; } if (lead.k) contacts.delete(lead.k); if (lead.what === 'ammo') restock = { t: 0 }; else sweep = { t, yaw: P.yaw }; lead = null; }
       return;
     }
     if (t > placeAt) { placeAt = t + 1; places(); }
-    if (!wander) wander = somewhere();
+    if (!wander) { wander = somewhere(); if (wander && teamed()) tell({ k: 'go', x: r1(wander.x), z: r1(wander.z) }); }
     if (wander && walk(input, wander.x, wander.z, true, wander.y) !== 'going') { wander = null; sweep = { t, yaw: P.yaw }; }
   }
   // at an ammo pile the reload key is held till its ring is full (web/guns.js: 1.2 s)
   const code = (id, def) => (window.__SALTLINE_KB ? window.__SALTLINE_KB.code(id) : def);
   function letGo(r) { if (r && r.t) key('keyup', r.code); return null; }
   function restocking(t) {
-    const r = restock; if (!r.t) { r.t = t; r.code = code('reload', 'KeyR'); key('keydown', r.code); } else if (t - r.t > 1.8) { restock = letGo(r); say('at the ammo pile: restocked if it was not empty'); if (order && order.ammo) newOrder(null); }
+    const r = restock; if (!r.t) { r.t = t; r.code = code('reload', 'KeyR'); key('keydown', r.code); } else if (t - r.t > 1.8) { restock = letGo(r); say('at the ammo pile: restocked if it was not empty'); if (order && order.ammo) over(); }
   }
   // a place to search next: of the places players come into the map, the nearest not looked at lately. All those in clear sight count as looked at
   const looked = new Map();
   function places() {
     const g = G(), P = g.player.pos; const l = (g.level.enemySpawns || []).filter(s => s && s.pos && s.type === 'ground').map((s, i) => ({ i, x: s.pos.x, y: s.pos.y, z: s.pos.z, d: Math.hypot(s.pos.x - P.x, s.pos.z - P.z) }));
     for (const s of l) { const p = V(s.x, s.y + 1.2, s.z); if (s.d < 3 || (s.d < 40 && inView(p) && g.physics.lineOfSight(g.player.eye, p))) looked.set(s.i, g.time.t); }
+    for (const R of allies()) if (R.alive) for (const s of l) if (Math.hypot(s.x - R.pos.x, s.z - R.pos.z) < 12) looked.set(s.i, g.time.t);      // a mate is there: no need to look
     return l;
   }
   function somewhere(any) {
     const g = G(), l = places();
-    if (l.length) { const far = l.filter(s => s.d > 8), t = g.time.t, s = any ? far[Math.floor(Math.random() * far.length)] : far.sort((a, b) => (a.d - b.d) + 100 * ((t - (looked.get(a.i) ?? -90) > 45 ? 0 : 1) - (t - (looked.get(b.i) ?? -90) > 45 ? 0 : 1)))[0]; if (s) { looked.set(s.i, t); return { x: s.x, y: s.y, z: s.z }; } }
+    if (l.length) { const t = g.time.t, open = l.filter(s => s.d > 8), free = any ? open : open.filter(s => !taken(s.x, s.z, 12)), far = free.length ? free : open, s = any ? far[Math.floor(Math.random() * far.length)] : far.sort((a, b) => (a.d - b.d) + 100 * ((t - (looked.get(a.i) ?? -90) > 45 ? 0 : 1) - (t - (looked.get(b.i) ?? -90) > 45 ? 0 : 1)))[0]; if (s) { looked.set(s.i, t); return { x: s.x, y: s.y, z: s.z }; } }
     for (let i = 0; i < 8; i++) { const p = g.physics.nav.randomPoint(g.player.pos, 40); if (p) return { x: p.x, z: p.z }; }
     return null;
   }
@@ -701,7 +756,7 @@
     const n = nade; if (!n.t) n.pitch = arc(n.x, n.y, n.z).pitch;
     const aimed = n.turning && off < .025; n.turning = true; view = { yaw: bearing(n.x, n.z), pitch: n.pitch };
     if (!n.t) { if (aimed) { n.t = t; n.code = code('frag', 'KeyF'); key('keydown', n.code); } else if (t - (n.from ??= t) > 3) { nade = null; say('could not throw the grenade'); } }
-    else if (t - n.t > .25) { key('keyup', n.code); blast = { x: n.x, z: n.z, until: t + 3.6 }; nade = null; say('threw a grenade'); }
+    else if (t - n.t > .25) { key('keyup', n.code); blast = { x: n.x, z: n.z, until: t + 3.6 }; nade = null; say('threw a grenade'); tell({ k: 'frag', x: r1(n.x), z: r1(n.z) }); }
   }
   function arc(x, y, z) {
     const e = G().player.eye, D = Math.hypot(x - e.x, z - e.z); let best = 0, err = 1e9;
@@ -711,6 +766,174 @@
     }
     return { pitch: best, err, D };
   }
+
+  /* ---------------------------------------------------------------- the team (Team deathmatch; his, 25 Dec 2026: agents on a
+     side talk to each other). An AI reads its messages seconds apart and the page plays every frame, so there are two layers.
+     The page calls out by itself what a player would say into a mic: somebody seen, help, a frag, where it goes and where it
+     holds; and the pages of its team mates act on it at once: the two nearest come, the second from the side, and nobody
+     searches or holds where a mate already is. Over that the AI makes plans (plan attack, hold, group: every agent of the side
+     carries them out, an attack from all sides on the same second) and writes words (say).
+     It all goes through the room, which passes it on to this side only (src/worker.js, team talk).
+     It gives nobody away more than a mate's voice would: said only of who the caller sees or just saw, a moment after, a
+     few metres off, and good for some seconds. It never goes into contacts, which are what this agent saw itself */
+  const TALK = {
+    speak: [.5, .9], heed: [.3, .6],                // seconds from the first shot it could fire to having said so; and from hearing it to acting on it
+    off: 2.5, again: 5, gap: .8, fresh: 8,          // metres a place is off; seconds until the same one is called again, between two calls, and that a call is worth acting on
+    help: 40, helps: 12,                            // under this health it calls for help, and no more often than this
+    come: 60, two: 2,                               // from how far mates come, and how many
+    claim: 25, apart: 9,                            // seconds a place a mate goes to counts as taken, and metres round it
+  };
+  /* Stronger by its head, not by its aim (his, 25 Dec 2026: "stronger, but less load on the agent"; SKILL stays as he set it
+     on 23 Dec). In 728 fights of agents on Maram the health and the rounds each came in with decided most: 56% won at full
+     health, 35% at three quarters, 30% at half; 34% with under ten rounds in the rifle. So with nobody in sight it heals and
+     reloads before the next fight. Against the same agents without it, on starts not used to choose it: 48 rounds won and 14
+     lost three a side (1.15 kills to 1), 20 and 7 five a side (1.06 to 1). Only in Team deathmatch, where a death is a point for the others: in
+     Deathmatch only one's own kills count, and the waiting cost more of them than it saved. Turn one off here to have them easier.
+     Tried on the same bench (scripts/team-bench.mjs) and left out, as they won nothing: falling back in the middle of a fight,
+     a captain that calls plans by itself, going about in twos, the first to come waiting for the second, all on one target,
+     and the last stretch at a walk with the gun up. Running for cover with the back turned lost */
+  const PLAYS = { heal: true, load: true };
+  const HEAL = { under: 75, whole: 95, far: 14 };      // health: under this it heals, till it is this whole; metres to a place out of sight
+  const PLAN = { attack: 25, hold: 45, group: 30 }; // seconds a plan is followed (an attack: from its start)
+  const calls = new Map(), claims = new Map(), spoken = new Map(), muted = new Set(), words = [], waiting = new Set();     // calls: opponents mates told of { name, x, z, t, by, from, help, done }; claims: what a mate is up to { k, x, z, t }; words: { from, s, at, read }
+  /* Standing orders (his, 25 Dec 2026: less for the agent to do): the AI says once what to do when, and the page does it at once,
+     each time, instead of waking the AI to be told. Only its own AI can give them: nothing a team mate sends gets here */
+  const WHEN = { hurt: 'badly hurt', seen: 'you see somebody', help: 'a mate calls for help', back: 'back in play after you went down', behind: 'three kills behind or more', ahead: 'three kills ahead or more', late: 'the last minute of the round', quiet: 'nobody met for half a minute', start: 'a round begins' };
+  const MAY = ['attack', 'goto', 'look', 'play', 'camp', 'peek', 'cover', 'grenade', 'reload', 'gun', 'hold', 'plan', 'call', 'follow', 'stop'], RULES = 8, AGAIN = 10;      // orders that may stand; how many; and seconds before the same one is carried out again
+  const level = {}; let queue = [], levelAt = 0;
+  function due(on) { if (order && order.do === 'stop') return; for (const r of rules) if (r.on === on && !(clock - r.t < AGAIN)) { r.t = clock; queue.push(r); } }
+  function standing() {
+    if (clock > levelAt) {
+      levelAt = clock + 1; if (rules.length) { const left = (ROUND - Date.now() % CYCLE) / 1000, by = behind(myRow()), now = { behind: by >= 3, ahead: by <= -3, late: left > 0 && left < 60, quiet: clock - metAt > 30 }; for (const k in now) { if (now[k] && !level[k]) due(k); level[k] = now[k]; } }
+    }
+    for (const r of queue.splice(0)) { const was = order, base = was && (was.rule ? was.after : was), said = String(one(r.do)).split('\n')[0]; if (order && order !== was) { order.rule = true; if (base) order.after = { ...base, after: null }; } say(`when ${r.on}: ${said}`); }
+  }
+  // an order has run its course: on with what it did before a standing order came in between, else the AI hears of it
+  function over(why) { const o = order, a = o && o.after; newOrder(a || null); if (!a && !(o && (o.told || o.rule))) ring(why || 'your order is done', true); }
+  let fallen = false, roundWas = null, inbox = [], plan = null, helpAt = 0, callAt = 0, hitAt = -9, heardFrom = null, was = '';
+  const teamed = () => { const m = M(); return !!(m && m.live && m.mode === 'tdm' && (m.team === 0 || m.team === 1)); };
+  // (asked for many times in a frame, so it is made once for each)
+  let side = NONE, sideAt = -1; const allies = () => { const t = G().time.t; if (t !== sideAt) { sideAt = t; const m = M(); side = teamed() ? [...m.players()].filter(R => R.pr && !R.away && R.tm === m.team) : NONE; } return side; };
+  const bot = R => String(R.name || '').endsWith(TAG);                    // people hear nothing of this, so nothing is left to them
+  const line = () => window.__net && window.__net.room && window.__net.room();
+  const roomNow = () => { const r = line(); return r && r.serverNow ? r.serverNow() : Date.now(); };
+  const tell = d => { const r = teamed() && line(); return !!(r && r.team && r.team(d)); };
+  const about = v => r1(v + (Math.random() + Math.random() - 1) * TALK.off);
+  const plain = s => [...String(s ?? '').replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 200).join('');
+  // wakes whoever waits (the order wait)
+  // big: something for the AI to decide. The rest the page sees to by itself, and it wakes only a wait that asked for all
+  const ring = (why, big) => { for (const f of [...waiting]) if (big || f.all) f(why); };
+  // is a place a mate's already: they stand there, or said they go there
+  const taken = (x, z, far = TALK.apart) => allies().some(R => { if (!R.alive) return false; const c = claims.get(R.peer); return Math.hypot(R.pos.x - x, R.pos.z - z) < far || c && G().time.t - c.t < TALK.claim && Math.hypot(c.x - x, c.z - z) < far; });
+
+  // what comes from the room: { from, now, d }. Calls are acted on a moment later (heed); words and plans are for the AI too
+  function hearTeam(m) {
+    const d = m.d, mine = m.from === M()?.peer; if (!teamed()) return;
+    const R = mine ? null : allies().find(R => R.peer === m.from); if (!mine && (!R || muted.has(R.peer))) return;
+    if (d.k === 'plan') { planned(d, m.from, mine ? 'you' : R.name); return; }
+    if (mine) return;
+    if (d.k === 'text') { const s = plain(d.s); if (!s) return; words.push({ from: R.name, s, at: Date.now(), read: false }); if (words.length > 8) words.shift(); ring(`a message from ${R.name}`, true); return; }
+    if (Number.isFinite(d.x) && Number.isFinite(d.z)) { const t = G().time.t; inbox.push({ d, from: m.from, by: R.name, t, due: t + rnd(...TALK.heed) }); if (inbox.length > 40) inbox.shift(); }
+  }
+  function heed(t) {
+    if (!inbox.length) return; const now = inbox.filter(i => i.due <= t); if (!now.length) return; inbox = inbox.filter(i => i.due > t); const P = G().player;
+    for (const { d, from, by, t: at } of now) {
+      if (d.k === 'go' || d.k === 'spot') claims.set(from, { k: d.k, x: d.x, z: d.z, t: at });
+      else if (d.k === 'frag') { if (Math.hypot(d.x - P.pos.x, d.z - P.pos.z) < 11 && (!blast || t > blast.until - 1)) blast = { x: d.x, z: d.z, until: at + 3.6 }; }
+      else if (t - at < TALK.fresh) {
+        const help = d.k === 'help', R = d.who && [...M().players()].find(R => R.peer === d.who && R.tm !== M().team), k = help ? 'help ' + from : R ? d.who : 'by ' + from;
+        calls.set(k, { name: help ? by : R ? R.name : 'somebody', x: d.x, z: d.z, t: at, by, from, help, lost: d.k === 'lost', done: false });
+        if (lead && lead.call === k && !help) { const s = room(d.x, d.z); calls.get(k).done = true; if (s) lead = lead.then ? { ...lead, then: s, t: at } : { ...lead, ...s, t: at }; }      // it is on its way there: the place is newer
+        if (help) { say(`${by} calls for help at ${d.x} ${d.z}`); ring(`${by} calls for help`); due('help'); }
+        else if (!target && !gaze && post && post.since && Math.hypot(d.x - P.pos.x, d.z - P.pos.z) < TALK.come) alert = { yaw: bearing(d.x, d.z), from: t, until: t + 1.6 };      // from its spot it looks that way
+      }
+    }
+  }
+  // what it says by itself
+  function speak(t) {
+    const P = G().player;
+    for (const [k, c] of contacts) {
+      if (!c.vis || t < callAt || t - c.since < c.react + c.speak || t - (spoken.get(k) ?? -99) < TALK.again) continue;
+      const known = calls.get(k); if (known && t - known.t < 2.5 && Math.hypot(known.x - c.x, known.z - c.z) < 8) continue;      // a mate has just said it
+      spoken.set(k, t); callAt = t + TALK.gap; tell({ k: 'see', x: about(c.x), z: about(c.z), who: k });
+    }
+    if (P.health < TALK.help && (target || t - hitAt < 2) && t > helpAt) { helpAt = t + TALK.helps; tell({ k: 'help', x: r1(P.pos.x), z: r1(P.pos.z) }); }
+  }
+  // it went down: where the one was that it saw last
+  function fell() {
+    let last = null, who = ''; const t = G().time.t; for (const [k, c] of contacts) if (t - c.t < 4 && (!last || c.t > last.t)) { last = c; who = k; }
+    if (last) tell({ k: 'lost', x: about(last.x), z: about(last.z), who }); if (plan && plan.p === 'attack' && roomNow() > plan.at) plan = null; ring('you went down'); fallen = true;
+  }
+  /* The call this agent is to answer, if any. Every page reckons the same from the same positions, so nothing need be
+     agreed: the two agents nearest to the place go, but for the one who called and those in a fight of their own */
+  const fighting = (peer, t) => [...calls.values()].some(c => c.from === peer && !c.lost && t - c.t < 3);
+  function wanted(t, help) {
+    let best = null, top = -1e9; const P = G().player.pos, me = M().peer;
+    for (const [k, c] of calls) {
+      if (t - c.t > TALK.fresh) { calls.delete(k); continue; } if (c.done || help && !c.help) continue;
+      const d = Math.hypot(c.x - P.x, c.z - P.z); if (d > TALK.come) continue;
+      const first = allies().filter(R => { if (!R.alive || !bot(R) || R.peer === c.from || fighting(R.peer, t)) return false; const e = Math.hypot(c.x - R.pos.x, c.z - R.pos.z); return e < d - .5 || Math.abs(e - d) <= .5 && R.peer < me; });
+      if (first.length >= TALK.two) continue; const score = (c.help ? 40 : 0) - d - (t - c.t) * 2; if (score > top) { top = score; best = { ...c, k, mate: first[0] }; }
+    }
+    return best;
+  }
+  function respond(c, t) {
+    const call = calls.get(c.k), P = G().player.pos; if (call) call.done = true;
+    const at = c.help && [...calls.values()].find(x => !x.help && x.from === c.from && t - x.t < TALK.fresh) || c, s = room(at.x, at.z); if (!s) return;      // help: at the one they fight, if they said where
+    let via = null;                                // the second to come goes round, on the side away from the first
+    if (c.mate && !style().watch) { const a = Math.atan2(P.z - s.z, P.x - s.x), b = Math.atan2(c.mate.pos.z - s.z, c.mate.pos.x - s.x), r = Math.min(14, Math.hypot(P.x - s.x, P.z - s.z) * .6), A = a + (wrap(a - b) < 0 ? -1.2 : 1.2); if (r > 6) via = room(s.x + Math.cos(A) * r, s.z + Math.sin(A) * r); }
+    lead = { ...(via || s), t: c.t, what: 'called', by: c.by, help: !!c.help, call: c.k, then: via ? s : null }; tell({ k: 'go', x: r1(s.x), z: r1(s.z) });
+  }
+
+  /* A plan. The caller's page sends the place, the side the team comes from and how long the way there takes; the room stamps
+     the start; and each page works out its own part from where everybody stands. An order from its own AI comes first */
+  // In an open match the mates are strangers: there a plan of theirs moves nobody who has not said follow on
+  const willing = () => plan.from === M().peer || follow === 'on' || follow !== 'off' && place() === 'private';
+  const follows = () => !!plan && teamed() && willing() && (!order || order.do === 'attack' && order.who === 'nearest');
+  const planText = (p = plan) => (p.p === 'group' ? `group on ${p.by === 'you' ? 'you' : p.by}` : `${p.p} ${p.x} ${p.z}`);
+  function planned(d, from, by) {
+    if (d.p === 'free') { if (plan) { endPlan(); say(`${by} called the plan off`); ring('the plan is off'); } return; }
+    if (!Object.hasOwn(PLAN, d.p)) return; endPlan();
+    plan = { p: d.p, x: d.x, z: d.z, a: d.a || 0, at: d.at, end: d.at + PLAN[d.p] * 1000, by, from, map: maps().id };
+    say(`plan by ${by}: ${planText()}${d.p === 'attack' ? `, all together in ${Math.max(0, Math.round((d.at - roomNow()) / 1000))} s` : ''}${follows() ? '' : ' (you do not follow it: ' + (willing() ? 'you have an order of your own)' : follow === 'off' ? 'follow is off)' : 'an open match: say follow on to take part)')}`); if (by !== 'you') ring(`a plan by ${by}`, willing() && !follows());
+    if (follows()) { path = trip = finder = lead = wander = post = null; leaning = 0; }
+  }
+  function endPlan(why) { if (!plan) return; const own = follows(); plan = null; if (own) { path = trip = finder = wander = post = null; leaning = 0; } if (why) say(why); }
+  // its place in an attack: the agents of the side stand round the target on the side they come from, in the order they already stand
+  function slot() {
+    const P = G().player.pos, me = M().peer, l = [{ peer: me, x: P.x, z: P.z }, ...allies().filter(R => R.alive && bot(R)).map(R => ({ peer: R.peer, x: R.pos.x, z: R.pos.z }))];
+    for (const q of l) q.o = wrap(Math.atan2(q.z - plan.z, q.x - plan.x) - plan.a); l.sort((p, q) => p.o - q.o || (p.peer < q.peer ? -1 : 1));
+    const n = l.length, i = l.findIndex(q => q.peer === me), wide = (n < 2 ? 0 : n === 2 ? 110 : n === 3 ? 140 : 200) * DEG, a = plan.a + (n < 2 ? 0 : (i / (n - 1) - .5) * wide), S = style(), r = S.watch ? 32 : S.reach < 20 ? 13 : 18;
+    return { ...(room(plan.x + Math.cos(a) * r, plan.z + Math.sin(a) * r) || { x: P.x, z: P.z }), a };
+  }
+  // one frame of it; false when there is nothing to do for it now, and the agent plays as it always does
+  function together(input, t, foe, S) {
+    const now = roomNow(), P = G().player; if (now > plan.end || plan.map !== maps().id) { endPlan('the plan has run its time'); return false; }
+    if (plan.p === 'hold') { steady(input, t, foe, S, null, plan); return true; }
+    if (plan.p === 'group') {
+      if (plan.from === M().peer) return false; const R = allies().find(R => R.peer === plan.from); if (!R || !R.alive) { endPlan(`${plan.by} is down: the plan is over`); return false; }
+      if (foe) { hunt(input, t, foe, null, S); return true; } supplies(t, true);
+      if (Math.hypot(R.pos.x - P.pos.x, R.pos.z - P.pos.z) > (plan.near ? 9 : 5)) { plan.near = false; walk(input, R.pos.x, R.pos.z, true, R.pos.y); } else { plan.near = true; path = null; if (!sweep && t > glanceAt) { glanceAt = t + rnd(2, 4); sweep = { t, yaw: P.yaw }; } }
+      return true;
+    }
+    if (foe) { hunt(input, t, foe, null, S); return true; } supplies(t, true);
+    plan.slot ||= slot();
+    if (now < plan.at || S.watch) {               // round to its side, and there it waits for the start. A sniper stays and covers the others
+      if (!plan.there) { if (walk(input, plan.slot.x, plan.slot.z, true) !== 'going') { plan.there = true; path = trip = finder = null; } } else { heading = bearing(plan.x, plan.z); glanceAt = t + 2; input.crouch = true; }
+      return true;
+    }
+    plan.goal ||= room(plan.x + Math.cos(plan.slot.a) * 2, plan.z + Math.sin(plan.slot.a) * 2) || { x: plan.x, z: plan.z };
+    if (walk(input, plan.goal.x, plan.goal.z, true) !== 'going') { sweep = { t, yaw: P.yaw }; endPlan('reached the place of the attack'); }
+    return true;
+  }
+  // sends a plan: the place, the side they come from (the middle of where they stand, seen from it) and the time the furthest of them needs. Gives that time, or -1 if it did not go out
+  function callPlan(p, at) {
+    if (p === 'group' || p === 'free') return tell({ k: 'plan', p, w: 0 }) ? 0 : -1;
+    const l = [G().player, ...allies().filter(R => R.alive && bot(R))].map(q => ({ x: q.pos.x - at.x, z: q.pos.z - at.z })), ax = l.reduce((s, q) => s + q.x / (Math.hypot(q.x, q.z) || 1), 0), az = l.reduce((s, q) => s + q.z / (Math.hypot(q.x, q.z) || 1), 0), w = p === 'attack' ? Math.round(clamp(Math.max(...l.map(q => Math.hypot(q.x, q.z))) / 4 + 2, 4, 20)) : 0;
+    return tell({ k: 'plan', p, x: r1(at.x), z: r1(at.z), a: Math.atan2(az, ax), w }) ? w : -1;
+  }
+  // a new round, another side or a match left: what was said is of no more use
+  function fresh() { const m = M(), rd = m && m.live ? m.round : null; if (rd !== roundWas) { if (rd !== null) { due('start'); if (roundWas !== null) ring('a new round', true); } roundWas = rd; } const k = teamed() ? `${m.round} ${m.team} ${maps().id}` : ''; if (k === was) return; was = k; inbox = []; calls.clear(); claims.clear(); spoken.clear(); plan = null; helpAt = callAt = 0; if (!k) words.length = 0; }
 
   /* ---------------------------------------------------------------- the commands */
   const place = () => { const s = window.__net && window.__net.session.kind; return s === 'public' || s === 'private' ? s : s === 'solo' ? 'solo' : ''; };
@@ -727,11 +950,13 @@
     if (a === 'high' || a === 'roof' || a === 'up') { const s = choose(G().time.t, true); return s ? { x: s.x, y: s.y, z: s.z, label: 'a high place' } : { off: surveyed === 'all' ? 'There is no high place you can get to from here.' : 'Still looking the map over. Ask again in a few seconds.' }; }
     if (a === 'objective') { const s = objectives()[0]; return s && { x: s.x, z: s.z, label: s.what }; }
     const s = near([...contacts.values()].filter(c => called(c, a))); if (s) return { x: s.x, z: s.z, y: s.y, label: s.name };
+    const c = near([...calls.values()].filter(c => !c.help && G().time.t - c.t < TALK.fresh && called(c, a))); if (c) return { x: c.x, z: c.z, label: c.name };      // a mate told of them
     const mate = mates().find(m => m.name.toLowerCase().includes(a)); return mate ? { x: mate.x, z: mate.z, label: mate.name } : null;
   }
   const ammoSpots = () => ((window.__SALTLINE_GUNS && window.__SALTLINE_GUNS.ammo) || []).map(s => { const p = s.pos || s; return { x: r1(p.x), z: r1(p.z), there: !s.pile || s.pile.visible !== false }; });
   const nearAmmo = () => { const P = G().player.pos; return ammoSpots().filter(s => s.there).sort((p, q) => Math.hypot(p.x - P.x, p.z - P.z) - Math.hypot(q.x - P.x, q.z - P.z))[0]; };
-  const mates = () => { const m = M(); return m && m.live && m.mode === 'tdm' ? [...m.players()].filter(R => R.pr && R.tm === m.team).map(R => ({ name: R.name, x: r1(R.pos.x), z: r1(R.pos.z), alive: R.alive, health: R.hp })) : []; };
+  const mates = () => { const m = M(); return m && m.live && m.mode === 'tdm' ? [...m.players()].filter(R => R.pr && R.tm === m.team).map(R => ({ name: R.name, x: r1(R.pos.x), z: r1(R.pos.z), alive: R.alive, health: R.hp, ...upTo(R) })) : []; };
+  const upTo = R => { const t = G().time.t, c = claims.get(R.peer); return !R.alive ? {} : fighting(R.peer, t) ? { doing: 'fighting' } : c && t - c.t < TALK.claim ? { doing: `${c.k === 'go' ? 'going to' : 'holding'} ${c.x} ${c.z}` } : {}; };
   function objectives() {
     const g = G(), run = g.game && g.game.run; if (!run || (M() && M().live)) return [];
     const P = g.player.pos, out = (run.relays || []).filter(r => !r.cut && r.o && r.o.pos).map(r => ({ what: 'uplink', x: r1(r.o.pos.x), z: r1(r.o.pos.z) }));
@@ -763,13 +988,8 @@
     },
     cover() {
       const no = inGame(); if (no) return no; if (!cells) file(); const g = G(), P = g.player.pos, from = contacts.size ? [...contacts.values()] : heard.map(h => ({ x: h.x, y: P.y, z: h.z })); if (!from.length) return 'No opponents known, so nothing to hide from.';
-      let best = null, bd = 1e9;
-      for (let r = 2; r <= 24; r += 2) for (let a = 0; a < 16; a++) {
-        const x = P.x + Math.cos(a * .3927) * r, z = P.z + Math.sin(a * .3927) * r; if (r >= bd) continue;
-        const y = floorAt(x, z, P.y + 1.5); if (Math.abs(y - P.y) > 1.2 || !pass(x, y, z, x, z, true)) continue;
-        if (from.every(s => !g.physics.lineOfSight(V(s.x, s.y + 1.6, s.z), V(x, y + 1, z)))) { best = { x, y, z }; bd = r; }
-      }
-      if (!best) return 'No cover found within 24 m.'; newOrder({ do: 'cover', x: best.x, y: best.y, z: best.z }); return `Taking cover ${bd} m away.`;
+      const best = shelter(from, 24);
+      if (!best) return 'No cover found within 24 m.'; newOrder({ do: 'cover', x: best.x, y: best.y, z: best.z }); return `Taking cover ${best.r} m away.`;
     },
     play(how = '') {
       how = String(how).toLowerCase(); how = { slow: 'steady', hard: 'hardcore', mixed: 'mid', middle: 'mid', medium: 'mid', balanced: 'mid', auto: 'own', random: 'own', any: 'own' }[how] || how;
@@ -778,7 +998,7 @@
       if (!pace) return `You play as you see fit: a way picked at random, and you change it by yourself as the match goes.${M() && M().live ? ` Now: ${paceNow()}.` : ''}`; return `You play ${how}: ${PACE[how]}.${place() === 'solo' ? ' Against machines you always hunt.' : ''}`;
     },
     camp(where = '') {
-      const no = inGame(); if (no) return no; if (!M().live) return 'Camping is for matches against players.'; where = String(where).toLowerCase(); newOrder({ do: 'camp', high: where === 'high' || where === 'roof', here: where === 'here' });
+      const no = inGame(); if (no) return no; if (!M().live) return 'Camping is for matches against players.'; where = String(where).toLowerCase(); newOrder({ do: 'camp', high: where === 'high' || where === 'roof', here: where === 'here', yaw: gaze ? gaze.yaw : undefined });      // (look, then camp here in one line: it faces what it was told to look at)
       return where === 'here' ? 'Camping here for a short while.' : `Going to ${order.high ? 'a high place' : 'a good spot'} to camp there for a short while.`;
     },
     peek(side = '') {
@@ -803,45 +1023,128 @@
     use() { const no = inGame(); if (no) return no; newOrder({ do: 'use' }); taps.add('interact'); held.set('interact', G().time.t + 5); return 'Holding use for five seconds.'; },
     hold(v = 'on') { holdFire = v === true || v === 'on'; keepOrder(); return holdFire ? 'Holding fire unless told to attack.' : 'Firing at opponents in sight.'; },
     name(...n) { const c = clean(n.join(' ')); if (!c) return 'Say: name <your name>'; ss.set(NAME, c); return `You are ${c}${TAG} from the next page load (join does one).`; },
+    // Gives back text, short, as an AI reads every word of it. A wait takes the place of the one before: that one's caller has gone
+    wait(...a) {
+      const all = a.some(x => /^all$/i.test(x)), s = clamp(+a.find(x => +x > 0) || 20, 1, 300), from = performance.now(), unread = words.find(w => !w.read);
+      for (const f of [...waiting]) f(null);
+      return new Promise(done => {
+        let id = 0; const f = why => { waiting.delete(f); clearTimeout(id); if (why === null) return done('another wait took its place'); setTimeout(() => done(answered(why, Math.round((performance.now() - from) / 1000))), 30); }; f.all = all;
+        if (unread) f(`a message from ${unread.from}`); else { waiting.add(f); id = setTimeout(() => f(''), s * 1000); }
+      });
+    },
+    when(on = '', ...a) {
+      on = String(on).toLowerCase(); const list = () => (rules.length ? rules.map(r => `when ${r.on} ${r.do}`).join('\n') : 'No standing orders.'), what = a.join(' ').trim(); if (!on) return list();
+      if (on === 'off') { rules = []; keepOrder(); return 'No standing orders any more.'; }
+      if (!Object.hasOwn(WHEN, on)) return `Say: when <event> <order>. Events: ${Object.entries(WHEN).map(([k, v]) => `${k} (${v})`).join(', ')}.`;
+      const same = c => rules.filter(r => !(r.on === on && r.do.split(' ')[0] === c)), c = (ALIAS[(a[0] || '').toLowerCase()] || a[0] || '').toLowerCase();
+      if (what === 'off' || !what) { rules = rules.filter(r => r.on !== on); keepOrder(); return list(); }
+      if (!MAY.includes(c)) return `Orders that can stand: ${MAY.join(', ')}.`; const l = same(c); if (l.length >= RULES) return `No more than ${RULES}. when off drops them all.`;
+      rules = [...l, { on, do: what }]; level[on] = false; keepOrder(); return `From now on, ${WHEN[on]}: ${what}.`;
+    },
+    plan(p = '', a = 'nearest', b) {
+      p = { push: 'attack', rush: 'attack', defend: 'hold', gather: 'group', regroup: 'group', cancel: 'free', off: 'free', stop: 'free', none: 'free' }[String(p).toLowerCase()] || String(p).toLowerCase();
+      if (p !== 'free' && !Object.hasOwn(PLAN, p)) return 'Say: plan attack <place>, plan hold <place>, plan group or plan free. A place is <x> <z>, a name or nearest.';
+      const no = alone() || (p === 'free' ? '' : inGame()); if (no) return no; if (!budget('plan', 2, 8)) return 'Too many plans at once: give this one time. You can call another in a few seconds.';
+      if (p === 'free') return callPlan(p) < 0 ? LOST_LINE : 'Called off.'; if (p === 'group') return callPlan(p) < 0 ? LOST_LINE : 'Your side comes to you.';
+      const at = find(typeof a === 'string' ? a.toLowerCase() : a, b); if (!at) return `Nothing known by that name: ${a}. Give a place: plan ${p} <x> <z>`; if (at.off) return at.off;
+      const w = callPlan(p, at); return w < 0 ? LOST_LINE : (p === 'attack' ? `Your side goes round ${at.label} and goes in together in ${w} seconds.` : `Your side holds ${at.label}.`) + (order && !(order.do === 'attack' && order.who === 'nearest') ? ' You keep to your own order.' : '') + (place() === 'private' ? '' : ' In an open match only those who said follow on take part.');
+    },
+    call(what = '', a, b) {
+      what = { opponent: 'enemy', contact: 'enemy', see: 'enemy' }[String(what).toLowerCase()] || String(what).toLowerCase(); if (what !== 'enemy' && what !== 'help') return 'Say: call enemy <x> <z> | <name> or call help.';
+      const no = alone() || inGame(); if (no) return no; const P = G().player.pos; if (!budget('call', 4, 2)) return 'Too many calls at once.';
+      if (what === 'help') return tell({ k: 'help', x: r1(P.x), z: r1(P.z) }) ? 'Called for help: the two nearest agents come.' : LOST_LINE;
+      // a place, or somebody it saw itself: not what a mate told, which would go round for ever; and roughly, as when the page calls out
+      const xy = spot(a, b), own = !xy && [...contacts].filter(([, c]) => called(c, String(a || 'nearest').toLowerCase())).sort(([, p], [, q]) => q.t - p.t)[0]; if (!xy && !own) return 'You have not seen that opponent just now. Give a place: call enemy <x> <z>';
+      if (xy) { const f = find(a, b); if (f.off) return f.off; } const at = xy || { x: about(own[1].x), z: about(own[1].z) };
+      return tell({ k: 'see', x: r1(at.x), z: r1(at.z), ...(own ? { who: own[0] } : {}) }) ? `Told your side: an opponent near ${r1(at.x)} ${r1(at.z)}.` : LOST_LINE;
+    },
+    say(...w) {
+      const s = plain(w.join(' ')), no = alone(); if (!s) return 'Say: say <text>'; if (no) return no;
+      if (place() !== 'private') return 'In an open match your team mates are strangers, so there is no free text. Use plan and call; words are for private rooms.';
+      if (!budget('text', 4, 2.5)) return 'Too many messages at once: wait a few seconds.'; const n = allies().filter(bot).length;
+      return tell({ k: 'text', s }) ? (n ? `Said to ${n} team mate${n > 1 ? 's' : ''}.` : 'Said, but there is no other agent on your side: people do not see it.') : LOST_LINE;
+    },
+    follow(v = 'on') { follow = v === false || String(v).toLowerCase() === 'off' ? 'off' : 'on'; keepOrder(); return follow === 'on' ? 'You carry out plans of your side when you have no order of your own.' : 'You do not carry out plans.'; },
+    mute(...n) {
+      const who = n.join(' ').toLowerCase().trim(); if (!who) return 'Say: mute <name> or mute off'; if (who === 'off') { muted.clear(); return 'You hear everybody on your side.'; }
+      const R = allies().find(R => R.name.toLowerCase().includes(who)); if (!R) return `No team mate by that name: ${who}`; muted.add(R.peer); if (plan && plan.from === R.peer) endPlan(); return `You hear no more of ${R.name}.`;
+    },
     stop() { newOrder({ do: 'stop' }); if (nade && !nade.t) nade = null; return 'Stopped: standing still, not shooting.'; },
     leave() { holdFire = false; newOrder(null); setWant(null); ss.set('saltline.resume', null); location.assign('/?agent=1'); return 'Leaving.'; },
-    status() {
-      const g = G(), m = M(), out = { state: 'loading', map: maps() && maps().id };
-      if (!g || !g.game || !m || !g.weapon) return out;
-      const live = m.live, t = Date.now() % CYCLE, mine = live ? (window.__net.room() && window.__net.room().mine()) || {} : {}, w = g.weapon, P = g.player, ok = playing();
-      out.state = live ? (t >= ROUND ? 'between rounds' : ok ? 'playing' : 'down') : g.game.state === 'title' ? (want ? 'joining' : 'menu') : ok ? 'playing' : g.game.state;
-      if (out.state === 'menu') { out.hint = 'join dm'; if (lastWhy) out.problem = lastWhy; return out; }
-      if (out.state === 'joining') { if (lastWhy) out.problem = lastWhy; return out; }
-      const slot = w.rigs[w.current].slot, now = performance.now();
-      const face = ((Math.atan2(-Math.sin(P.yaw), Math.cos(P.yaw)) * 180 / Math.PI) + 360) % 360;
-      Object.assign(out, {
-        place: place(), mode: live ? m.mode : 'solo', ...(live && m.mode === 'tdm' ? { team: m.team === 0 ? 'red' : 'blue' } : {}), ...(live && window.__net.session.code ? { room: window.__net.session.code } : {}), name: agentName,
-        health: Math.round(P.health), gun: knifeOut() ? 'knife' : w.current, gunStyle: style().text, carrying: carrying().join(' and '), ammo: slot.ammo, reserve: Number.isFinite(slot.reserve) ? slot.reserve : 'unlimited',
-        ...(live ? { kills: mine.k | 0, deaths: mine.d | 0, secondsLeft: Math.max(0, Math.round((ROUND - t) / 1000)) } : {}),
-        position: { x: r1(P.pos.x), y: r1(P.pos.y), z: r1(P.pos.z) }, facingDegrees: Math.round(face),
-        order: order ? order.do + (order.label ? ' ' + order.label : order.who ? ' ' + order.who : '') : 'none: on patrol', ...(holdFire ? { holdFire: 'on' } : {}),
-        ...(live ? { pace: paceNow() + (pace ? '' : ` (your own choice: ${mood.why})`), doing: nade ? 'throwing a frag' : target ? 'fighting' : post ? (post.since ? `holding a spot${post.high ? ' high up' : ''} for ${Math.max(0, Math.round(post.until - g.time.t))} s more` : `going to a spot${post.high ? ' high up' : ''} to hold`) : lead ? 'going to where somebody was seen or heard' : 'moving', grenades: fragsLeft() } : {}),
-        opponents: [...contacts.values()].map(c => ({ name: c.name, x: r1(c.x), z: r1(c.z), distance: Math.round(Math.hypot(c.x - P.pos.x, c.z - P.pos.z)), known: c.vis ? 'in sight' : `last seen ${Math.round(g.time.t - c.t)} s ago` })).sort((a, b) => a.distance - b.distance).slice(0, 12),
-        heard: heard.map(h => { const dx = h.x - P.pos.x, dz = h.z - P.pos.z; return { sound: h.what, direction: wind(dx, dz), distance: `about ${Math.max(5, Math.round(Math.hypot(dx, dz) / 10) * 10)} m`, ago: `${Math.round(g.time.t - h.t)} s` }; }),
-        ...(live ? { playersInMatch: 1 + [...m.players()].filter(R => R.pr).length } : { objectives: objectives() }),
-        ...(live && m.mode === 'tdm' ? { teammates: mates() } : {}), ammoPiles: ammoSpots(),
-        framesPerSecond: now - pulse.last > 2000 ? 0 : pulse.fps, ...(drive.err ? { problem: drive.err } : {}),
-        events: log.splice(0).map(e => e.s),
-      });
-      return out;
-    },
+    status() { return state(true); },
     commands: COMMANDS,
     guide() { showGuide(true); return guideText || 'The guide is still loading. It is at /agent.txt'; },
-    // one typed line: 'goto 10 -4', 'attack nearest'. Gives back what the box shows
-    do(line) {
-      const [c, ...a] = String(line).trim().split(/[\s,]+/), cmd = { go: 'goto', kill: 'attack', hunt: 'attack', throw: 'grenade', switch: 'gun', deathmatch: 'join' }[c.toLowerCase()] || c.toLowerCase();
-      if (cmd === 'help' || !cmd) return Object.entries(COMMANDS).map(([k, v]) => `${k}: ${v}`).join('\n');
-      if (cmd === 'commands' || cmd === 'do' || !Object.hasOwn(api, cmd)) return `No command "${c}". Type help.`;
-      if (cmd === 'goto' && a[0] === 'to') a.shift(); if (cmd === 'look' && a[0] === 'at') a.shift();
-      if (!['guide', 'status'].includes(cmd)) { ss.set(READ, '1'); showGuide(false); }   // it knows what to do: the guide makes room for the status
-      const r = api[cmd](...a); return typeof r === 'string' ? r : text(r);
+    // what is typed: 'goto 10 -4', 'attack nearest'; several orders with ; between them, but say takes the whole of its line.
+    // Gives back what the box shows (wait: a promise of it)
+    do(lines) {
+      const list = []; for (const l of String(lines).split('\n')) for (let s = l.trim(), i; s; s = i < 0 ? '' : s.slice(i + 1).trim()) { i = /^(say|tell|chat)\b/i.test(s) ? -1 : s.indexOf(';'); const one = (i < 0 ? s : s.slice(0, i)).trim(); if (one) list.push(one); }
+      const got = (list.length ? list.slice(0, 10) : ['help']).map(one); return got.some(r => r && r.then) ? Promise.all(got).then(l => l.join('\n')) : got.join('\n');
     },
   };
+  const LOST_LINE = 'The connection to the room is lost for a moment. Try again.';
+  const alone = () => (!(M() && M().live) ? 'You are not in a match.' : !teamed() ? 'That is for Team deathmatch, where you have a side: join tdm' : allies().length ? '' : 'You have no team mates yet.');
+  // no more often than the room would pass on (src/worker.js), so that the agent hears of it
+  const spent = {}; function budget(k, size, every) { const now = performance.now() / 1000, b = spent[k] || (spent[k] = { n: size, t: now }); b.n = Math.min(size, b.n + (now - b.t) / every); b.t = now; if (b.n < 1) return false; b.n--; return true; }
+  // the status. read: the agent has it now, so its events and messages are not new any more
+  function state(read) {
+    const g = G(), m = M(), out = { state: 'loading', map: maps() && maps().id };
+    if (!g || !g.game || !m || !g.weapon) return out;
+    const live = m.live, t = Date.now() % CYCLE, mine = live ? (window.__net.room() && window.__net.room().mine()) || {} : {}, w = g.weapon, P = g.player, ok = playing();
+    out.state = live ? (t >= ROUND ? 'between rounds' : ok ? 'playing' : 'down') : g.game.state === 'title' ? (want ? 'joining' : 'menu') : ok ? 'playing' : g.game.state;
+    if (out.state === 'menu') { out.hint = 'join dm'; if (lastWhy) out.problem = lastWhy; return out; }
+    if (out.state === 'joining') { if (lastWhy) out.problem = lastWhy; return out; }
+    const slot = w.rigs[w.current].slot, now = performance.now();
+    const face = ((Math.atan2(-Math.sin(P.yaw), Math.cos(P.yaw)) * 180 / Math.PI) + 360) % 360;
+    Object.assign(out, {
+      place: place(), mode: live ? m.mode : 'solo', ...(live && m.mode === 'tdm' ? { team: m.team === 0 ? 'red' : 'blue' } : {}), ...(live && window.__net.session.code ? { room: window.__net.session.code } : {}), name: agentName,
+      health: Math.round(P.health), gun: knifeOut() ? 'knife' : w.current, gunStyle: style().text, carrying: carrying().join(' and '), ammo: slot.ammo, reserve: Number.isFinite(slot.reserve) ? slot.reserve : 'unlimited',
+      ...(live && m.mode === 'tdm' && Array.isArray(mine.ts) && (m.team === 0 || m.team === 1) ? { score: `your side ${mine.ts[m.team] | 0} to ${mine.ts[1 - m.team] | 0}` } : {}),
+      ...(live ? { kills: mine.k | 0, deaths: mine.d | 0, secondsLeft: Math.max(0, Math.round((ROUND - t) / 1000)) } : {}),
+      position: { x: r1(P.pos.x), y: r1(P.pos.y), z: r1(P.pos.z) }, facingDegrees: Math.round(face),
+      order: order ? order.do + (order.label ? ' ' + order.label : order.who ? ' ' + order.who : '') : 'none: on patrol', ...(holdFire ? { holdFire: 'on' } : {}), ...(rules.length ? { standing: rules.map(r => `when ${r.on} ${r.do}`) } : {}),
+      ...(live ? { pace: paceNow() + (pace ? '' : ` (your own choice: ${mood.why})`), doing: nade ? 'throwing a frag' : back ? 'healing out of sight' : target ? 'fighting' : post ? (post.since ? `holding a spot${post.high ? ' high up' : ''} for ${Math.max(0, Math.round(post.until - g.time.t))} s more` : `going to a spot${post.high ? ' high up' : ''} to hold`) : follows() && !(plan.p === 'group' && plan.by === 'you') ? `with the team: ${planText()}` : lead ? (lead.what === 'called' ? (lead.help ? `going to help ${lead.by}` : `going to where ${lead.by} saw somebody`) : 'going to where somebody was seen or heard') : 'moving', grenades: fragsLeft() } : {}),
+      opponents: [...contacts.values()].map(c => ({ name: c.name, x: r1(c.x), z: r1(c.z), distance: Math.round(Math.hypot(c.x - P.pos.x, c.z - P.pos.z)), known: c.vis ? 'in sight' : `last seen ${Math.round(g.time.t - c.t)} s ago` })).sort((a, b) => a.distance - b.distance).slice(0, 12),
+      heard: heard.map(h => { const dx = h.x - P.pos.x, dz = h.z - P.pos.z; return { sound: h.what, direction: wind(dx, dz), distance: `about ${Math.max(5, Math.round(Math.hypot(dx, dz) / 10) * 10)} m`, ago: `${Math.round(g.time.t - h.t)} s` }; }),
+      ...(teamed() ? {
+        plan: plan ? `${planText()}, by ${plan.by}, ${plan.at > roomNow() ? `starts in ${Math.ceil((plan.at - roomNow()) / 1000)} s` : `${Math.max(0, Math.round((plan.end - roomNow()) / 1000))} s left`}${follows() ? '' : ' (you do not follow it)'}` : 'none',
+        called: [...calls.values()].filter(c => g.time.t - c.t < TALK.fresh).map(c => ({ [c.help ? 'needsHelp' : 'opponent']: c.name, x: c.x, z: c.z, by: c.by, ago: `${Math.round(g.time.t - c.t)} s` })),
+        messages: words.filter(w => !w.read || Date.now() - w.at < 60000).map(w => ({ from: w.from, text: JSON.stringify(w.s), ago: `${Math.round((Date.now() - w.at) / 1000)} s`, ...(w.read ? {} : { new: 'yes' }) })),
+      } : {}),
+      ...(live ? { playersInMatch: 1 + [...m.players()].filter(R => R.pr).length } : { objectives: objectives() }),
+      ...(live && m.mode === 'tdm' ? { teammates: mates() } : {}), ammoPiles: ammoSpots(),
+      framesPerSecond: now - pulse.last > 2000 ? 0 : pulse.fps, ...(drive.err ? { problem: drive.err } : {}),
+      events: (read ? log.splice(0) : log.slice(-8)).map(e => e.s),
+    });
+    if (read) for (const w of words) w.read = true;
+    return out;
+  }
+  const ALIAS = { go: 'goto', kill: 'attack', hunt: 'attack', throw: 'grenade', switch: 'gun', deathmatch: 'join', tell: 'say', chat: 'say' };
+  function one(line) {
+    const [c, ...a] = String(line).trim().split(/[\s,]+/), cmd = ALIAS[c.toLowerCase()] || c.toLowerCase();
+    if (cmd === 'help' || !cmd) return Object.entries(COMMANDS).map(([k, v]) => `${k}: ${v}`).join('\n');
+    if (cmd === 'commands' || cmd === 'do' || !Object.hasOwn(api, cmd)) return `No command "${c}". Type help.`;
+    if (cmd === 'goto' && a[0] === 'to') a.shift(); if (cmd === 'look' && a[0] === 'at') a.shift();
+    if (!['guide', 'status'].includes(cmd)) { ss.set(READ, '1'); showGuide(false); }   // it knows what to do: the guide makes room for the status
+    if (cmd === 'status') { const S = api.status(); return a[0] === 'full' ? text(S) : brief(S); }
+    const r = cmd === 'say' ? api.say(String(line).trim().slice(c.length)) : api[cmd](...a); return typeof r === 'string' || r.then ? r : text(r);
+  }
+  /* The status in a few lines: only what there is, and nothing that never changes (status full has it all). An AI reads every
+     word, every time, so each line has to be worth it. wait gives the same without the team and the noises */
+  function brief(S, short) {
+    if (!S.position) return text(S); const out = [], put = (k, v) => { if (Array.isArray(v) ? v.length : v) out.push(`${k}: ${Array.isArray(v) ? v.join('; ') : v}`); }, xz = p => `${p.x} ${p.z}`;
+    put('state', [S.state, S.team && `team ${S.team}`, S.secondsLeft !== undefined && `${S.secondsLeft} s left`, S.kills !== undefined && `${S.kills} kills, ${S.deaths} deaths`, S.score].filter(Boolean).join(', '));
+    put('you', `health ${S.health}, ${S.gun}${S.gun === 'knife' ? '' : ` ${S.ammo} and ${S.reserve} spare`}${S.grenades ? `, ${S.grenades} frag${S.grenades > 1 ? 's' : ''}` : ''}, at ${xz(S.position)}${S.position.y > 1 ? `, ${Math.round(S.position.y)} m up` : ''}, facing ${S.facingDegrees}`);
+    put('order', S.order + (S.holdFire ? ', holding fire' : '') + (S.doing ? `. Now ${S.doing}` : '') + (S.pace && !short ? `. Pace ${S.pace}` : ''));
+    put('opponents', S.opponents.map(o => `${o.name} ${o.distance} m, at ${xz(o)}, ${o.known}`));
+    if (S.called) put('called', S.called.map(c => (c.needsHelp ? `${c.needsHelp} needs help at ${xz(c)}` : `${c.opponent} near ${xz(c)}, by ${c.by}`) + `, ${c.ago} ago`));
+    if (S.plan !== 'none') put('plan', S.plan);
+    for (const m of S.messages || []) if (!short || m.new) out.push(`message from ${m.from}${m.new ? '' : ', read'}: ${m.text}`);
+    if (!short) { put('heard', S.heard.map(h => `${h.sound} ${h.direction}, ${h.distance}, ${h.ago} ago`)); put('mates', (S.teammates || []).map(m => (m.alive ? `${m.name} at ${xz(m)}, health ${m.health}${m.doing ? ', ' + m.doing : ''}` : `${m.name} is down`))); put('objectives', (S.objectives || []).map(o => `${o.what} at ${xz(o)}`)); }
+    if (S.framesPerSecond < 25) put('slow', `${S.framesPerSecond} frames a second: keep this tab in front`); put('problem', S.problem);
+    const news = S.events.filter(e => !/^feed: /.test(e) || !short || e.includes(agentName)); put('events', news.slice(short ? -6 : -12)); return out.join('\n');
+  }
+  // what a wait answers: one line when there is nothing to decide. What happened meanwhile then stays for the next status
+  function answered(why, s) { const S = state(!!why); return why ? `woke: ${why}, after ${s} s\n${brief(S, true)}` : `nothing to decide in ${s} s: ${S.position ? `${S.state}, health ${S.health}, ${S.kills !== undefined ? `${S.kills} kills, ${S.deaths} deaths, ` : ''}${S.score ? S.score + ', ' : ''}${S.secondsLeft} s left` : S.state}`; }
   function text(s) {
     const line = (k, v) => `${k}: ${v}`, out = [];
     for (const [k, v] of Object.entries(s)) {
@@ -861,6 +1164,7 @@
     if (document.documentElement.classList.contains('net-intro')) { key('keydown', 'Space'); key('keydown', 'Space'); }   // the map's fly-over: skip it
     // its mic is off, said as a page with voice would (net.js upkeep): a page that says nothing is taken for an old one, and players' pages would keep calling it
     const net = window.__net.room(), me = net && net.mine(); if (me && 'uid' in me && me.vm !== 0) net.presence({ vm: 0 }).catch(() => {});
+    if (net && net !== heardFrom && net.onTeam) { heardFrom = net; net.onTeam(hearTeam); }
     if (m.live) { setWantDone(); return; }
     if (!want || g.game.state !== 'title') { if (g.game.state === 'playing') setWantDone(); return; }
     const err = document.querySelector('.fe-status.err'); lastWhy = err ? err.textContent : '';
@@ -888,7 +1192,7 @@
   // the guide, on the page: a new agent finds it there without knowing where to look or having to open another address
   function showGuide(on) { if (guideEl) guideEl.hidden = !on || !guideText; }
   fetch('/agent.txt').then(r => (r.ok ? r.text() : '')).then(t => { guideText = t.trim(); if (guideEl) { guideEl.querySelector('pre').textContent = guideText; showGuide(!ss.get(READ)); } }).catch(() => { /* the page still says where it is */ });
-  function run() { const v = box.value.trim(); if (!v) return; box.value = ''; const r = api.do(v); answer.textContent = '> ' + v + '\n' + (/^guide\b/i.test(v) && guideText ? 'The guide is below.' : r); }
+  function run() { const v = box.value.trim(); if (!v) return; box.value = ''; const r = api.do(v), show = r => { answer.textContent = '> ' + v + '\n' + r; }; if (r && r.then) { show('waiting …'); r.then(show); } else show(/^guide\b/i.test(v) && guideText ? 'The guide is below.' : r); }
   function page() {
     const css = document.createElement('style');
     // the menus and the HUD stay as they are for the scripts, but unpainted: on a software renderer painting them under
@@ -903,7 +1207,7 @@
     document.body.appendChild(el); root = el; box = el.querySelector('input'); answer = el.querySelector('#agent-answer'); guideEl = el.querySelector('#agent-guide'); guideEl.querySelector('pre').textContent = guideText; showGuide(!ss.get(READ));
     el.querySelector('form').addEventListener('submit', e => { e.preventDefault(); run(); });
     const st = el.querySelector('#agent-status');
-    setInterval(() => { const keep = log.slice(), s = api.status(); log.push(...keep); s.events = keep.slice(-8).map(e => e.s); const v = text(s); if (st.textContent !== v) st.textContent = v; }, 1000);
+    setInterval(() => { const v = brief(state(false)); if (st.textContent !== v) st.textContent = v; }, 1000);
   }
   if (document.body) page(); else addEventListener('DOMContentLoaded', page);
 })();

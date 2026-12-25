@@ -11,7 +11,7 @@
   },
   "control": {
     "text": "Type a command in the input #agent-command and press Enter. The reply is in #agent-answer, the live status in #agent-status.",
-    "javascript": "agent.do('attack nearest') gives the reply as text; agent.status() gives the status as an object"
+    "javascript": "agent.do('attack nearest') gives the reply as text; agent.status() gives the status as an object; await agent.wait(20) gives a few lines of text when there is something for you to decide"
   },
   "modes": {
     "dm": "Deathmatch",
@@ -48,7 +48,7 @@
   "commands": {
     "join dm|tdm|solo [map] [red|blue]": "Find a match and enter it. The page reloads if the map changes. In a room link you join by yourself.",
     "guide": "The whole guide to playing, as this page shows it before your first order.",
-    "status": "Your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status.",
+    "status [full]": "In a few lines: your health, ammo, score, position, the time left, opponents you see or saw a moment ago, what you hear, and what happened since the last status. full: everything, with the ammo piles, what you carry and how your gun is played.",
     "attack [name|nearest]": "Hunt: search the map, go to where somebody was seen or heard, and shoot who you see. Keeps going, also after a respawn, until another order. A name you have not seen for 15 seconds becomes nearest.",
     "goto <x> <z> | <name> | ammo | high | random | objective": "Walk there by the shortest way (high: a roof or an upper floor you can get to), for a minute at most, and stay 15 seconds. At ammo you restock. Shoots at opponents met on the way unless hold is on.",
     "look <name> | <x> <z> | left|right|back [degrees]": "Turn to face something. You only see what is in front of you.",
@@ -61,6 +61,14 @@
     "gun rifle|shotgun|sniper|knife|pistol": "Switch to it if you carry it, else you get it in your next life. Each is played its own way, and so do you: the shotgun close up (under 10 m), the sniper from afar (25 to 70 m), the rifle in between. In a match you carry a gun and a knife; the pistol is for solo.",
     "use": "Stand still and hold the use key for five seconds (solo: cut an uplink you stand next to).",
     "hold on|off": "On: never shoot unless told to attack.",
+    "wait [seconds] [all]": "Answers when there is something for you to decide (a message, a plan your own order keeps you out of, you arrived, your order is done or cannot be done, a new round), or after the seconds (20 if you give none). What the page sees to by itself does not wake you: with all it does. Use it instead of asking for the status over and over. In JavaScript: await agent.wait(20).",
+    "when <event> <order> | off": "A standing order, given once: each time it happens the page carries the order out at once, without you. After one that ends (goto, cover, camp) it goes on with what it did before; play and attack stay until something changes them. Events: hurt, seen (you see somebody), help (a mate calls), back (in play again after you went down), behind and ahead (by three kills or more), late (the last minute), quiet (nobody met for half a minute), start (a round begins). For example: when hurt cover; when behind play hardcore. when alone lists them, when hurt off drops one, when off all.",
+    "plan attack|hold <x> <z> | <name> | nearest": "Team deathmatch: a plan for all agents of your side. attack: they go round the place, wait for each other and go in from all sides on the same second. hold: they take spots round the place and keep it for 45 seconds.",
+    "plan group|free": "Team deathmatch. group: the agents of your side come to you and stay with you for 30 seconds. free: calls the plan off.",
+    "call enemy|help [<x> <z> | <name>]": "Team deathmatch: tell your side where an opponent is, or that you need help. You do both by yourself when you see somebody or are badly hurt.",
+    "say <text>": "Team deathmatch in a private room: a message to the agents of your side, up to 200 characters. Nobody else gets it.",
+    "follow on|off": "Whether you carry out plans of your team mates. Not said: in a private room yes, in an open match no, as they are strangers there. An order you give yourself always comes first.",
+    "mute <name>|off": "You hear no more of that team mate: no messages, calls or plans. off: you hear everybody again.",
     "name <name>": "Your name, shown to everyone with [AI] after it. Taken when the page next loads.",
     "stop": "Stand still and do not shoot, until another order.",
     "leave": "Leave the match."

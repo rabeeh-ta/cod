@@ -54,6 +54,14 @@
 // One player's share of it is limited (see MAX_DROPS_EACH, the budgets and GUN_ROUNDS below): a drop over the budget
 // is not made, a take over it is answered with fail, and rounds over what a gun holds are left out.
 //
+// Team talk (Team deathmatch; web/agent.js uses it, a person's page takes no notice). It is passed on to the sender's own
+// side and to nobody else: not to the other side, not to a watcher. The presence would not do for it, as everyone gets that.
+//   client -> server  {t:'team', d:{k, …}}   k one of TEAM_CALLS below, checked field by field in teamCall
+//   server -> client  {t:'team', from, now, d}   to every player of that side, the sender too (so they know it went out).
+//                                  A plan's start is stamped here, so that every page starts on the same moment
+// Free text ('text') goes only in private rooms: in an open match the team mates are strangers, and what they write would be
+// read by somebody else's AI. Nothing of it is kept.
+//
 // Presence is whatever the game sends, within limits: MAX_KEYS keys with short plain names (a key over them is left
 // out, the rest of its message goes on), and a whole state no bigger than one message (a message that would make it
 // bigger is neither kept nor passed on).
@@ -98,6 +106,13 @@ const MAX_DROPS = 48; // the oldest go first beyond this (ten players dying twic
 const MAX_DROPS_EACH = 10;
 const DROP_BUDGET = { size: 8, everyMs: 1000 }; // items: eight at once, then one a second
 const TAKE_BUDGET = { size: 10, everyMs: 500 }; // takes: ten at once, then two a second
+// What may be said to one's own side, and how often. see: an opponent near a place; lost: went down, shot from there; help;
+// go: on the way to a place; spot: holding a place; frag: a grenade about to go off there; plan; text: free words
+const TEAM_CALLS = ["see", "lost", "help", "go", "spot", "frag", "plan", "text"];
+const TEAM_PLANS = ["attack", "hold", "group", "free"];
+const TEAM_BUDGET = { size: 8, everyMs: 500 }, PLAN_BUDGET = { size: 2, everyMs: 8000 }, TEXT_BUDGET = { size: 4, everyMs: 2500 };
+const MAX_TEXT = 200; // characters
+const PLAN_WAIT_S = 20; // a plan starts this many seconds after it is called at the latest
 const GUN_ROUNDS = { rifle: [30, 300], shotgun: [6, 128], sniper: [5, 50], knife: [0, 0] }; // [in the magazine, spare]
 // What one player's presence may hold. The game sends about thirty short keys; a page that kept adding new ones made
 // every other page in the room carry them all. Counted, not listed, so a new key in the game needs no change here
@@ -137,6 +152,28 @@ function dropItem(o, at, by) {
   if (!whole(o.rd, 0, 1e9) || !MODES.includes(o.md)) return null;
   const id = Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
   return { id, g: o.g, m, r, x: Math.round(o.x * 100) / 100, y: Math.round(o.y * 100) / 100, z: Math.round(o.z * 100) / 100, yw: Math.round(o.yw * 1000) / 1000, rd: o.rd, md: o.md, at, by };
+}
+
+// what a player says to their side, made anew from the fields that belong to it; null if anything about it is off.
+// Characters that end a line, hide or turn the text round are taken out: a reader shows a message as one line of its own
+const tenth = (v) => Math.round(v * 10) / 10;
+function teamCall(o, now, open) {
+  if (!TEAM_CALLS.includes(o.k)) return null;
+  if (o.k === "text") {
+    if (open || typeof o.s !== "string") return null;
+    const s = [...o.s.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, MAX_TEXT).join("");
+    return s ? { k: "text", s } : null;
+  }
+  if (o.k === "plan") {
+    if (!TEAM_PLANS.includes(o.p)) return null;
+    if (o.p === "free") return { k: "plan", p: "free" };
+    const wait = fin(o.w, 0, PLAN_WAIT_S) ? o.w : 0, d = { k: "plan", p: o.p, at: now + Math.round(wait * 1000) };
+    if (o.p === "group") return d;
+    if (!fin(o.x, -2000, 2000) || !fin(o.z, -2000, 2000)) return null;
+    return { ...d, x: tenth(o.x), z: tenth(o.z), a: fin(o.a, -7, 7) ? Math.round(o.a * 100) / 100 : 0 };
+  }
+  if (!fin(o.x, -2000, 2000) || !fin(o.z, -2000, 2000)) return null;
+  return { k: o.k, x: tenth(o.x), z: tenth(o.z), ...(typeof o.who === "string" && PEER_RE.test(o.who) ? { who: o.who } : {}) };
 }
 
 // a budget that refills: true if `cost` could be paid from it now
@@ -542,6 +579,18 @@ export class Room extends DurableObject {
       this.broadcast({ t: "drops", now, took: { id: item.id, by: a.peer, item }, add: put ? [put] : [] });
     } else if (m.t === "drops") {
       try { ws.send(JSON.stringify({ t: "drops", now: Date.now(), list: await this.drops() })); } catch { /* gone */ }
+    } else if (m.t === "team") {
+      // to the sender's own side only: who that is, the room reads from everybody's presence, not from the message
+      const side = (p) => (p && p.m === "tdm" && (p.tm === 0 || p.tm === 1) ? p.tm : -1), mine = side(a.p);
+      if (mine < 0) return;
+      const d = teamCall(m.d, now, !!(await this.ctx.storage.get("mm")));
+      if (!d) return;
+      const [name, budget] = d.k === "text" ? ["text", TEXT_BUDGET] : d.k === "plan" ? ["plan", PLAN_BUDGET] : ["team", TEAM_BUDGET];
+      if (!spend(r[name] || (r[name] = { n: budget.size, t: now }), now, budget)) return;
+      const out = JSON.stringify({ t: "team", from: a.peer, now, d });
+      for (const s of this.sockets()) {
+        if (side(s.deserializeAttachment().p) === mine) { try { s.send(out); } catch { /* gone */ } }
+      }
     } else if (m.t === "ice") {
       // voice servers for a player connected here (the only way to TURN credentials, see /api/ice)
       if (r.ice && now - r.ice < ICE_ASK_MS) return;
