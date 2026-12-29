@@ -253,7 +253,7 @@
       c2.restore();
     }
     const leafTex = new T.CanvasTexture(cv); leafTex.colorSpace = T.SRGBColorSpace; leafTex.anisotropy = 4;
-    plain('leaf', 0xffffff, 0.75, 0, { side: T.DoubleSide, map: leafTex, alphaTest: 0.5 });
+    mats.leaf = plant(G, 'alp_leaf', { map: leafTex, alphaTest: 0.5, side: T.DoubleSide, vertexColors: true }, { roughness: 0.75, metalness: 0 });
     return mats;
   }
 
@@ -1076,10 +1076,23 @@
     const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; t.name = 'alp_grass';
     return t;
   }
+  /* Grass and leaves are more than half of the village's triangles and lie over each other in the picture, and nothing about them
+     shines. On Low and Medium (the quality when the map loads) they are drawn as plain matt things, and read the sun's shadows
+     fewer times. three.js gives a matt material no light from the sky picture, so what that sky throws on a thing that faces up
+     and on one that faces down is given here as two colours, taken from it once (the photograph is always the same one). */
+  const SKY_LIGHT = { up: [0, 0, 0], down: [0, 0, 0] };
+  const matt = G => ['low', 'medium'].includes(G.quality && G.quality.name);
+  function plant(G, name, o, shine) {
+    const T = G.THREE, m = matt(G) ? new T.MeshLambertMaterial(o) : new T.MeshStandardMaterial({ ...o, ...shine }); m.name = name;
+    if (m.isMeshLambertMaterial) m.defines = G.quality.name === 'low' ? { SL_TAPS: 3, SL_SEARCH: 3 } : { SL_TAPS: 5, SL_SEARCH: 4 };
+    return m;
+  }
   // the top of a plant moves in the wind: a point moves by its sway number
   function sway(mat, key) {
-    const time = { value: 0 };
+    const time = { value: 0 }, SKY = '#include <lights_fragment_maps>', v3 = c => `vec3( ${c.map(x => x.toFixed(4)).join(', ')} )`;
+    if (mat.isMeshLambertMaterial) key += '-matt';
     mat.onBeforeCompile = sh => { sh.uniforms.uTime = time;
+      if (mat.isMeshLambertMaterial) { if (sh.fragmentShader.includes(SKY)) sh.fragmentShader = sh.fragmentShader.replace(SKY, `irradiance += mix( ${v3(SKY_LIGHT.down)}, ${v3(SKY_LIGHT.up)}, inverseTransformDirection( normal, viewMatrix ).y * 0.5 + 0.5 );\n${SKY}`); else console.warn('[alpine] the light of the sky on the grass was not placed: the shader has changed'); }
       sh.vertexShader = 'attribute float aSway; uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  { float ph = position.x * 0.9 + position.z * 1.3; transformed.x += aSway * (sin(uTime * 1.7 + ph) * 0.045 + sin(uTime * 3.1 + ph * 2.3) * 0.02); transformed.z += aSway * cos(uTime * 1.3 + ph * 1.7) * 0.035; }'); };
     mat.customProgramCacheKey = () => key;
     return time;
@@ -1108,7 +1121,7 @@
     g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(N, 3)); g.setAttribute('color', new T.Float32BufferAttribute(C, 3));
     g.setAttribute('uv', new T.Float32BufferAttribute(U, 2)); g.setAttribute('aSway', new T.Float32BufferAttribute(A, 1));
     g.setIndex(new T.Uint32BufferAttribute(I, 1)); g.computeBoundingSphere();
-    const mat = new T.MeshStandardMaterial({ map: grassAtlas(T), alphaTest: 0.36, side: T.DoubleSide, vertexColors: true, roughness: 1, metalness: 0 }); mat.name = 'alp_grass';
+    const mat = plant(G, 'alp_grass', { map: grassAtlas(T), alphaTest: 0.36, side: T.DoubleSide, vertexColors: true }, { roughness: 1, metalness: 0 });
     const time = sway(mat, 'alp-grass'), mesh = new T.Mesh(g, mat);
     mesh.name = 'alp:grass'; mesh.receiveShadow = true; mesh.castShadow = false; mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; root.add(mesh);
     return { tris: I.length / 3, time };
