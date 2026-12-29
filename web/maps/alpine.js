@@ -171,7 +171,7 @@
 
   /* ------------------------------------------------------------------ before the game reads its constants */
   /* What the game's quality presets are on this map (scripts/perf-hooks.mjs, 17). Low and Medium are for the cards that have to
-     work for 60 frames a second: a sun shadow picture of 1024 points (the village is small: 9 cm a point), read fewer times.
+     work for 60 frames a second: a sun shadow picture of 1024 points (the village is small: 10 cm a point), read fewer times.
      Low also goes without the haze and with a shorter glow (18); on Medium and High the haze is the first thing to go when
      frames come late, before the picture gets smaller (hazeFirst: web/perf.js, adapt). */
   const QUALITY = { low: { shadow: 1024, taps: 6, search: 5, noHaze: true, bloomShort: true }, medium: { shadow: 1024, taps: 10, search: 6, hazeFirst: true }, high: { hazeFirst: true } };
@@ -192,7 +192,7 @@
      occlusion (red), roughness (green) and height (blue). The number is the width in metres one picture covers. */
   const TEX = '/maps/alpine/tex/';
   /* Low and Medium: every picture over 512 px, and the wide photograph of the valley, is put on the card at half its size, a
-     quarter of the memory (about 156 MB in all at full size, about 47 so). As on Area 51 (web/maps/area51.js, halve), which
+     quarter of the memory (about 156 MB in all at full size, about 60 so). As on Area 51 (web/maps/area51.js, halve), which
      says why a picture is turned over here and how a browser that cannot do it is found out: there it stays at full size. */
   const halfOn = G => ['low', 'medium'].includes(G.quality && G.quality.name) && typeof createImageBitmap === 'function';
   let flipWorks = null;
@@ -1097,11 +1097,12 @@
      shines. On Low and Medium (the quality when the map loads) they are drawn as plain matt things, and read the sun's shadows
      fewer times. three.js gives a matt material no light from the sky picture, so what that sky throws on a thing that faces up
      and on one that faces down is given here as two colours, taken from it once (the photograph is always the same one). */
-  const SKY_LIGHT = { up: [0, 0, 0], down: [0, 0, 0] };
+  const SKY_LIGHT = { up: [0.7963, 1.2048, 1.8916], down: [0.5947, 0.585, 0.2682] };
+  const SHEEN = { alp_grass: '0.0150', alp_leaf: '0.0270' };       // the faint white shine they had, as a little white in their colour
   const matt = G => ['low', 'medium'].includes(G.quality && G.quality.name);
   function plant(G, name, o, shine) {
     const T = G.THREE, m = matt(G) ? new T.MeshLambertMaterial(o) : new T.MeshStandardMaterial({ ...o, ...shine }); m.name = name;
-    if (m.isMeshLambertMaterial) m.defines = G.quality.name === 'low' ? { SL_TAPS: 3, SL_SEARCH: 3 } : { SL_TAPS: 5, SL_SEARCH: 4 };
+    if (m.isMeshLambertMaterial) m.defines = { ...(G.quality.name === 'low' ? { SL_TAPS: 3, SL_SEARCH: 3 } : { SL_TAPS: 5, SL_SEARCH: 4 }), SL_SHEEN: SHEEN[name] };
     return m;
   }
   // the top of a plant moves in the wind: a point moves by its sway number
@@ -1109,7 +1110,7 @@
     const time = { value: 0 }, SKY = '#include <lights_fragment_maps>', v3 = c => `vec3( ${c.map(x => x.toFixed(4)).join(', ')} )`;
     if (mat.isMeshLambertMaterial) key += '-matt';
     mat.onBeforeCompile = sh => { sh.uniforms.uTime = time;
-      if (mat.isMeshLambertMaterial) { if (sh.fragmentShader.includes(SKY)) sh.fragmentShader = sh.fragmentShader.replace(SKY, `irradiance += mix( ${v3(SKY_LIGHT.down)}, ${v3(SKY_LIGHT.up)}, inverseTransformDirection( normal, viewMatrix ).y * 0.5 + 0.5 );\n${SKY}`); else console.warn('[alpine] the light of the sky on the grass was not placed: the shader has changed'); }
+      if (mat.isMeshLambertMaterial) { if (sh.fragmentShader.includes(SKY)) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_lambert_fragment>', 'diffuseColor.rgb += SL_SHEEN;\n#include <lights_lambert_fragment>').replace(SKY, `irradiance += mix( ${v3(SKY_LIGHT.down)}, ${v3(SKY_LIGHT.up)}, inverseTransformDirection( normal, viewMatrix ).y * 0.5 + 0.5 );\n${SKY}`); else console.warn('[alpine] the light of the sky on the grass was not placed: the shader has changed'); }
       sh.vertexShader = 'attribute float aSway; uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  { float ph = position.x * 0.9 + position.z * 1.3; transformed.x += aSway * (sin(uTime * 1.7 + ph) * 0.045 + sin(uTime * 3.1 + ph * 2.3) * 0.02); transformed.z += aSway * cos(uTime * 1.3 + ph * 1.7) * 0.035; }'); };
     mat.customProgramCacheKey = () => key;
     return time;
