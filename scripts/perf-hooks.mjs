@@ -58,6 +58,11 @@
 //     point of the picture, and multiplies them by how wet the map is. A map that is never wet marks its materials SL_DRY
 //     (Alpine), and their programs leave the streaks out. The picture is the same.
 //
+// 17. A map's own say in the quality presets. A map may set G.mapQuality in its pre(), by preset ({ low: { shadow: 1024 } }):
+//     what stands there is laid over the game's preset whenever the quality is set, on that map only. Besides the preset's own
+//     fields: taps and search, how many times a point reads the shadow map to soften a shadow and to look for one (from the
+//     quality the page starts on; the game's are 16 and 8, 10 and 8 on "low"). A material can ask for fewer: SL_TAPS, SL_SEARCH.
+//
 //   import { applyPerfHooks } from './perf-hooks.mjs'    (scripts/import.mjs runs it on every import)
 //   node scripts/perf-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -126,6 +131,15 @@ export function applyPerfHooks(html) {
     (m, head, add) => `${head}if ( directLight.visible ) ${add}`, 'the flash lights');
   // 16. no rain streaks in a material marked dry (the darker band at the foot of a wall, in the next block, is no rain and stays)
   hook(/#ifndef SL_TRIPLANAR(\n\s+float slSc = vSlPos\.x \+ vSlPos\.z;)/, (m, rest) => `#if !defined( SL_TRIPLANAR ) && !defined( SL_DRY )${rest}`, 'the rain streaks');
+  // 17. a map's own say in the presets, and in how many times the shadow map is read
+  hook(new RegExp(`setQuality\\((${V})\\)\\{(${V})\\.quality=\\1;`), (m, q, game) => `setQuality(${q}){${q}={...${q},...(${game}.mapQuality&&${game}.mapQuality[${q}.name])};${game}.quality=${q};`, 'the quality being set');
+  hook(new RegExp(`\\{taps:(${V})\\.quality\\.name==="low"\\?10:16,searchTaps:8\\}`), (m, game) => `{taps:${game}.quality.taps||(${game}.quality.name==="low"?10:16),searchTaps:${game}.quality.search||8}`, 'the shadow reads');
+  hook(new RegExp(`for \\( int i = 0; i < \\$\\{(${V})\\}; i \\+\\+ \\) \\{(\\s+)vec2 o = slVogel\\( i, \\$\\{\\1\\}, phi \\) \\* searchR;`),
+    (m, n, gap) => `for ( int i = 0; i < SL_SEARCH; i ++ ) {${gap}vec2 o = slVogel( i, SL_SEARCH, phi ) * searchR;`, 'the search for a shadow');
+  hook(new RegExp(`for \\( int i = 0; i < \\$\\{(${V})\\}; i \\+\\+ \\) \\{(\\s+)vec2 o = slVogel\\( i, \\$\\{\\1\\}, phi \\+ 1\\.7 \\) \\* filtR;([^]{0,200}?)lit /= float\\( \\$\\{\\1\\} \\);`),
+    (m, n, gap, rest) => `for ( int i = 0; i < SL_TAPS; i ++ ) {${gap}vec2 o = slVogel( i, SL_TAPS, phi + 1.7 ) * filtR;${rest}lit /= float( SL_TAPS );`, 'the softening of a shadow');
+  hook(new RegExp(`(\\{taps:(${V})=16,searchTaps:(${V})=8\\}=\\{\\}\\)\\{[^]{0,700}?let ${V}=\`\\n)(\\t\\$\\{${V}\\}\\n\\tconst vec2 SL_FRUSTUM)`),
+    (m, head, taps, search, rest) => `${head}\t#ifndef SL_TAPS\n\t#define SL_TAPS \${${taps}}\n\t#endif\n\t#ifndef SL_SEARCH\n\t#define SL_SEARCH \${${search}}\n\t#endif\n${rest}`, 'the soft shadows');
   return html;
 }
 

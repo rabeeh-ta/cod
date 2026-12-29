@@ -102,7 +102,7 @@
     if (target) renderer.setRenderTarget(target);
     try {
       for (const k of below) {
-        G.quality = { ...chain.presets[k] }; fe.applyQuality();
+        G.quality = { ...chain.presets[k], ...(G.mapQuality && G.mapQuality[k]) }; fe.applyQuality();   // (with the map's own say, as setQuality does)
         const now = defs(), some = mats.filter((m, i) => now[i] !== base[i]); some.forEach(m => made.add(m));
         if (some.length) jobs.push(renderer.compileAsync(part(some.map(m => new T.Mesh(fe.quad.geometry, m))), fe.fsCam, empty).catch(() => null));
       }

@@ -170,7 +170,11 @@
   const BUSHES = [[-9.2, -7.5, 0.9], [8.2, -7, 0.8], [-9, -22, 1.0], [7.5, -17, 0.9], [-34.6, 20.5, 1.0], [-34.8, -15, 0.9], [-12.4, -24.6, 0.9], [2, -24.8, 0.8], [26.8, 3.4, 0.7], [-22.4, 12.4, 0.7], [20.2, -3.6, 0.6], [8.6, 12.5, 0.6]];
 
   /* ------------------------------------------------------------------ before the game reads its constants */
+  /* What the game's quality presets are on this map (scripts/perf-hooks.mjs, 17). Low and Medium are for the cards that have to
+     work for 60 frames a second: a sun shadow picture of 1024 points (the village is small: 9 cm a point), read fewer times. */
+  const QUALITY = { low: { shadow: 1024, taps: 6, search: 5 }, medium: { shadow: 1024, taps: 10, search: 6 } };
   function pre(G) {
+    G.mapQuality = QUALITY; if (G.quality) Object.assign(G.quality, QUALITY[G.quality.name]);      // the renderer starts on it, after this
     const { world, sun, sky } = G.consts, el = SUN.el * Math.PI / 180, az = SUN.az * Math.PI / 180;
     world.quayX = 1e6;                                             // no quay and no sea: the ground runs everywhere
     sun.dir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
