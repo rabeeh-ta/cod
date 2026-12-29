@@ -63,6 +63,11 @@
 //     fields: taps and search, how many times a point reads the shadow map to soften a shadow and to look for one (from the
 //     quality the page starts on; the game's are 16 and 8, 10 and 8 on "low"). A material can ask for fewer: SL_TAPS, SL_SEARCH.
 //
+// 18. Lighter effects. Two more fields of a quality preset: noHaze leaves out the haze and its light shafts (three passes over
+//     half the picture's size; the programs stay as they are, so it can go on and off in a match), and bloomShort ends the glow
+//     at a quarter of the picture's size and leaves out the streaks beside bright lights (three passes of thirteen, the widest
+//     one among them). The way down stays whole: the eye's adaptation reads its smallest picture, the aim's soft edge its second.
+//
 //   import { applyPerfHooks } from './perf-hooks.mjs'    (scripts/import.mjs runs it on every import)
 //   node scripts/perf-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -140,6 +145,14 @@ export function applyPerfHooks(html) {
     (m, n, gap, rest) => `for ( int i = 0; i < SL_TAPS; i ++ ) {${gap}vec2 o = slVogel( i, SL_TAPS, phi + 1.7 ) * filtR;${rest}lit /= float( SL_TAPS );`, 'the softening of a shadow');
   hook(new RegExp(`(\\{taps:(${V})=16,searchTaps:(${V})=8\\}=\\{\\}\\)\\{[^]{0,700}?let ${V}=\`\\n)(\\t\\$\\{${V}\\}\\n\\tconst vec2 SL_FRUSTUM)`),
     (m, head, taps, search, rest) => `${head}\t#ifndef SL_TAPS\n\t#define SL_TAPS \${${taps}}\n\t#endif\n\t#ifndef SL_SEARCH\n\t#define SL_SEARCH \${${search}}\n\t#endif\n${rest}`, 'the soft shadows');
+  // 18. the haze left out, and a shorter glow
+  hook(new RegExp(`let (${V})=\\((${V})\\.volSteps\\|0\\)>0;if\\(\\1\\)\\{`), (m, on, q) => `let ${on}=(${q}.volSteps|0)>0&&!${q}.noHaze;if(${on}){`, 'the haze');
+  const glow = html.match(new RegExp(`tBloom:\\{value:(${V}\\.up)\\[0\\]\\.texture\\}`));
+  if (!glow) throw new Error("perf hooks: the glow's picture was not found");
+  hook(new RegExp(`(,(${V})\\.bloom\\)\\{let [^]{0,600}?let ${V}=${V}\\.down\\[${V}-1\\];for\\(let (${V})=${V}-2;\\3>=)0(;\\3--\\)[^{}]{0,400}?let ${V}=1/${V}\\.streakA\\.width;)(${V}\\.uniforms\\.tSrc\\.value=${V}\\.down\\[2\\]\\.texture,[^;{}]{0,500}?\\.uThreshold\\.value=0,${V}\\(${V},${V}\\.streakB\\))\\}`),
+    (m, head, q, _i, mid, streaks) => `${head}(${q}.bloomShort?1:0)${mid}if(!${q}.bloomShort){${streaks}}}`, 'the glow');
+  hook(new RegExp(`(${V})\\.uBloom\\.value=(${V})\\.bloom\\?(${V})\\.bloom:0,\\1\\.uDirt\\.value=\\2\\.bloom\\?\\3\\.dirt:0,\\1\\.uStreak\\.value=\\2\\.bloom\\?\\3\\.streak:0,`),
+    (m, u, q) => `${u}.tBloom.value=${glow[1]}[${q}.bloomShort?1:0].texture,` + m.replace(`${u}.uStreak.value=${q}.bloom?`, () => `${u}.uStreak.value=${q}.bloom&&!${q}.bloomShort?`), 'the glow in the picture');
   return html;
 }
 
