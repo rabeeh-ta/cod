@@ -190,10 +190,26 @@
      (github.com/Leonxlnx/valle-morta, MIT; see the README). Each is three files: colour, normal, and one that holds
      occlusion (red), roughness (green) and height (blue). The number is the width in metres one picture covers. */
   const TEX = '/maps/alpine/tex/';
+  /* Low and Medium: every picture over 512 px, and the wide photograph of the valley, is put on the card at half its size, a
+     quarter of the memory (about 156 MB in all at full size, about 47 so). As on Area 51 (web/maps/area51.js, halve), which
+     says why a picture is turned over here and how a browser that cannot do it is found out: there it stays at full size. */
+  const halfOn = G => ['low', 'medium'].includes(G.quality && G.quality.name) && typeof createImageBitmap === 'function';
+  let flipWorks = null;
+  const canFlip = () => flipWorks || (flipWorks = (async () => {
+    try { const c = document.createElement('canvas'); c.width = 2; c.height = 4; const g = c.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 2, 2); g.fillStyle = '#0000ff'; g.fillRect(0, 2, 2, 2);
+      const b = await createImageBitmap(c, { resizeWidth: 1, resizeHeight: 2, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'flipY' });
+      const d = document.createElement('canvas'); d.width = 1; d.height = 2; const h = d.getContext('2d'); h.drawImage(b, 0, 0); const p = h.getImageData(0, 0, 1, 1).data;
+      return p[2] > 200 && p[0] < 60; } catch (e) { return false; } })());
+  async function halve(t) {
+    const im = t && t.image; if (!im || !(im.width > 512) || !(await canFlip())) return t;
+    try { t.image = await createImageBitmap(im, { resizeWidth: im.width >> 1, resizeHeight: im.height >> 1, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'flipY' }); t.flipY = false; }
+    catch (e) { /* kept at full size */ }
+    return t;
+  }
   const SET_DEFS = { plaster: ['plaster_old', 4], plasterD: ['plaster_damaged', 4], stone: ['stone_masonry', 4], cobble: ['cobblestone', 4], tile: ['roof_tiles', 4], wood: ['wood_planks', 2], dirt: ['dirt_mud', 4], turf: ['grass_ground', 4], rubble: ['rubble', 4], bark: ['bark_deciduous', 1] };
   async function loadTextures(G) {
     const T = G.THREE, loader = new T.TextureLoader(), aniso = Math.min(8, G.renderer.capabilities.getMaxAnisotropy ? G.renderer.capabilities.getMaxAnisotropy() : 1);
-    const one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); t.name = 'alp_' + file; return t; };
+    const half = halfOn(G), one = async (file, srgb, tile) => { const t = await loader.loadAsync(TEX + file + '.jpg'); if (half) await halve(t); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); t.name = 'alp_' + file; return t; };
     /* A set whose pictures do not load is drawn in one flat colour of its own, and said: one lost file used to stop the whole map
        from starting. The stand-ins are a colour, a flat relief and an even roughness; `size` stays what the real pictures are. */
     const FLAT = { plaster: '#c9c0ac', plasterD: '#bdb39e', stone: '#8f8a80', cobble: '#77726a', tile: '#a8553a', wood: '#7a5e42', dirt: '#7d6a52', turf: '#5d7040', rubble: '#8a857c', bark: '#5a4a3a' };
@@ -1272,6 +1288,7 @@ void main(){
     try {
       const loader = new T.TextureLoader(), wide = G.renderer.capabilities.maxTextureSize >= 8192;
       const [pano, band] = await Promise.all([loader.loadAsync(PHOTO.dir + 'sky.jpg'), wide ? loader.loadAsync(PHOTO.dir + 'band.jpg') : null]);
+      if (band && halfOn(G)) await halve(band);                    // (sky.jpg stays: the light on everything is taken from it, and above the valley it is all there is)
       for (const t of [pano, band]) if (t) { t.colorSpace = T.SRGBColorSpace; t.wrapS = T.RepeatWrapping; t.wrapT = T.ClampToEdgeWrapping; t.anisotropy = Math.min(8, G.renderer.capabilities.getMaxAnisotropy()); }
       const sd = G.consts.sun.dir;
       Object.assign(mat.uniforms, { tPano: { value: pano }, tBand: { value: band || pano }, uBand: { value: band ? 1 : 0 }, uGain: { value: 2.5 }, uRot: { value: PHOTO.sunU - Math.atan2(sd.z, sd.x) / TAU } });
