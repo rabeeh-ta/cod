@@ -172,8 +172,9 @@
   /* ------------------------------------------------------------------ before the game reads its constants */
   /* What the game's quality presets are on this map (scripts/perf-hooks.mjs, 17). Low and Medium are for the cards that have to
      work for 60 frames a second: a sun shadow picture of 1024 points (the village is small: 9 cm a point), read fewer times.
-     Low also goes without the haze and with a shorter glow (18). */
-  const QUALITY = { low: { shadow: 1024, taps: 6, search: 5, noHaze: true, bloomShort: true }, medium: { shadow: 1024, taps: 10, search: 6 } };
+     Low also goes without the haze and with a shorter glow (18); on Medium and High the haze is the first thing to go when
+     frames come late, before the picture gets smaller (hazeFirst: web/perf.js, adapt). */
+  const QUALITY = { low: { shadow: 1024, taps: 6, search: 5, noHaze: true, bloomShort: true }, medium: { shadow: 1024, taps: 10, search: 6, hazeFirst: true }, high: { hazeFirst: true } };
   function pre(G) {
     G.mapQuality = QUALITY; if (G.quality) Object.assign(G.quality, QUALITY[G.quality.name]);      // the renderer starts on it, after this
     const { world, sun, sky } = G.consts, el = SUN.el * Math.PI / 180, az = SUN.az * Math.PI / 180;

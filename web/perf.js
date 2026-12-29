@@ -262,7 +262,9 @@
      - Two bad seconds in a row make the picture 10 % smaller (20 % when more than half the frames were late), down to
        60 %. Two more bad seconds at 60 % drop the quality a step (ultra, high, medium, low), the picture staying at 60 %,
        but only when the quality was picked for the device: a quality the player chose in Settings (or ?q= on the
-       address) is never changed, only the size of the picture. A quality step that does not help at all (a processor
+       address) is never changed, only the size of the picture. On a map that allows it (hazeFirst in its G.mapQuality: Alpine)
+       the first cut is the haze, before the picture gets any smaller: it costs three passes and is missed less than sharpness.
+       Like a quality step it stays off for the match, only for a quality picked for the device, and is remembered three days. A quality step that does not help at all (a processor
        or a screen that cannot go faster) stops the quality drops for this load and is not remembered.
      - After any change the next second and a half is not judged.
      - The picture grows 10 % again only in play (not on the title or pause screens, which are cheaper to draw), after
@@ -322,7 +324,7 @@
     return near >= d.length * 0.25 ? v : BUDGET;
   }
 
-  const A = { started: false, q: '', samples: 0, card: '', display: BUDGET, budget: BUDGET, list: [], ms: 0, capped: 0, late: 0, inPlay: 0, bad: 0, good: 0, wait: 6, raised: -1e9, raisedFrom: 1, tries: 0, ceiling: 1, check: null, checkMean: 0, undo: null, first: null, paced: false, startScales: null, stuck: false, played: 0, t: 0 };
+  const A = { started: false, q: '', samples: 0, card: '', display: BUDGET, budget: BUDGET, list: [], ms: 0, capped: 0, late: 0, inPlay: 0, bad: 0, good: 0, wait: 6, raised: -1e9, raisedFrom: 1, tries: 0, ceiling: 1, check: null, checkMean: 0, undo: null, first: null, paced: false, startScales: null, stuck: false, haze: false, played: 0, t: 0 };
   const budgetOf = d => (d > 18 ? d : BUDGET);                      // a screen slower than 55 Hz sets its own; faster ones are held to 60
   const resetWindow = () => { A.list.length = 0; A.ms = 0; A.capped = 0; A.late = 0; A.inPlay = 0; };
   const round = x => Math.round(x * 10) / 10;
@@ -337,10 +339,11 @@
       A.card = nameOf(G.renderer.getContext());
       const m = read(MEMORY), size = m && m.card === A.card && m.scales && m.scales[G.quality.name];
       A.startScales = m && m.card === A.card && m.scales ? { ...m.scales } : null;
+      if (m && m.card === A.card && Date.now() < m.haze && hazeCan(G)) { G.quality.noHaze = A.haze = true; log('no haze, as it ended here'); }
       if (size >= 0.6 && size < 1) { S.scale = size; render.resize(); log(`picture starts at ${Math.round(size * 100)} %, as it ended at ${G.quality.name} here`); }
     }
     if (G.quality && G.quality.name !== A.q) {                     // a quality chosen in Settings: judged afresh
-      if (A.q) { A.ceiling = 1; A.tries = 0; A.wait = 6; A.stuck = false; A.check = null; A.first = null; A.raised = -1e9; A.bad = 0; A.good = 0; }
+      if (A.q) { A.ceiling = 1; A.tries = 0; A.wait = 6; A.stuck = false; A.check = null; A.first = null; A.raised = -1e9; A.bad = 0; A.good = 0; A.haze = false; }
       A.q = G.quality.name;
     }
     A.t += dt;
@@ -366,6 +369,7 @@
       A.bad = 0;
       if (!inPlay) { A.good = 0; return; }
       A.good += secs;
+      if (A.first && S.scale >= A.first.scale - 1e-6) A.first = null;   // leaving out the haze was enough
       if (A.good >= A.wait && S.scale < A.ceiling - 1e-6) {
         A.good = 0; A.raised = A.t; A.raisedFrom = S.scale;
         S.scale = round(Math.min(A.ceiling, S.scale + 0.1)); S.settle = 1.5; render.resize();
@@ -375,12 +379,20 @@
     } else { A.bad = 0; A.good = 0; }
   }
 
+  // whether the haze may go: the map allows it, it is still there, and nobody chose this quality
+  const hazeCan = G => !!(G.quality && G.quality.hazeFirst && !G.quality.noHaze) && !(G.params && G.params.q) && !chosen();
   function down(step, late, mean, raw, med, S, G, render, presets) {
     if (A.t - A.raised < 10000) {                                  // the last growth did not hold: back to where it was
       A.raised = -1e9; A.wait = Math.min(120, A.wait * 2);
       if (++A.tries >= 2) A.ceiling = A.raisedFrom;
       S.scale = A.raisedFrom; S.settle = 1.5; render.resize(); saveSize(G, S);
       log(`${Math.round(late * 100)} % of frames late, ${mean.toFixed(1)} ms on average: picture back to ${Math.round(S.scale * 100)} %` + (A.ceiling < 1 ? ', and it stays there on this load' : `, next try in ${A.wait} s of good play`));
+      return;
+    }
+    if (hazeCan(G)) {
+      if (!A.first) A.first = { raw, scale: S.scale };
+      G.quality.noHaze = A.haze = true; S.settle = 1.5; write(MEMORY, { ...record(), haze: Date.now() + 3 * DAY });
+      log(`${Math.round(late * 100)} % of frames late, ${mean.toFixed(1)} ms on average: the haze is left out`);
       return;
     }
     if (S.scale > 0.6 + 1e-6) {
@@ -394,7 +406,7 @@
     if (A.stuck || (G.params && G.params.q) || chosen() || !to || !presets[to]) { paced(raw, med, S, G, render); return; }
     log(`${Math.round(late * 100)} % of frames late, ${mean.toFixed(1)} ms on average at the smallest picture: quality down to ${to}`);
     S.settle = 2; A.ceiling = 1; A.tries = 0; A.check = late; A.checkMean = mean; A.q = to;          // the picture stays small: it grows again the usual way
-    try { render.setQuality({ ...presets[to] }); if (G.events) G.events.emit('quality:auto', { name: to }); } catch (e) { console.error('[perf] ' + e); return; }
+    try { render.setQuality({ ...presets[to] }); if (A.haze && G.quality.hazeFirst) G.quality.noHaze = true; if (G.events) G.events.emit('quality:auto', { name: to }); } catch (e) { console.error('[perf] ' + e); return; }
     A.undo = { memory: boot.memory, tried: boot.tried };
     remember(G, S, from, to);
   }
@@ -424,8 +436,9 @@
     const was = A.first.scale; A.first = null;
     A.paced = true; A.display = Math.max(A.display, med); A.budget = Math.max(A.budget, med);
     A.ceiling = 1; A.tries = 0; A.raised = -1e9; A.bad = 0; A.good = 0;
+    if (A.haze && G.quality.hazeFirst) G.quality.noHaze = false; A.haze = false;
     S.scale = was; S.settle = 1.5; render.resize();
-    const { scales, ...rest } = record(); write(MEMORY, A.startScales ? { ...rest, scales: A.startScales } : rest);
+    const { scales, haze, ...rest } = record(); write(MEMORY, A.startScales ? { ...rest, scales: A.startScales } : rest);
     log(`a smaller picture did not help: the screen or the processor sets the pace (${A.budget.toFixed(1)} ms a frame); picture back to ${Math.round(was * 100)} %`);
     return true;
   }
