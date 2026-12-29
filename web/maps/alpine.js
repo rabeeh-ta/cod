@@ -268,6 +268,10 @@
     }
     return { buckets, face };
   }
+  /* The ground lies in layers: earth under everything, turf over it, cobbles over that, rubble on top (each a little nearer to
+     the eye, by its polygon offset). Drawn from the top down, and after the houses, what is covered is never worked out; they
+     used to be drawn from the earth up. */
+  const LAYERS = { rubbleC: 1, cobbleC: 2, turfC: 3, dirt: 4 };
   function toMeshes(G, bld, mats, root) {
     const T = G.THREE; let tris = 0, meshes = 0;
     for (const b of bld.buckets.values()) {
@@ -280,7 +284,7 @@
       g.setIndex(b.nv > 65535 ? new T.Uint32BufferAttribute(b.i, 1) : new T.Uint16BufferAttribute(b.i, 1));
       g.computeBoundingSphere(); g.computeBoundingBox();
       const m = new T.Mesh(g, mats[b.mat]);
-      m.castShadow = b.shadow.includes('c'); m.receiveShadow = b.shadow.includes('r'); m.name = 'alp:' + b.mat;
+      m.castShadow = b.shadow.includes('c'); m.receiveShadow = b.shadow.includes('r'); m.name = 'alp:' + b.mat; m.renderOrder = LAYERS[b.mat] || 0;
       m.matrixAutoUpdate = false; m.updateMatrix();
       root.add(m); tris += b.i.length / 3; meshes++;
     }
