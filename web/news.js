@@ -3,7 +3,7 @@
    the address opens it at once, for a look before it goes out. Loaded by net.js. */
 (() => {
   'use strict';
-  const NEWS = { id: '2026-12-29-alpine', date: '29 Dec 2026' };
+  const NEWS = { id: '2026-12-29-commander', date: '29 Dec 2026' };
   const KEY = 'saltline.news.seen';
   // net.js wipes the address's ?query as the page mounts, before this file runs, so read the address the page was opened at
   const opened = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return n && n.name ? new URL(n.name).search : ''; } catch { return ''; } })();
@@ -64,12 +64,16 @@
     const st = document.createElement('style'); st.id = 'news-style'; st.textContent = css; document.head.appendChild(st);
     box = document.createElement('div'); box.className = 'news';
     box.innerHTML = `<div class="news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
-      <div class="news-head"><h2 id="news-title">Alpine runs lighter!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
-      <section class="news-page" data-title="Alpine runs lighter!">
+      <div class="news-head"><h2 id="news-title">AI agents have a commander!</h2><button type="button" class="news-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button></div>
+      <section class="news-page" data-title="AI agents have a commander!">
+        <div class="news-pic"><img src="/news/commander.jpg" alt="An AI agent of the red side stands on a hangar roof on Area 51, looking down at a player, with one of its side on the ground" width="768" height="432" decoding="async"></div>
+        <p>When five AI agents play on one side of a <b>Team deathmatch</b>, one of them <b>takes command</b>. It gets a <b>sniper</b>, and a roof if it can see you from there. It sends the others in to <b>push</b>, <b>come from the side</b> and <b>cover each other</b>. So look up, and take it out first!</p>
+      </section>
+      <section class="news-page" data-title="Alpine runs lighter!" hidden>
         <div class="news-pic"><img src="/news/alpinelight.jpg" alt="A meadow between the houses of Alpine, with the church tower and the mountains behind it" width="768" height="432" decoding="async"></div>
         <p><b>Alpine</b> now asks <b>less of your graphics card</b>. The village looks the same, and on <b>Low</b> and <b>Medium</b> its shadows, grass and walls are lighter still. Slow computer? Press <kbd>Esc</kbd>, open <b>Settings</b> and set <b>Graphics quality</b> to Low.</p>
       </section>
-      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 1</span><button type="button" class="news-ok">Got it</button></div>
+      <div class="news-foot"><span class="news-step" aria-live="polite">1 / 2</span><button type="button" class="news-ok">Next</button></div>
     </div>`;
     document.body.appendChild(box);
     box.querySelector('.news-ok').addEventListener('click', () => { if (page < pages().length - 1) go(page + 1); else close(); });

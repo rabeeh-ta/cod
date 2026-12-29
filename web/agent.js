@@ -46,8 +46,9 @@
     'plan attack|hold <x> <z> | <name> | nearest': 'Team deathmatch: a plan for all agents of your side. attack: they go round the place, wait for each other and go in from all sides on the same second. hold: they take spots round the place and keep it for 45 seconds.',
     'plan group|free': 'Team deathmatch. group: the agents of your side come to you and stay with you for 30 seconds. free: calls the plan off.',
     'call enemy|help [<x> <z> | <name>]': 'Team deathmatch: tell your side where an opponent is, or that you need help. You do both by yourself when you see somebody or are badly hurt.',
-    'say <text>': 'Team deathmatch in a private room: a message to the agents of your side, up to 200 characters. Nobody else gets it.',
-    'follow on|off': 'Whether you carry out plans of your team mates. Not said: in a private room yes, in an open match no, as they are strangers there. An order you give yourself always comes first.',
+    'tell <name>|all push|hold|cover|flank left|flank right|fall back|regroup|carry on [<x> <z> | <name> | nearest | here]': 'Team deathmatch: an order to one team mate or to all. push and hold: that place. cover: stay near somebody and guard them (you, if you name nobody). flank: go round and in from that side. fall back: out of sight, or to a place. regroup: come to you. carry on: forget it. They start within ten seconds or not at all, answer on it or cannot, and it ends by itself after 8 to 30 seconds. tell ben cover me; tell all push nearest.',
+    'say <text>': 'Team deathmatch in a private room: a message to the agents of your side, up to 200 characters. Nobody else gets it. When all of it is one of the orders above in plain words (cover me; ben, hold here; everybody fall back), they also carry it out.',
+    'follow on|off': 'Whether you carry out plans and orders of your team mates. Not said: in a private room yes, in an open match no, as they are strangers there. An order you give yourself always comes first.',
     'mute <name>|off': 'You hear no more of that team mate: no messages, calls or plans. off: you hear everybody again.',
     'name <name>': 'Your name, shown to everyone with [AI] after it. Taken when the page next loads.',
     'stop': 'Stand still and do not shoot, until another order.',
@@ -171,6 +172,7 @@
   /* ---------------------------------------------------------------- driving the player, once a frame */
   const taps = new Set(), held = new Map();     // keys pressed for one frame; keys held until a game time
   let order = null, rules = [], holdFire = false, follow = '', pace = '', path = null, wp = 0, planAt = 0, wpAt = 0, wpD = 1e9, ahead = 0, trip = null, finder = null, wander = null, nade = null, lastWhy = '';
+  let gunTold = false;                          // its AI chose a gun: a commander's sniper is not forced on it
   let clock = 0, scanAt = 0, placeAt = 0;       // clock: seconds this page has been in play, so an order does not run out while down
   let view = null, off = 9, go = null, heading = null;                    // where to look, how far the view is from it, where to walk (world), and the way the path goes
   let target = null, trigger = { on: false, t: 0 }, step = { t: 0 }, lead = null, gaze = null, alert = null, sweep = null, glance = null, glanceAt = 0, reloadAt = 0, restock = null, ammoAt = 0;
@@ -179,10 +181,10 @@
   const rnd = (a, b) => a + Math.random() * (b - a), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
   // the order is kept for the tab, as a reload or a change of map loads the page again. A link opened anew starts afresh, but for an attack
-  const keepOrder = () => ss.set(ORDER, order || holdFire || pace || follow || rules.length ? JSON.stringify({ follow, rules: rules.map(r => ({ on: r.on, do: r.do })), order: order && { do: order.do, who: order.who, x: order.x, y: order.y, z: order.z, label: order.label, ammo: order.ammo, high: order.high, map: order.map }, hold: holdFire, pace }) : null);
+  const keepOrder = () => ss.set(ORDER, order || holdFire || pace || follow || gunTold || rules.length ? JSON.stringify({ follow, gun: gunTold, rules: rules.map(r => ({ on: r.on, do: r.do })), order: order && { do: order.do, who: order.who, x: order.x, y: order.y, z: order.z, label: order.label, ammo: order.ammo, high: order.high, map: order.map }, hold: holdFire, pace }) : null);
   try {
     const k = JSON.parse(ss.get(ORDER) || 'null'), nav = performance.getEntriesByType('navigation')[0], anew = qs.get('agent') === '1' && !(nav && nav.type === 'reload');
-    if (k) { holdFire = !!k.hold; if (k.follow === 'on' || k.follow === 'off') follow = k.follow; if (WAYS.includes(k.pace)) pace = k.pace; if (Array.isArray(k.rules)) rules = k.rules.filter(r => r && typeof r.on === 'string' && typeof r.do === 'string').slice(0, 8); if (k.order && k.order.do !== 'use' && (!anew || k.order.do === 'attack')) order = { ...k.order, at: 0 }; }
+    if (k) { holdFire = !!k.hold; gunTold = !!k.gun; if (k.follow === 'on' || k.follow === 'off') follow = k.follow; if (WAYS.includes(k.pace)) pace = k.pace; if (Array.isArray(k.rules)) rules = k.rules.filter(r => r && typeof r.on === 'string' && typeof r.do === 'string').slice(0, 8); if (k.order && k.order.do !== 'use' && (!anew || k.order.do === 'attack')) order = { ...k.order, at: 0 }; }
   } catch { /* none kept */ }
 
   function hookInput(input) {
@@ -304,7 +306,7 @@
      open if a player's body fits there, by the rules of its moveCapsule. Steps up are walked, up to a jump's height is jumped, a drop of up to
      4 m is taken (a longer one hurts). A search runs a few milliseconds a frame; steps already tried are remembered. */
   const CELL = .5, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]], steps = new Map(), bad = new Map();
-  let stepsAt = 0;
+  let stepsAt = 0, drop = 4, dropTill = 0, wanderAt = 0, nowhere = 0;      // drop: the longest it takes, in metres (longer only when there is no other way)
   /* The game's boxes filed by 1 m squares: its own test goes through all of them (tens of thousands on Maram) for every step.
      (2 m squares, the first try, took twice as long for a new way there: most of the work is the boxes looked at) */
   const SQ = 1, STEP = .42, WIDE = .32, TALL = 1.8, NONE = [], EDGE = 30;               // EDGE: metres past the map's bounds that are filed too
@@ -323,8 +325,9 @@
     }
   }
   const floorAt = (x, z, top) => { const W = G().consts.world; let y = x <= W.quayX ? W.groundY : W.seaY; for (const b of at(x, z)) if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z && b.max.y <= top && b.max.y > y) y = b.max.y; return y; };
-  // does a body with its feet at y fit here? (touching a wall by 6 cm is let go: the game slides along it)
-  const fits = (x, y, z, step, r = WIDE - .06) => { for (const b of at(x, z)) { if (b.max.y <= y + step || b.min.y >= y + TALL) continue; const dx = x - Math.max(b.min.x, Math.min(b.max.x, x)), dz = z - Math.max(b.min.z, Math.min(b.max.z, z)); if (dx * dx + dz * dz < r * r) return false; } return true; };
+  // does a body with its feet at y fit here? (touching a wall by 6 cm is let go: the game slides along it. Not between two: a gap
+  // of 55 cm on Area 51, between a post and a generator, held agents for up to 40 seconds)
+  const fits = (x, y, z, step, r = WIDE - .06) => { let cx = 0, cz = 0; for (const b of at(x, z)) { if (b.max.y <= y + step || b.min.y >= y + TALL) continue; const dx = x - Math.max(b.min.x, Math.min(b.max.x, x)), dz = z - Math.max(b.min.z, Math.min(b.max.z, z)), d = dx * dx + dz * dz; if (d < r * r) return false; if (d < WIDE * WIDE) { if (cx * dx + cz * dz < -.02) return false; cx = dx; cz = dz; } } return true; };
   // can a body with its feet at y go from one spot to another next to it?
   const pass = (x, y, z, X, Z, up) => { const s = up ? STEP : .08; return fits((x + X) / 2, y, (z + Z) / 2, s) && fits(X, y, Z, s); };
   /* Up a flight of stairs, tread by tread, as the game takes it: half a metre at once is two treads of 25 cm, more than a step.
@@ -343,7 +346,7 @@
       const i = n.i + di, k = n.k + dk, X = i * CELL, Z = k * CELL, d = CELL * Math.hypot(di, dk);
       if (X < B.min.x + .5 || X > B.max.x - .5 || Z < B.min.z + .5 || Z > B.max.z - .5) continue;
       if (pass(x, n.y, z, X, Z, true)) {
-        const y = floorAt(X, Z, n.y + .45); if (y > n.y - 4 && y > -.5) l.push({ i, k, y, c: d + Math.max(0, n.y - y - .5), id: id(i, k, y) });
+        const y = floorAt(X, Z, n.y + .45); if (y > n.y - drop && y > -.5) l.push({ i, k, y, c: d + Math.max(0, n.y - y - .5), id: id(i, k, y) });
         continue;
       }
       const up = climb(x, n.y, z, X, Z); if (up !== null) { l.push({ i, k, y: up, c: d + .3, id: id(i, k, up) }); continue; }
@@ -366,7 +369,7 @@
     const pop = () => { const top = heap[0], n = heap.pop(); if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && less(heap[c + 1], heap[c])) c++; if (!less(heap[c], n)) break; heap[i] = heap[c]; i = c; } heap[i] = n; } return top; };
     const I = Math.round(from.x / CELL), K = Math.round(from.z / CELL);
     // where it can start: a cell beside it, or down to one, as off a narrow top every way is a drop
-    for (let di = -1; di <= 1; di++) for (let dk = -1; dk <= 1; dk++) { const i = I + di, k = K + dk; if (!pass(from.x, from.y, from.z, i * CELL, k * CELL, true)) continue; const y = floorAt(i * CELL, k * CELL, from.y + .45); if (y < from.y - 4) continue; const n = { i, k, y, id: id(i, k, y), g: Math.hypot(i * CELL - from.x, k * CELL - from.z) + Math.max(0, from.y - y - .5), up: null }; n.f = n.g + far(n); if (!best.has(n.id)) { best.set(n.id, n.g); push(n); } }
+    for (let di = -1; di <= 1; di++) for (let dk = -1; dk <= 1; dk++) { const i = I + di, k = K + dk; if (!pass(from.x, from.y, from.z, i * CELL, k * CELL, true)) continue; const y = floorAt(i * CELL, k * CELL, from.y + .45); if (y < from.y - drop) continue; const n = { i, k, y, id: id(i, k, y), g: Math.hypot(i * CELL - from.x, k * CELL - from.z) + Math.max(0, from.y - y - .5) + (bad.get('>' + id(i, k, y)) || 0), up: null }; n.f = n.g + far(n); if (!best.has(n.id)) { best.set(n.id, n.g); push(n); } }
     let near = null, nd = 1e9, count = 0, t0 = performance.now();
     while (heap.length && count < 60000) {
       const n = pop(); if (n.g > best.get(n.id)) continue; count++;
@@ -399,6 +402,7 @@
   function walk(input, x, z, free, y) {
     const g = G(), P = g.player, t = g.time.t;
     if (Math.hypot(x - P.pos.x, z - P.pos.z) < .8 && (y === undefined || Math.abs(y - P.pos.y) < 1.5)) { path = null; return 'there'; }
+    if (drop > 4 && t > dropTill) { drop = 4; steps.clear(); }
     if (!cells || t - stepsAt > 60) { file(); stepsAt = t; bad.clear(); }
     // the goal moved: a search under way is finished first if it is still roughly right (starting it over each time, it never ended and the player stood still)
     const gone = trip ? Math.hypot(trip.x - x, trip.z - z) : 1e9;
@@ -418,7 +422,7 @@
     if (n.jump && P.onGround && flat(n) < .9) taps.add('jump');
     if (flat(n) < wpD - .25) { wpD = flat(n); wpAt = t; }
     if (t - wpAt > 1.6) {                        // no headway: that step is not what it seemed
-      const b = path[wp - 1]; if (b) bad.set(b.id + '>' + n.id, 20 + (bad.get(b.id + '>' + n.id) || 0)); wpAt = t; wpD = 1e9; path = null; taps.add('jump'); if (++trip.fails > 5) { trip = null; return 'no way'; } return 'going';
+      const b = path[wp - 1], k = (b ? b.id : '') + '>' + n.id; bad.set(k, 20 + (bad.get(k) || 0)); wpAt = t; wpD = 1e9; path = null; taps.add('jump'); if (++trip.fails > 5) { trip = null; return 'no way'; } return 'going';
     }
     if (free) { heading = Math.atan2(-dx, -dz); input.sprint = true; }
     go = { x: dx, z: dz };
@@ -429,7 +433,7 @@
     const g = G(), P = g.player, t = g.time.t;
     if (!wire.done) wire(g);
     for (const [k, until] of held) if (t > until) held.delete(k);
-    fresh();
+    fresh(); if (teamed()) together1();
     if (!playing()) { if (up && M()?.live && !M().alive) fell(); up = false; rest(); return; }
     if (!up) { up = true; if (plan) plan.slot = plan.there = plan.goal = null; if (M()?.live) { ring('you are in play'); if (fallen) due('back'); } fallen = false; }
     clock += dt; if (!cells) { file(); stepsAt = t; }
@@ -437,9 +441,10 @@
     view = go = heading = null; leaning = 0;
     if (t > scanAt) { scanAt = t + SKILL.look; scan(t); }
     if (P.health < TALK.help && (target || t - hitAt < 2) && t > hurtAt) { hurtAt = t + TALK.helps; ring('you are badly hurt'); due('hurt'); }
-    standing(); expire(); if (teamed()) { heed(t); speak(t); }
+    standing(); expire(); if (teamed()) { heed(t); speak(t); if (offer) offered(); command(t); }
     const o = order, w = g.weapon, rig = w.rigs[w.current], blade = knifeOut(), S = style(), reach = Math.min(rig.def.range || 300, S.reach);
     if (M().live && surveyed !== 'all' && P.onGround || survey) { survey ||= (surveyed = 'part', overlook()); if (survey.next().done) { survey = null; surveyed = 'all'; } }
+    else if (boss() && !looks && surveyed === 'all') { looking1 ||= lookouts(); if (looking1.next().done) looking1 = null; }
     if (nade && nade.own && !nade.t && [...contacts.values()].some(c => c.vis)) nade = null;      // they came back into sight: the gun is quicker
     if (nade) { leaning = nade.lean || 0; throwing(t); turn(dt); return; }
     rethink();
@@ -450,12 +455,14 @@
     if (foe && restock) { restock = letGo(restock); ammoAt = t + 3; }              // a fight first; the way to the ammo is taken up again after it
 
     // a mate who needs help comes before its own spot
-    if (!foe && !o && !restock && !back && !(lead && lead.help) && teamed() && !(follows() && plan.p !== 'group')) { const c = wanted(t, true); if (c) { leave(t); respond(c, t); } }
+    if (!foe && !o && !restock && !back && !(lead && lead.help) && teamed() && !(follows() && plan.p !== 'group') && !(job && job.a !== 'cover' && job.a !== 'group') && !(LOOK.keeps && post && post.look)) { const c = wanted(t, true); if (c) { leave(t); respond(c, t); } }
 
     resting(t, foe); if (back && order && order.do !== 'attack') back = null;
     if (back && healing(input, t, foe)) { /* out of sight till it is whole */ }
     else if (restock) restocking(t);
+    else if (job && !(lead && lead.help) && doing(input, t, foe, S)) { /* what a mate told it to do */ }
     else if (follows() && !(lead && lead.help) && together(input, t, foe, S)) { /* the team's plan */ }
+    else if (guard && !o && !(lead && lead.help) && (t < guard.until || (guard = null))) steady(input, t, foe, S, null, guard);
     else if (o ? o.do === 'camp' : waits(t, foe) && !(lead && lead.help)) steady(input, t, foe, S, o);
     else if (!o || o.do === 'attack') hunt(input, t, foe, o, S);
     else if (o.do === 'goto' || o.do === 'cover') {
@@ -491,6 +498,7 @@
     }
     turn(dt);
     if (go) moveTo(input, go.x, go.z);
+    if (boss()) blades(t, foe, blade);
     if (foe) shoot(input, t, foe, rig, blade, reach, S);
   }
   // fire once it has had time to react and the gun points at them; in bursts from afar, and a gun that is not automatic no faster than a finger
@@ -514,13 +522,14 @@
     steady: 'hold a good spot for ten to eighteen seconds, peek, take high ground, throw frags at who hides, then move on',
   };
   const MID = { hold: [5, 9], most: 13, hunt: [9, 16], met: [3, 5], near: 35 };        // seconds, and how far off a spot may be. met: what is left of its turn to hunt after a fight on the way to a spot
+  const LOOK = { keeps: true, marks: 90, tries: 260, few: 5, keep: 40, near: 9, far: 62, walk: 80, all: 40, view: 30, least: .5, rest: [10, 16], lately: 45, again: 20, stay: 7, most: 30, out: [3.5, 6], back: [.6, 1] };      // places looked at from each edge, edges tried, how many it must see, how many are kept; metres; what the view as a whole and one of where it happens are worth; seconds
   const POST = { hold: [10, 18], most: 26, again: 60, apart: 15, out: [1.5, 2.1], back: [.5, .75], wait: [.9, 1.8], high: 2.4 };   // seconds and metres. out and back: a peek, and the time behind the corner between two
   const LOB = { near: 10, far: 26, off: 2, every: [11, 18], steady: .65, mid: .5, hardcore: .4 };      // a frag at somebody who just went out of sight: from how near (its blast reaches 7.5 m) to how far, how far off, how often, and how likely
   let up = false, metLast = -99;                 // in play a frame ago; when it last saw somebody
   let mood = null, post = null, posts = [], survey = null, surveyed = '', peeking = null, leaning = 0, hurt = false, lobAt = 0, misses = 0, roam = 0, metAt = 0, blast = null;       // blast: where its own frag is about to go off
   const held4 = new Map();                       // spots held lately, and when it left them
   const paceNow = () => {
-    if (!M() || !M().live) return 'hardcore'; if (pace) return pace;
+    if (!M() || !M().live) return 'hardcore'; if (boss()) return down1() ? 'hardcore' : LEAD.way; if (pace) return pace;
     const round = Math.floor(Date.now() / CYCLE); if (!mood || mood.round !== round) feel(think(), round);
     return mood.way;
   };
@@ -535,7 +544,7 @@
   // in the middle of a match: not while it fights, sits in a spot, restocks or has an order. Sooner when this way got it killed twice
   function rethink() {
     for (const c of contacts.values()) if (c.vis) metAt = clock;
-    if (pace || order || follows() || target || peeking || restock || post && post.since || !M().live) return; const now = paceNow(), me = myRow(), downs = Math.max(0, (me.d | 0) - mood.d), kills = Math.max(0, (me.k | 0) - mood.k);
+    if (pace || boss() || order || job || follows() || target || peeking || restock || post && post.since || !M().live) return; const now = paceNow(), me = myRow(), downs = Math.max(0, (me.d | 0) - mood.d), kills = Math.max(0, (me.k | 0) - mood.k);
     if (clock < mood.next && !(downs >= 2 && downs > kills)) return;
     const others = [...M().players()].some(R => R.pr), n = think({ now, gun: G().weapon.current, behind: behind(me), downs, kills, quiet: others ? clock - metAt : 0, left: (ROUND - Date.now() % CYCLE) / 1000 });
     feel(n, mood.round); if (n.way === now) return;
@@ -565,13 +574,13 @@
     const I = Math.round(P.x / CELL), K = Math.round(P.z / CELL); let t0 = performance.now(); const late = () => performance.now() - t0 > 3;
     for (let di = -1; di <= 1; di++) for (let dk = -1; dk <= 1; dk++) { const i = I + di, k = K + dk; if (!pass(P.x, P.y, P.z, i * CELL, k * CELL, true)) continue; const y = floorAt(i * CELL, k * CELL, P.y + .45), n = { i, k, y, id: id(i, k, y) }; if (y > P.y - 4 && !seen.has(n.id)) { seen.add(n.id); line.push(n); } }
     for (let h = 0; h < line.length && line.length < 120000; h++) {
-      const n = line[h], l = around(n, false), x = n.i * CELL, z = n.k * CELL, key = sq(x, z) * 64 + Math.round(n.y / 2) + 8; floor.add(sq(x, z));
+      const n = line[h], l = around(n, false), x = n.i * CELL, z = n.k * CELL; if (n.y >= base + POST.high) tops.push(n); const key = sq(x, z) * 64 + Math.round(n.y / 2) + 8; floor.add(sq(x, z));
       for (const m of l) if (!seen.has(m.id)) { seen.add(m.id); line.push(m); }
       let s = squares.get(key); if (!s) squares.set(key, s = { any: n, walls: [], n: 0 });
       if (l.length > 2 && l.length < 7) { s.n++; if (s.walls.length < 3) s.walls.push(n); else if (Math.random() < 3 / s.n) s.walls[Math.floor(Math.random() * 3)] = n; }
       if (late()) { yield; t0 = performance.now(); }
     }
-    const all = [...squares.values()]; for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+    const all = [...squares.values()]; grounds = all.map(s => s.any); for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
     for (const s of all) {
       for (const n of [...s.walls, s.any]) {
         const x = n.i * CELL, z = n.k * CELL, y = n.y + 1.55, high = n.y >= base + POST.high, len = []; let open = 0, best = null;
@@ -585,14 +594,42 @@
       if (late()) { yield; t0 = performance.now(); }
     }
   }
+  /* Lookouts, for a commander: the edges of roofs and upper floors that look down on the most of the map. The spots above are of
+     no use for that: on Maram they stand in the middle of the roofs, behind the parapets, and the best of 152 high ones saw 3%
+     of the places where somebody went down. Worked out once, the first time this page commands, a few milliseconds a frame */
+  let tops = [], grounds = [], looks = null, looking1 = null, scenes = [];      // scenes: where somebody was seen lately, by itself or a mate
+  function* lookouts() {
+    const g = G(), B = g.physics.bounds, seen = new Set(), l = [], out = []; let t0 = performance.now(); const late = () => performance.now() - t0 > 3, mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const marks = mix(grounds.slice()).slice(0, LOOK.marks).map(n => V(n.i * CELL, n.y + 1.2, n.k * CELL));
+    for (const n of mix(tops.slice())) {
+      const x = n.i * CELL, z = n.k * CELL, key = `${Math.floor(x / 2)} ${Math.floor(z / 2)} ${Math.round(n.y)}`; if (seen.has(key) || x < B.min.x + 2 || x > B.max.x - 2 || z < B.min.z + 2 || z > B.max.z - 2) continue;
+      if (DIRS.some(([i, k]) => floorAt(x + i * 1.3, z + k * 1.3, n.y + .45) < n.y - 1.5) && fits(x, n.y, z, .08)) { seen.add(key); l.push(n); if (l.length >= LOOK.tries) break; } if (late()) { yield; t0 = performance.now(); }
+    }
+    for (const n of l) {
+      const x = n.i * CELL, z = n.k * CELL, e = V(x, n.y + 1.6, z); let c = 0, sx = 0, sz = 0;
+      for (const m of marks) { const d = Math.hypot(m.x - x, m.z - z); if (d > LOOK.near && d < LOOK.far && g.physics.lineOfSight(e, m)) { c++; sx += (m.x - x) / d; sz += (m.z - z) / d; } if (late()) { yield; t0 = performance.now(); } }
+      if (c >= LOOK.few) out.push({ x, y: n.y, z, yaw: Math.atan2(-sx, -sz), side: 0, len: 40, high: true, open: 8, key: 'look ' + n.id, sees: c / marks.length });
+    }
+    looks = out.sort((a, b) => b.sees - a.sees).slice(0, LOOK.keep);
+  }
+  // the next one: with a view of where it happens if there is one near enough, else the one that sees most
+  function lookout(t) {
+    const P = G().player.pos, F = front(t), l = []; scenes = scenes.filter(s => t - s.t < LOOK.lately); const to = [...scenes.slice(-9), ...(F.calm ? [] : [F])].map(s => V(s.x, floorAt(s.x, s.z, P.y + 2) + 1.2, s.z));
+    for (const p of looks) { const d = Math.hypot(p.x - P.x, p.z - P.z); if (d > LOOK.walk || t - (held4.get(p.key) ?? -99) < LOOK.again) continue; l.push({ p, s: p.sees * LOOK.all - d / 6 + rnd(0, 2) }); }
+    // of the best dozen: how many of the places where somebody was met lately can be seen from there
+    l.sort((a, b) => b.s - a.s).splice(12); if (to.length) for (const q of l) q.s += LOOK.view * (q.n = to.filter(m => { const f = Math.hypot(m.x - q.p.x, m.z - q.p.z); return f > 8 && f < 70 && G().physics.lineOfSight(V(q.p.x, q.p.y + 1.6, q.p.z), m); }).length / to.length);
+    const q = l.sort((a, b) => b.s - a.s)[0], best = q && (to.length ? q.n >= LOOK.least : q.p.sees >= .12) && q.p; return best && { ...best, from: t, since: 0, look: true };
+  }
   // the next spot: one that suits the gun, not too open, not far, and not where it has just been
   function choose(t, high, near) {
-    const S = style(), P = G().player.pos, far = high ? 110 : !order && paceNow() === 'mid' ? MID.near : 60; let best = null, top = -1e9;
+    if (boss() && !near && !order && looks && looks.length) { const p = lookout(t); if (p) return p; }
+    const S = style(), P = G().player.pos, far = high ? 110 : !order && paceNow() === 'mid' ? MID.near : 60, view = boss() && !near && front(t), l = []; let best = null, top = -1e9;
     for (const p of posts) {
       if (high && !p.high) continue; const d = near ? Math.hypot(p.x - near.x, p.z - near.z) : Math.hypot(p.x - P.x, p.z - P.z); if (d > (near ? 20 : far) || (!near && !high && held4.size && d < POST.apart) || t - (held4.get(p.key) ?? -99) < (near ? 12 : POST.again) || taken(p.x, p.z, near ? 5 : TALK.apart)) continue;
       const long = Math.min(S.far, 45), short = Math.max(S.near, 4), fit = p.len < short ? -8 : p.len > long * 2.5 ? -3 : 4;
-      const score = fit + (p.side ? 5 : 0) + (p.high ? (S.watch ? 7 : 4) : 0) - Math.min(p.open, 8) * .6 - d / 9 + rnd(0, 6); if (score > top) { top = score; best = p; }
+      const score = fit + (p.side ? 5 : 0) + (p.high ? (S.watch ? 7 : 4) : 0) - Math.min(p.open, 8) * .6 - d / 9 + rnd(0, 6); if (view) { const f = Math.hypot(p.x - view.x, p.z - view.z); if (d <= LEAD.walk) l.push({ p, s: score + (p.high ? LEAD.high : 0) + (f > S.near && f < LEAD.far ? LEAD.reach : 0) }); } if (score > top) { top = score; best = p; }
     }
+    if (view && l.length) { l.sort((a, b) => b.s - a.s); const to = V(view.x, floorAt(view.x, view.z, P.y + 4) + 1.2, view.z); for (const q of l.slice(0, 8)) if (G().physics.lineOfSight(V(q.p.x, q.p.y + 1.55, q.p.z), to)) { q.s += LEAD.view; q.sees = true; } const [q] = l.slice(0, 8).sort((a, b) => b.s - a.s); if (!view.calm && !q.sees) { roam = t + 1.5; return null; } best = q.p; }
     return best && { ...best, from: t, since: 0 };
   }
   function leave(t, why) {
@@ -605,7 +642,7 @@
     if (hurt) { hurt = false; if (post && post.since) leave(t, 'hit from another side: left the spot'); return; }
     // somebody in sight: from its spot it fights from there; on the way, or once they are on top of it, as in the open, but it does not run after them
     const here = post && post.since;
-    if (foe && foe.dist <= S.reach && (!here || foe.dist < Math.max(5, S.near * .6))) { if (here) leave(t, 'somebody came too close: left the spot'); hunt(input, t, foe, null, { ...S, far: 1e9 }); return; }
+    const stab = foe && foe.dist < 6 && knifeOut(); if (foe && (foe.dist <= S.reach || stab) && (!here || foe.dist < Math.max(5, S.near * .6))) { if (here) leave(t, 'somebody came too close: left the spot'); hunt(input, t, foe, null, stab ? S : { ...S, far: 1e9 }); return; }      // (with the knife it does go up to one so near: from a few steps off it can do nothing)
     if (!foe && !(o && o.do === 'camp')) { supplies(t); if (lead && lead.what === 'ammo' && !here) { hunt(input, t, null, null, S); return; } } else if (!foe) supplies(t, true);
     if (!post) {
       if (!o && !near && t < roam) { hunt(input, t, foe, null, S); return; }
@@ -624,11 +661,13 @@
       return;
     }
     let last = null; for (const c of contacts.values()) if (t - c.t < 6 && (!last || c.t > last.t)) last = c;
-    if (t > post.until && (mid || !(last && t - last.t < 4)) || t - post.since > (mid ? MID : POST).most) { leave(t, 'camped long enough: moving on'); return; }
+    if (post.look) { if (t - post.since > LOOK.most || t - Math.max(post.since, last ? last.t : 0) > LOOK.stay) { const dull = !(metLast > post.since); leave(t, 'nothing more to see from here'); if (dull) roam = t + rnd(...LOOK.rest); return; } }
+    else if (t > post.until && (mid || !(last && t - last.t < 4)) || t - post.since > (mid ? MID : POST).most) { leave(t, 'camped long enough: moving on'); return; }
+    if (!o && !near && !post.look && boss() && t - post.since > LEAD.quiet && !(last && t - last.t < 5)) { leave(t, 'nothing to see from here'); return; }
     // out to look (or to shoot), and back: round the corner if there is one, else up from a crouch
-    if (t > post.turn) { post.out = !post.out; post.turn = t + rnd(...(post.out ? POST.out : last ? POST.back : POST.wait)); }
+    if (t > post.turn) { post.out = !post.out; post.turn = t + rnd(...(post.look ? (post.out ? LOOK.out : LOOK.back) : post.out ? POST.out : last ? POST.back : POST.wait)); }
     if (post.side) leaning = post.out ? post.side : 0; else input.crouch = !post.out;
-    heading = last && Math.abs(wrap(bearing(last.x, last.z) - post.yaw)) < 1.2 ? bearing(last.x, last.z) : post.yaw; if (post.side || last) glanceAt = t + 2;
+    heading = last && Math.abs(wrap(bearing(last.x, last.z) - post.yaw)) < 1.2 ? bearing(last.x, last.z) : post.yaw; if (post.look && !last) { if (t > (post.eye || 0)) { post.eye = t + rnd(1.5, 2.5); const F = front(t); post.to = F.calm ? post.yaw + rnd(-.7, .7) : bearing(F.x, F.z) + rnd(-.15, .15); } heading = post.to; } else if (post.look) heading = bearing(last.x, last.z); if (post.side || last || post.look) glanceAt = t + 2;
   }
   /* Frags of its own accord: at the place where somebody went out of sight a moment ago, or not at all. Never at somebody in
      sight, near a team mate, or where a wall would send it back: the way there is looked over first */
@@ -671,7 +710,7 @@
   }
   // down, between rounds or on the menus: what was known is forgotten and every key let go
   function rest() {
-    path = trip = finder = target = lead = gaze = alert = sweep = view = post = peeking = blast = back = null; leaning = 0; hurt = false; restAt = hurtAt = 0; contacts.clear(); heard.length = 0; ears.clear();
+    path = trip = finder = target = lead = gaze = alert = sweep = view = post = peeking = blast = back = guard = null; leaning = 0; hurt = false; restAt = hurtAt = 0; contacts.clear(); heard.length = 0; ears.clear();
     if (nade && nade.t) key('keyup', nade.code); nade = null; if (restock) restock = letGo(restock);
   }
   // orders that have had their time
@@ -714,6 +753,7 @@
     else { const n = heard.find(h => !h.done); if (n && (!lead || (lead.what === 'shots' || lead.what === 'footsteps') && n.t > lead.t + 2 || lead.what === 'seen' && n.t > lead.t + 5)) { n.done = true; const s = room(n.x, n.z); if (s) lead = { ...s, t: n.t, what: n.what }; } }
     // a mate saw somebody: worth more than a noise, less than what it saw itself
     if (teamed() && (!o || o.who === 'nearest') && (!lead || lead.what === 'shots' || lead.what === 'footsteps')) { const c = wanted(t); if (c) respond(c, t); }
+    if (lead && PLAYS.danger && !lead.minded && lead.what !== 'ammo' && !(job && job.a === 'push')) mind(t);
     if (lead) {
       // a gun for afar: with the place in clear view from a good way off, it stops there and watches it
       if (S.watch && lead.what !== 'ammo') {
@@ -725,8 +765,11 @@
       return;
     }
     if (t > placeAt) { placeAt = t + 1; places(); }
-    if (!wander) { wander = somewhere(); if (wander && teamed()) tell({ k: 'go', x: r1(wander.x), z: r1(wander.z) }); }
-    if (wander && walk(input, wander.x, wander.z, true, wander.y) !== 'going') { wander = null; sweep = { t, yaw: P.yaw }; }
+    if (!wander && t > wanderAt) { wander = beside() || somewhere(); if (wander) wander.t = t; if (wander && teamed()) tell({ k: 'go', x: r1(wander.x), z: r1(wander.z) }); }
+    if (wander && walk(input, wander.x, wander.z, true, wander.y) !== 'going') {
+      // over at once, and again: there is no way from here, as on a ledge every way off is a longer drop. Then it takes one
+      if (t - wander.t < .6) { wanderAt = t + .4; if (++nowhere > 3) { nowhere = 0; drop = 12; dropTill = t + 10; steps.clear(); say('no way from here but a long drop: taking it'); } } else nowhere = 0; wander = null; sweep = { t, yaw: P.yaw };
+    }
   }
   // at an ammo pile the reload key is held till its ring is full (web/guns.js: 1.2 s)
   const code = (id, def) => (window.__SALTLINE_KB ? window.__SALTLINE_KB.code(id) : def);
@@ -789,17 +832,27 @@
      reloads before the next fight. Against the same agents without it, on starts not used to choose it: 48 rounds won and 14
      lost three a side (1.15 kills to 1), 20 and 7 five a side (1.06 to 1). Only in Team deathmatch, where a death is a point for the others: in
      Deathmatch only one's own kills count, and the waiting cost more of them than it saved. Turn one off here to have them easier.
+     29 Dec 2026: jobs (roles) and a commander (lead), on the real collision of four maps, against the agents of that morning, on
+     starts not used to choose anything: five a side 105 rounds won and 81 lost (Area 51 30 to 16, Maram 31 to 16, Colosseum 28
+     to 20, but Alpine 16 to 29), four a side, where nobody commands, 103 to 79. With three the jobs won nothing. The commander
+     without the jobs: even. Jobs that also set the way to play (all hunting) were no better, and an agent nobody told how to
+     play is to choose for itself (his, 24 Dec). Against agents that all just hunt, on Maram, it was even (45 to 49).
+     What counted: a commander that sits on
+     a roof with no view of the fight loses, so it asks what a roof overlooks (LOOK), and comes down when it showed nobody.
+     look: mates turn towards a call if they could see the place. danger (off): not alone to where two mates just went down;
+     going round, waiting there and holding in front of it won nothing either. Nor did ducking away to reload, or keeping
+     the gun on the called place on the way there.
      Tried on the same bench (scripts/team-bench.mjs) and left out, as they won nothing: falling back in the middle of a fight,
      a captain that calls plans by itself, going about in twos, the first to come waiting for the second, all on one target,
      and the last stretch at a walk with the gun up. Running for cover with the back turned lost */
-  const PLAYS = { heal: true, load: true };
+  const PLAYS = { heal: true, load: true, danger: false, roles: true, lead: true, look: true };
   const HEAL = { under: 75, whole: 95, far: 14 };      // health: under this it heals, till it is this whole; metres to a place out of sight
   const PLAN = { attack: 25, hold: 45, group: 30 }; // seconds a plan is followed (an attack: from its start)
   const calls = new Map(), claims = new Map(), spoken = new Map(), muted = new Set(), words = [], waiting = new Set();     // calls: opponents mates told of { name, x, z, t, by, from, help, done }; claims: what a mate is up to { k, x, z, t }; words: { from, s, at, read }
   /* Standing orders (his, 25 Dec 2026: less for the agent to do): the AI says once what to do when, and the page does it at once,
      each time, instead of waking the AI to be told. Only its own AI can give them: nothing a team mate sends gets here */
   const WHEN = { hurt: 'badly hurt', seen: 'you see somebody', help: 'a mate calls for help', back: 'back in play after you went down', behind: 'three kills behind or more', ahead: 'three kills ahead or more', late: 'the last minute of the round', quiet: 'nobody met for half a minute', start: 'a round begins' };
-  const MAY = ['attack', 'goto', 'look', 'play', 'camp', 'peek', 'cover', 'grenade', 'reload', 'gun', 'hold', 'plan', 'call', 'follow', 'stop'], RULES = 8, AGAIN = 10;      // orders that may stand; how many; and seconds before the same one is carried out again
+  const MAY = ['attack', 'goto', 'look', 'play', 'camp', 'peek', 'cover', 'grenade', 'reload', 'gun', 'hold', 'plan', 'call', 'tell', 'follow', 'stop'], RULES = 8, AGAIN = 10;      // orders that may stand; how many; and seconds before the same one is carried out again
   const level = {}; let queue = [], levelAt = 0;
   function due(on) { if (order && order.do === 'stop') return; for (const r of rules) if (r.on === on && !(clock - r.t < AGAIN)) { r.t = clock; queue.push(r); } }
   function standing() {
@@ -817,7 +870,9 @@
   const bot = R => String(R.name || '').endsWith(TAG);                    // people hear nothing of this, so nothing is left to them
   const line = () => window.__net && window.__net.room && window.__net.room();
   const roomNow = () => { const r = line(); return r && r.serverNow ? r.serverNow() : Date.now(); };
-  const tell = d => { const r = teamed() && line(); return !!(r && r.team && r.team(d)); };
+  // (where it goes and holds: once a second at most. One that could not get off a ledge chose a new place every frame and said so
+  // each time, 8,000 times in nine minutes on Area 51: the room closes a line that talks that much)
+  const saidAt = {}; const tell = d => { const r = teamed() && line(); if (!(r && r.team)) return false; if (d.k === 'go' || d.k === 'spot') { const t = performance.now(); if (t - (saidAt[d.k] ?? -1e9) < 1000) return false; saidAt[d.k] = t; } return !!r.team(d); };
   const about = v => r1(v + (Math.random() + Math.random() - 1) * TALK.off);
   const plain = s => [...String(s ?? '').replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 200).join('');
   // wakes whoever waits (the order wait)
@@ -831,7 +886,8 @@
     const d = m.d, mine = m.from === M()?.peer; if (!teamed()) return;
     const R = mine ? null : allies().find(R => R.peer === m.from); if (!mine && (!R || muted.has(R.peer))) return;
     if (d.k === 'plan') { planned(d, m.from, mine ? 'you' : R.name); return; }
-    if (mine) return;
+    if (mine) return; if (d.k === 'me') { if (!crew.has(m.from)) { toldAt = Math.min(toldAt, roomNow() / 1000 - 11.5); if (!chief) fullAt = 0; } crew.set(m.from, { ...d, at: roomNow() }); return; } if (d.k === 'do') { ordered(d, m.from, R.name); return; }
+    if (d.k === 're') { if (d.to === M().peer) say(`${R.name}: ${d.ok ? 'on it' : 'cannot, busy'} (${ORDERS[d.a] || d.a})`); return; }
     if (d.k === 'text') { const s = plain(d.s); if (!s) return; words.push({ from: R.name, s, at: Date.now(), read: false }); if (words.length > 8) words.shift(); ring(`a message from ${R.name}`, true); return; }
     if (Number.isFinite(d.x) && Number.isFinite(d.z)) { const t = G().time.t; inbox.push({ d, from: m.from, by: R.name, t, due: t + rnd(...TALK.heed) }); if (inbox.length > 40) inbox.shift(); }
   }
@@ -842,10 +898,10 @@
       else if (d.k === 'frag') { if (Math.hypot(d.x - P.pos.x, d.z - P.pos.z) < 11 && (!blast || t > blast.until - 1)) blast = { x: d.x, z: d.z, until: at + 3.6 }; }
       else if (t - at < TALK.fresh) {
         const help = d.k === 'help', R = d.who && [...M().players()].find(R => R.peer === d.who && R.tm !== M().team), k = help ? 'help ' + from : R ? d.who : 'by ' + from;
-        calls.set(k, { name: help ? by : R ? R.name : 'somebody', x: d.x, z: d.z, t: at, by, from, help, lost: d.k === 'lost', done: false });
+        if (boss()) scenes.push({ x: d.x, z: d.z, t: at }); calls.set(k, { name: help ? by : R ? R.name : 'somebody', x: d.x, z: d.z, t: at, by, from, help, lost: d.k === 'lost', done: false });
         if (lead && lead.call === k && !help) { const s = room(d.x, d.z); calls.get(k).done = true; if (s) lead = lead.then ? { ...lead, then: s, t: at } : { ...lead, ...s, t: at }; }      // it is on its way there: the place is newer
         if (help) { say(`${by} calls for help at ${d.x} ${d.z}`); ring(`${by} calls for help`); due('help'); }
-        else if (!target && !gaze && post && post.since && Math.hypot(d.x - P.pos.x, d.z - P.pos.z) < TALK.come) alert = { yaw: bearing(d.x, d.z), from: t, until: t + 1.6 };      // from its spot it looks that way
+        else if (!target && !gaze && Math.hypot(d.x - P.pos.x, d.z - P.pos.z) < TALK.come && (post && post.since || PLAYS.look && !restock && G().physics.lineOfSight(P.eye, V(d.x, floorAt(d.x, d.z, P.pos.y + 2) + 1.3, d.z)))) alert = { yaw: bearing(d.x, d.z), from: t, until: t + 1.6 };      // from its spot it looks that way
       }
     }
   }
@@ -855,14 +911,14 @@
     for (const [k, c] of contacts) {
       if (!c.vis || t < callAt || t - c.since < c.react + c.speak || t - (spoken.get(k) ?? -99) < TALK.again) continue;
       const known = calls.get(k); if (known && t - known.t < 2.5 && Math.hypot(known.x - c.x, known.z - c.z) < 8) continue;      // a mate has just said it
-      spoken.set(k, t); callAt = t + TALK.gap; tell({ k: 'see', x: about(c.x), z: about(c.z), who: k });
+      spoken.set(k, t); callAt = t + TALK.gap; if (boss()) scenes.push({ x: c.x, z: c.z, t }); tell({ k: 'see', x: about(c.x), z: about(c.z), who: k });
     }
     if (P.health < TALK.help && (target || t - hitAt < 2) && t > helpAt) { helpAt = t + TALK.helps; tell({ k: 'help', x: r1(P.pos.x), z: r1(P.pos.z) }); }
   }
   // it went down: where the one was that it saw last
   function fell() {
     let last = null, who = ''; const t = G().time.t; for (const [k, c] of contacts) if (t - c.t < 4 && (!last || c.t > last.t)) { last = c; who = k; }
-    if (last) tell({ k: 'lost', x: about(last.x), z: about(last.z), who }); if (plan && plan.p === 'attack' && roomNow() > plan.at) plan = null; ring('you went down'); fallen = true;
+    if (last) tell({ k: 'lost', x: about(last.x), z: about(last.z), who }); if (plan && plan.p === 'attack' && roomNow() > plan.at) plan = null; ring('you went down'); fallen = true; endJob(); const P = G().player.pos; downs.push({ x: P.x, z: P.z, t, peer: M().peer }); if (boss() && post && post.since && post.high) { const q = post, by = p => Math.hypot(p.x - q.x, p.z - q.z) < 9 && Math.abs(p.y - q.y) < 2; roofs.push({ x: q.x, y: q.y, z: q.z }); if (roofs.filter(by).length > 1) for (const p of [...posts, ...(looks || [])]) if (by(p)) held4.set(p.key, t + 60); }
   }
   /* The call this agent is to answer, if any. Every page reckons the same from the same positions, so nothing need be
      agreed: the two agents nearest to the place go, but for the one who called and those in a fight of their own */
@@ -873,7 +929,7 @@
       if (t - c.t > TALK.fresh) { calls.delete(k); continue; } if (c.done || help && !c.help) continue;
       const d = Math.hypot(c.x - P.x, c.z - P.z); if (d > TALK.come) continue;
       const first = allies().filter(R => { if (!R.alive || !bot(R) || R.peer === c.from || fighting(R.peer, t)) return false; const e = Math.hypot(c.x - R.pos.x, c.z - R.pos.z); return e < d - .5 || Math.abs(e - d) <= .5 && R.peer < me; });
-      if (first.length >= TALK.two) continue; const score = (c.help ? 40 : 0) - d - (t - c.t) * 2; if (score > top) { top = score; best = { ...c, k, mate: first[0] }; }
+      if (first.length >= TALK.two + (role === 'cover' ? 1 : 0)) continue; const score = (c.help ? 40 : 0) - d - (t - c.t) * 2; if (score > top) { top = score; best = { ...c, k, mate: first[0] }; }
     }
     return best;
   }
@@ -881,20 +937,21 @@
     const call = calls.get(c.k), P = G().player.pos; if (call) call.done = true;
     const at = c.help && [...calls.values()].find(x => !x.help && x.from === c.from && t - x.t < TALK.fresh) || c, s = room(at.x, at.z); if (!s) return;      // help: at the one they fight, if they said where
     let via = null;                                // the second to come goes round, on the side away from the first
-    if (c.mate && !style().watch) { const a = Math.atan2(P.z - s.z, P.x - s.x), b = Math.atan2(c.mate.pos.z - s.z, c.mate.pos.x - s.x), r = Math.min(14, Math.hypot(P.x - s.x, P.z - s.z) * .6), A = a + (wrap(a - b) < 0 ? -1.2 : 1.2); if (r > 6) via = room(s.x + Math.cos(A) * r, s.z + Math.sin(A) * r); }
+    if ((c.mate || role === 'flank') && !style().watch) { const a = Math.atan2(P.z - s.z, P.x - s.x), b = c.mate ? Math.atan2(c.mate.pos.z - s.z, c.mate.pos.x - s.x) : a + (Math.random() < .5 ? .1 : -.1); via = aside(s, wrap(a - b) < 0 ? -1 : 1, 14); }
     lead = { ...(via || s), t: c.t, what: 'called', by: c.by, help: !!c.help, call: c.k, then: via ? s : null }; tell({ k: 'go', x: r1(s.x), z: r1(s.z) });
   }
 
   /* A plan. The caller's page sends the place, the side the team comes from and how long the way there takes; the room stamps
      the start; and each page works out its own part from where everybody stands. An order from its own AI comes first */
   // In an open match the mates are strangers: there a plan of theirs moves nobody who has not said follow on
-  const willing = () => plan.from === M().peer || follow === 'on' || follow !== 'off' && place() === 'private';
-  const follows = () => !!plan && teamed() && willing() && (!order || order.do === 'attack' && order.who === 'nearest');
+  const obeys = () => follow === 'on' || follow !== 'off' && place() === 'private', willing = () => plan.from === M().peer || obeys();
+  const idle = () => !order || order.do === 'attack' && order.who === 'nearest';      // no order of its own that a mate's would break
+  const follows = () => !!plan && teamed() && willing() && idle();
   const planText = (p = plan) => (p.p === 'group' ? `group on ${p.by === 'you' ? 'you' : p.by}` : `${p.p} ${p.x} ${p.z}`);
   function planned(d, from, by) {
     if (d.p === 'free') { if (plan) { endPlan(); say(`${by} called the plan off`); ring('the plan is off'); } return; }
     if (!Object.hasOwn(PLAN, d.p)) return; endPlan();
-    plan = { p: d.p, x: d.x, z: d.z, a: d.a || 0, at: d.at, end: d.at + PLAN[d.p] * 1000, by, from, map: maps().id };
+    endJob(); offer = null; plan = { p: d.p, x: d.x, z: d.z, a: d.a || 0, at: d.at, end: d.at + PLAN[d.p] * 1000, by, from, map: maps().id };
     say(`plan by ${by}: ${planText()}${d.p === 'attack' ? `, all together in ${Math.max(0, Math.round((d.at - roomNow()) / 1000))} s` : ''}${follows() ? '' : ' (you do not follow it: ' + (willing() ? 'you have an order of your own)' : follow === 'off' ? 'follow is off)' : 'an open match: say follow on to take part)')}`); if (by !== 'you') ring(`a plan by ${by}`, willing() && !follows());
     if (follows()) { path = trip = finder = lead = wander = post = null; leaning = 0; }
   }
@@ -932,8 +989,172 @@
     const l = [G().player, ...allies().filter(R => R.alive && bot(R))].map(q => ({ x: q.pos.x - at.x, z: q.pos.z - at.z })), ax = l.reduce((s, q) => s + q.x / (Math.hypot(q.x, q.z) || 1), 0), az = l.reduce((s, q) => s + q.z / (Math.hypot(q.x, q.z) || 1), 0), w = p === 'attack' ? Math.round(clamp(Math.max(...l.map(q => Math.hypot(q.x, q.z))) / 4 + 2, 4, 20)) : 0;
     return tell({ k: 'plan', p, x: r1(at.x), z: r1(at.z), a: Math.atan2(az, ax), w }) ? w : -1;
   }
+  /* ---------------------------------------------------------------- orders to team mates (his, 29 Dec 2026: what one says has
+     to change what the others do). The sender's page turns words into one of a few orders (phrase); the room checks each and
+     passes it on (kind do); the mate's page starts it within a moment, or not at all, and answers (re). Free words are still
+     never carried out by who reads them. A mate's order lives in job, apart from order, which is this agent's own: it is not
+     kept over a reload, and healing and help go on beside it. An order of its own comes first; a mate's then waits a little */
+  const ORDERS = { push: 'push', hold: 'hold', cover: 'cover', flank: 'flank', fall: 'fall back', group: 'regroup', free: 'carry on' };
+  const LAST = { push: 25, hold: 25, cover: 25, flank: 30, fall: 8, group: 20 }, START = 10;      // seconds each goes on, and how long one waits to be started
+  let job = null, offer = null;
+  const jobText = j => (j.a === 'cover' ? `cover ${j.whose}` : j.a === 'group' ? `regroup${j.x === undefined ? ` on ${j.by}` : ` at ${j.x} ${j.z}`}` : j.a === 'flank' ? `flank ${j.s ? (j.s > 0 ? 'left ' : 'right ') : ''}to ${j.x} ${j.z}` : ORDERS[j.a] + (j.x === undefined ? '' : ` ${j.x} ${j.z}`));
+  function endJob(why) { if (!job) return; job = null; path = trip = finder = lead = wander = post = null; leaning = 0; if (why) say(why); }
+  function ordered(d, from, by) {
+    const me = M().peer, o = d.l.find(l => l.to === me) || d.l.find(l => !l.to); if (!o || d.c && (plan || from !== chief)) return; const answer = ok => { if (!d.c) tell({ k: 're', to: from, a: o.a, ok }); };
+    if (!obeys()) { say(`${by} asks you to ${ORDERS[o.a]}: you do not follow (${follow === 'off' ? 'follow is off' : 'an open match: say follow on to take part'})`); answer(0); return; }
+    if (o.a === 'free') { offer = null; if (job) endJob(`${by}: carry on`); return; }
+    const R = o.a === 'cover' && (o.who === me ? null : allies().find(R => R.peer === o.who)); if (o.a === 'cover' && !R) return;
+    const j = { a: o.a, by, from, c: d.c, till: roomNow() + START * 1000, ...(o.at ? { x: o.at[0], z: o.at[1] } : {}), ...(R ? { who: o.who, whose: R.name } : {}), ...(o.s ? { s: o.s } : {}) };
+    if (idle()) take(j); else { offer = j; answer(0); if (!d.c) { say(`${by} asks you to ${jobText(j)}: you have an order of your own`); ring(`${by} asks you to ${jobText(j)}`, true); } }
+  }
+  function take(j) {
+    offer = null; const end = roomNow() + LAST[j.a] * 1000;
+    if (job && job.a === j.a && job.from === j.from && job.who === j.who && (j.x === undefined || Math.hypot(j.x - job.x, j.z - job.z) < 6)) { job.end = end; return; }      // the same again: it goes on
+    endJob(); path = trip = finder = lead = wander = post = null; leaning = 0; job = { ...j, end, map: maps().id }; if (!j.c) tell({ k: 're', to: j.from, a: j.a, ok: 1 }); if (!j.c) say(`${j.by}: ${jobText(j)}`); ring(`${j.by} tells you to ${jobText(j)}`);
+  }
+  function offered() { if (roomNow() > offer.till) offer = null; else if (idle()) take(offer); }
+  // the way round to a place, by the side: 1 left, -1 right as one goes there. Null when it is too near for that
+  function aside(s, side, far) { const P = G().player.pos, a = Math.atan2(P.z - s.z, P.x - s.x), r = Math.min(far, Math.hypot(P.x - s.x, P.z - s.z) * .6); return r > 6 ? room(s.x + Math.cos(a + 1.2 * side) * r, s.z + Math.sin(a + 1.2 * side) * r) : null; }
+  // beside a mate: up to him when he is far or out of sight, else watching his way and his back in turns
+  function near1(input, R, t, far) {
+    const P = G().player, d = Math.hypot(R.pos.x - P.pos.x, R.pos.z - P.pos.z), see = d < 3 || t < (job.seen || 0) || (job.look || 0) > t || G().physics.lineOfSight(P.eye, V(R.pos.x, R.pos.y + 1.4, R.pos.z));
+    if (see && !((job.look || 0) > t)) { job.look = t + .4; job.seen = t + 1.5; }
+    if (d > (job.near ? far + 4 : far) || !see) { job.near = false; walk(input, R.pos.x, R.pos.z, true, R.pos.y); return; }
+    job.near = true; path = null; if (t > (job.turn || 0)) { job.turn = t + rnd(1.5, 3); job.back = !job.back; } heading = R.yaw + (job.back ? 2.4 : 0); glanceAt = t + 2; if (d < 2.5) { const x = P.pos.x - R.pos.x, z = P.pos.z - R.pos.z; if (clear(x, z, 1)) go = { x, z }; }
+  }
+  // one frame of it; false when it is over
+  function doing(input, t, foe, S) {
+    const j = job, P = G().player.pos; if (roomNow() > j.end || j.map !== maps().id || !idle()) { endJob(j.c ? '' : `done: ${jobText(j)}`); return false; }
+    if (j.a === 'hold') { steady(input, t, foe, S, null, j); return true; }
+    if (j.a === 'fall') {                       // with somebody in sight it backs away with the gun on them, never with its back turned
+      if (foe) { hunt(input, t, foe, null, { ...S, near: 30, far: 1e9 }); return true; } supplies(t, true);
+      if (!j.to) { const from = [...contacts.values()].filter(c => t - c.t < 6).concat([...calls.values()].filter(c => !c.help).map(c => ({ x: c.x, y: P.y, z: c.z }))); j.to = j.x !== undefined ? { x: j.x, z: j.z } : from.length && shelter(from, 24) || { x: P.x, y: P.y, z: P.z }; }
+      if (!j.there) { if (walk(input, j.to.x, j.to.z, true, j.to.y) !== 'going') { j.there = true; path = trip = finder = null; sweep = { t, yaw: G().player.yaw }; } } else input.crouch = true; return true;
+    }
+    if (foe) { hunt(input, t, foe, null, S); return true; }
+    if (j.a === 'cover' || j.a === 'group' && j.x === undefined) {
+      const R = allies().find(R => R.peer === (j.who || j.from)); if (!R || !R.alive) { endJob(j.c ? '' : `${j.whose || j.by} is down`); return false; }
+      supplies(t, true); const c = j.a === 'cover' && [...calls.values()].find(c => c.from === j.who && !c.done && t - c.t < TALK.fresh); if (c && !lead) respond({ ...c, k: [...calls].find(([, x]) => x === c)[0] }, t); if (lead) { hunt(input, t, null, null, S); return true; } near1(input, R, t, j.a === 'cover' ? 9 : 5); return true;
+    }
+    // push, flank and regroup at a place: hunt goes there as to any place somebody was seen, and after what it sees on the way
+    if (Math.hypot(j.x - P.x, j.z - P.z) < 3 || j.sent > 3) { sweep ||= { t, yaw: G().player.yaw }; endJob(j.c ? '' : `at ${j.x} ${j.z}`); return false; }
+    if (!lead) { const s = room(j.x, j.z) || { x: j.x, z: j.z }, via = j.a === 'flank' && !j.sent && aside(s, j.s || (M().peer < j.from ? 1 : -1), 18); j.sent = (j.sent || 0) + 1; lead = { ...(via || s), t, what: 'called', by: j.by, minded: true, then: via ? s : null }; tell({ k: 'go', x: r1(s.x), z: r1(s.z) }); }
+    hunt(input, t, null, null, S); return true;
+  }
+
+  /* Where mates went down (his, 29 Dec 2026: they die in the same place one after the other). Each page counts it for itself
+     from what it sees of its own side, so nothing is sent and nothing is known of the opponents. Two in one place within a
+     short time make it a hot one. The commander sends nobody straight in there. With PLAYS.danger on, nobody goes in alone
+     either, but holds in front of it for some seconds */
+  const DANGER = { downs: 2, near: 10, within: 15, keep: 20, alone: 14, wait: 10 };      // how many, within how many metres and seconds; how long it stays hot; a mate this near is company; seconds
+  let downs = [], hots = [], hotAt = 0, guard = null; const aliveWas = new Map(), roofs = [];      // roofs: where this one went down as the commander
+  function fallenMates(t) {
+    for (const R of allies()) { if (aliveWas.get(R.peer) && !R.alive) downs.push({ x: R.pos.x, z: R.pos.z, t, peer: R.peer }); aliveWas.set(R.peer, R.alive); }
+    if (t < hotAt) return; hotAt = t + .3; downs = downs.filter(d => t - d.t < 45); hots = [];
+    for (const d of downs.slice().reverse()) { if (t - d.t > DANGER.keep || hots.some(h => Math.hypot(h.x - d.x, h.z - d.z) < DANGER.near)) continue; const l = downs.filter(e => d.t - e.t < DANGER.within && e.t <= d.t && Math.hypot(e.x - d.x, e.z - d.z) < DANGER.near); if (l.length >= DANGER.downs) hots.push({ x: l.reduce((s, e) => s + e.x, 0) / l.length, z: l.reduce((s, e) => s + e.z, 0) / l.length, t: d.t }); }
+  }
+  const hot = (x, z) => hots.find(h => Math.hypot(h.x - x, h.z - z) < DANGER.near + 2);
+  function mind(t) {
+    const l = lead; l.minded = true; if (!hot(l.x, l.z)) return; const P = G().player.pos, d = Math.hypot(l.x - P.x, l.z - P.z); if (d < 9 || allies().some(R => R.alive && Math.hypot(R.pos.x - P.x, R.pos.z - P.z) < DANGER.alone)) return;
+    const k = Math.min(d, 20) / d; guard = { x: l.x + (P.x - l.x) * k, z: l.z + (P.z - l.z) * k, until: t + DANGER.wait, ...room(l.x + (P.x - l.x) * k, l.z + (P.z - l.z) * k) }; lead = null; path = trip = finder = null; say('two of your side went down there: not in alone');
+  }
+
+  /* What each agent is about: its gun, whether it was told how to play, whether it takes orders and has one of its own. Said
+     when it changes, and now and then. From that every page works out the same split of the jobs, and who commands */
+  const crew = new Map(), PACES = { hardcore: 1, mid: 2, steady: 3 }; let told1 = '', toldAt = 0, hello = 0, chief = '', mine1 = false, fullAt = 0, thinAt = 0, role = '', splitAt = '', crewAt = 0;
+  const self = () => ({ g: G().weapon.current, p: PACES[pace] || 0, f: obeys() ? 1 : 0, b: idle() ? 0 : 1, l: mine1 ? 1 : 0 });
+  const boss = () => mine1 && chief === M().peer && teamed(), agents = () => allies().filter(bot);
+  function together1() {
+    const t = G().time.t; fallenMates(t); if (t < crewAt) return; crewAt = t + .2; const now = roomNow() / 1000; elect(now); split(now); const s = self(), k = JSON.stringify(s); if (now - toldAt > (k !== told1 ? 1 : agents().some(R => !crew.has(R.peer)) && hello < 6 ? 2.5 : 12) && agents().length && tell({ k: 'me', ...s })) { told1 = k; toldAt = now; hello++; }
+  }
+  /* The jobs of a side: who goes in, who comes from the side, who stays with them, who keeps back. By the gun first, then by
+     how it was told to play; who went down twice lately changes over. Worked out anew every so often, by the room's clock,
+     so that all pages do it at the same moment. The job says where it goes, not how it plays: that it still chooses for itself, or its owner did. From
+     four agents on: with three a side it won nothing */
+  const ROLE = { from: 4, every: 15, text: { push: 'push', flank: 'come from the side', cover: 'cover those who push', back: 'watch from afar' }, side: 14 };
+  const SPLIT = [[], [], ['push', 'cover'], ['push', 'flank', 'cover'], ['push', 'push', 'flank', 'back'], ['push', 'push', 'flank', 'cover', 'back']], LIKES = { sniper: { back: 6, cover: 2 }, shotgun: { push: 4, flank: 3 }, rifle: { flank: 1, cover: 1, push: 1 } }, KEEN = [{}, { push: 3, flank: 2 }, {}, { back: 4, cover: 1 }];
+  function split(now) {
+    const l = [{ peer: M().peer, ...self() }, ...agents().map(R => ({ peer: R.peer, ...(crew.get(R.peer) || {}) }))].filter(q => q.peer !== chief).sort((a, b) => (a.peer < b.peer ? -1 : 1)), n = l.length, key = `${Math.floor(now / ROLE.every)} ${n} ${chief}`;
+    if (key === splitAt) return; splitAt = key; const was = role; role = ''; if (PLAYS.roles && agents().length + 1 >= ROLE.from && n > 1 && !boss()) {
+      const jobs = [...(SPLIT[n] || [...SPLIT[5], ...Array(n - 5).fill('push')])].map(j => (j === 'back' && !l.some(q => q.g === 'sniper') ? 'cover' : j)), t = G().time.t, fell2 = q => downs.filter(d => d.peer === q.peer && t - d.t < 40).length > 1;
+      const fit = (q, j) => ((LIKES[q.g] || {})[j] || 0) + (KEEN[q.p || 0][j] || 0) + (fell2(q) ? { push: -4, flank: -1, cover: 2, back: 2 }[j] : 0);
+      // the best match of an agent and a job first, then the best of those left
+      while (jobs.length && l.length) { let top = -99, a = 0, b = 0; for (let i = 0; i < l.length; i++) for (let k = 0; k < jobs.length; k++) { const f = fit(l[i], jobs[k]); if (f > top) { top = f; a = i; b = k; } } const [q] = l.splice(a, 1), [j] = jobs.splice(b, 1); if (q.peer === M().peer) role = j; }
+    }
+    if (role !== was) { if (role) say(`your job in the team: ${ROLE.text[role]}`); }
+  }
+  // who covers goes about near one who pushes, a little to the side, not behind him
+  function beside() {
+    if (role !== 'cover') return null; const P = G().player.pos, l = agents().filter(R => R.alive && R.peer !== chief).sort((a, b) => Math.hypot(a.pos.x - P.x, a.pos.z - P.z) - Math.hypot(b.pos.x - P.x, b.pos.z - P.z)); if (!l.length) return null;
+    const R = l[0], a = R.yaw + (Math.random() < .5 ? 1.6 : -1.6), s = room(R.pos.x - Math.sin(a) * ROLE.side, R.pos.z - Math.cos(a) * ROLE.side); return s && Math.hypot(s.x - P.x, s.z - P.z) > 5 ? s : null;
+  }
+
+  /* The commander (his, 29 Dec 2026): in a side of five agents or more one of them commands. "This guy would mostly probably be
+     on top of a building sniping enemies mainly, but it doesn't mean he can't kill in other ways too." It plays steady with the
+     sniper from high spots that look over where it happens, and gives the others their jobs, by the same orders as anybody. It
+     knows what it sees and what mates call out, no more. All pages agree on who: whoever claims it (l) and is first by id;
+     with nobody claiming, the one that fits best does so first. Down or gone, it says nothing and the side splits by itself */
+  const LEAD = { way: 'steady', quiet: 6, walk: 45, size: 5, grace: 6, high: 5, reach: 4, far: 60, view: 6, every: 9, gap: 4.5, moved: 10, from: 60, quick: 8, rally: 14 };      // agents it takes; seconds one may be missing; what a high spot, one at the right distance and one with a view are worth; seconds between orders; metres
+  let ordersAt = 0, sentAt = -99, sentTo = null, rallyAt = -99;
+  const able = q => q.f && q.p !== 1 && q.p !== 2, down1 = () => { const left = (ROUND - Date.now() % CYCLE) / 1000; return left > 0 && left < 60 && behind(myRow()) > 0; };
+  function elect(now) {
+    const l = agents(), me = M().peer; if (l.length + 1 >= LEAD.size) thinAt = now; else fullAt = 0;
+    if (!PLAYS.lead || now - thinAt > LEAD.grace) { if (chief) { if (mine1) say('you command no more: too few agents'); chief = ''; mine1 = false; } return; }
+    if (mine1 && !able(self())) mine1 = false; const c = l.filter(R => { const q = crew.get(R.peer); return q && q.l && now - q.at / 1000 < 30; }).map(R => R.peer); if (mine1) c.push(me); c.sort();
+    if (c.length) { if (chief !== c[0]) { chief = c[0]; if (mine1 && chief !== me) mine1 = false; const R = l.find(R => R.peer === chief); if (R) say(`${R.name} commands your side`); } fullAt = now; return; }
+    chief = ''; fullAt ||= now; const q = [{ peer: me, ...self() }, ...l.filter(R => crew.has(R.peer)).map(R => ({ peer: R.peer, ...crew.get(R.peer) }))].filter(able).sort((a, b) => (b.g === 'sniper') - (a.g === 'sniper') || (b.p === 3) - (a.p === 3) || (a.peer < b.peer ? -1 : 1)), i = q.findIndex(q => q.peer === me);
+    if (i < 0 || now - fullAt < (l.every(R => crew.has(R.peer)) ? 1.5 : 14) + i * 4) return; mine1 = true; chief = me; toldAt = 0; job = offer = null; say('you command your side: the page gives the others their jobs. To change them: tell <name>|all push, hold, cover, flank, fall back or regroup');
+    if (G().weapon.current !== 'sniper' && !gunTold && !carrying().includes('sniper')) { try { window.__SALTLINE_GUNS.pick('sniper'); say('you get a sniper in your next life'); } catch { /* it commands with the gun it has */ } }
+  }
+  // where it happens: the opponents it knows of, those near each other and near its mates first; else the middle of its mates
+  function known(t) { return [...[...contacts.values()].filter(c => t - c.t < 4), ...[...calls.values()].filter(c => !c.help && t - c.t < TALK.fresh)].map(c => ({ x: c.x, z: c.z })); }
+  function front(t) {
+    const l = known(t), m = agents().filter(R => R.alive).map(R => R.pos); if (l.length) { const w = p => l.filter(q => Math.hypot(p.x - q.x, p.z - q.z) < 12).length * 12 - (m.length ? Math.min(...m.map(q => Math.hypot(p.x - q.x, p.z - q.z))) : 0); return l.reduce((a, b) => (w(b) > w(a) ? b : a)); }
+    return m.length ? { x: m.reduce((s, q) => s + q.x, 0) / m.length, z: m.reduce((s, q) => s + q.z, 0) / m.length, calm: true } : { x: G().player.pos.x, z: G().player.pos.z, calm: true };
+  }
+  function command(t) {
+    if (!boss() || t < ordersAt) return; ordersAt = t + .5; if (plan && follows()) return;
+    const l = agents().filter(R => { const q = crew.get(R.peer); return R.alive && q && q.f && !q.b && !muted.has(R.peer); }); if (!l.length) return; const give = l => { if (l.length && tell({ k: 'do', c: 1, l })) { sentAt = t; return true; } return false; }, far = (R, p) => Math.hypot(R.pos.x - p.x, R.pos.z - p.z);
+    // two went down in a short time: those who are left near there come back together instead of going in one by one
+    const h = hots.find(h => t - h.t < LEAD.quick), near = h ? l.filter(R => far(R, h) < 30) : [];
+    if (h && near.length && near.length < 3 && t - rallyAt > LEAD.rally) {
+      const m = agents().filter(R => R.alive && far(R, h) >= 14), c = m.length ? { x: m.reduce((s, R) => s + R.pos.x, 0) / m.length, z: m.reduce((s, R) => s + R.pos.z, 0) / m.length } : null, s = c && room(c.x, c.z);
+      if (give(near.map(R => ({ to: R.peer, a: 'fall', ...(s && far(R, s) < 40 ? { at: [r1(s.x), r1(s.z)] } : {}) })))) { rallyAt = t; sentTo = null; } return;
+    }
+    const F = front(t); if (F.calm || t - sentAt < LEAD.gap || sentTo && t - sentAt < LEAD.every && Math.hypot(F.x - sentTo.x, F.z - sentTo.z) < LEAD.moved) return;
+    const go4 = l.filter(R => far(R, F) < LEAD.from && !(t - rallyAt < 6 && h && near.includes(R))).sort((a, b) => far(a, F) - far(b, F)).slice(0, 4), at = [about(F.x), about(F.z)]; if (!go4.length) return;
+    // a place where a push has just failed is not pushed the same way again: from both sides, and one holds in front of it
+    const long = R => crew.get(R.peer).g === 'sniper'; go4.sort((a, b) => long(a) - long(b));      // (another sniper goes last: it holds or covers)
+    const jobs = hot(F.x, F.z) ? [{ a: 'flank', s: 1 }, { a: 'flank', s: -1 }, { a: 'hold' }, { a: 'cover' }] : [{ a: 'push' }, { a: 'flank', s: Math.random() < .5 ? 1 : -1 }, { a: 'push' }, { a: 'cover' }];
+    if (give(go4.map((R, i) => { const j = jobs[i]; if (j.a === 'cover') return { to: R.peer, a: 'cover', who: go4[0].peer }; if (j.a === 'hold' || long(R)) { const d = far(R, F) || 1, s = room(F.x + (R.pos.x - F.x) / d * (long(R) ? 30 : 18), F.z + (R.pos.z - F.z) / d * (long(R) ? 30 : 18)); return { to: R.peer, a: 'hold', at: s ? [r1(s.x), r1(s.z)] : at }; } return { to: R.peer, ...j, at }; }))) sentTo = { x: F.x, z: F.z };
+  }
+  // somebody right on top of it while the sniper is not ready: the knife, and the gun again after
+  let knifed = 0;
+  function blades(t, foe, blade) {
+    if (!bagOn()) return; const have = carrying(), i = have.indexOf('knife'), g = have.findIndex(x => x !== 'knife');
+    if (!blade && foe && foe.dist < 2.4 && i >= 0 && t > knifed && (t - (trigger.shot ?? -9) < 1.2 || G().weapon.rigs[G().weapon.current].slot.ammo < 1)) { knifed = t + 2.5; window.__SALTLINE_BAG.key(i); }
+    else if (blade && knifed && t > knifed - 1.5 && (!foe || foe.dist > 4 || t > knifed + 3) && g >= 0) { knifed = t + .8; window.__SALTLINE_BAG.key(g); }
+  }
+  // what a line of words tells mates to do, if all of it does: { to, a, x, z, who, s }. Anything else is talk, so "don't push" stays words
+  function phrase(line) {
+    let s = String(line).toLowerCase().replace(/[.!?]+\s*$/, '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim(), to = '', m; const l = agents(), plain1 = R => R.name.replace(TAG, '').toLowerCase();
+    const who = w => l.find(R => plain1(R) === w) || l.find(R => plain1(R).startsWith(w) && w.length > 1), all = /^(all|everyone|everybody|team|guys)[ :]+/.exec(s); if (all) s = s.slice(all[0].length); else { const R = l.filter(R => s.startsWith(plain1(R)) && /^[ :]/.test(s.slice(plain1(R).length))).sort((a, b) => b.name.length - a.name.length)[0] || who((/^([^ :]+)[ :]/.exec(s) || [])[1] || '\n'); if (R) { to = R.peer; s = s.slice(s.startsWith(plain1(R)) ? plain1(R).length : s.search(/[ :]/)).replace(/^[ :]+/, ''); } }
+    s = s.replace(/^please /, '').replace(/ please$/, ''); const at = p => { p = (p || '').trim(); if (!p || p === 'nearest' || p === 'them' || p === 'him' || p === 'her') { const c = known(G().time.t)[0] && front(G().time.t); return c ? { x: about(c.x), z: about(c.z) } : null; } if (p === 'here' || p === 'me' || p === 'my place') return { x: G().player.pos.x, z: G().player.pos.z }; const [a, b] = p.split(' '), f = find(b === undefined || Number.isFinite(+a) ? a : p, b); return f && !f.off ? (Number.isFinite(+a) ? f : { x: about(f.x), z: about(f.z) }) : null; };
+    const put = (a, p, more) => { const x = p === undefined ? {} : at(p); return x ? { to, a, ...x, ...more } : { to, a, lost: true }; };
+    if ((m = /^(?:cover|protect|guard)(?: (.+))?$/.exec(s))) { const w = (m[1] || 'me').trim(), R = w === 'me' ? null : who(w); return w === 'me' || R ? { to, a: 'cover', who: R ? R.peer : M().peer } : /^\S+$/.test(w) ? { to, a: 'cover', lost: true } : null; }
+    const P = '((?:-?[\\d.]+ -?[\\d.]+)|here|me|nearest|them|him|her|\\S+)', on = '(?: (?:to|at|on|the))?';
+    if ((m = new RegExp(`^(?:push|attack|rush|go in)${on}(?: ${P})?$`).exec(s))) return put('push', m[1] || ''); if ((m = new RegExp(`^(?:hold|defend|stay)${on}(?: ${P})?$`).exec(s))) return put('hold', m[1] || 'here');
+    if ((m = new RegExp(`^flank(?: (left|right))?${on}(?: ${P})?$`).exec(s))) return put('flank', m[2] || '', m[1] ? { s: m[1] === 'left' ? 1 : -1 } : {}); if ((m = new RegExp(`^(?:fall back|fallback|retreat|back off)${on}(?: ${P})?$`).exec(s))) return put('fall', m[1]);
+    if (/^(?:regroup|group up|group|gather|come to me|on me|to me)$/.test(s)) return { to, a: 'group' }; if ((m = new RegExp(`^(?:regroup|group up|gather)${on} ${P}$`).exec(s))) return put('group', m[1]); if (/^(?:carry on|as you were|free)$/.test(s)) return { to, a: 'free' }; return null;
+  }
+  // sends it. Gives back what to tell the AI, '' if it was no order
+  function giveOrder(line) {
+    const o = phrase(line); if (!o) return ''; if (o.lost) return o.a === 'cover' ? 'No team mate by that name.' : 'You know of no opponent now, or not of that one. Give a place: <x> <z>'; if (o.a === 'cover' && o.to === o.who) return 'Nobody covers themselves.'; if (!budget('order', 4, 2)) return 'Too many orders at once: wait a few seconds.';
+    const R = o.to && agents().find(R => R.peer === o.to), n = agents().length; if (!n) return 'There is no other agent on your side, and people do not see it.'; const l = { a: o.a, ...(o.to ? { to: o.to } : {}), ...(o.x === undefined ? {} : { at: [r1(o.x), r1(o.z)] }), ...(o.who ? { who: o.who } : {}), ...(o.s ? { s: o.s } : {}) };
+    return tell({ k: 'do', l: [l] }) ? `Told ${R ? R.name : n === 1 ? 'your team mate' : `all ${n} of your side`}: ${jobText({ ...o, x: l.at && l.at[0], z: l.at && l.at[1], by: 'you', whose: o.who === M().peer ? 'you' : (agents().find(R => R.peer === o.who) || {}).name })}. The answers come under events.` : LOST_LINE;
+  }
   // a new round, another side or a match left: what was said is of no more use
-  function fresh() { const m = M(), rd = m && m.live ? m.round : null; if (rd !== roundWas) { if (rd !== null) { due('start'); if (roundWas !== null) ring('a new round', true); } roundWas = rd; } const k = teamed() ? `${m.round} ${m.team} ${maps().id}` : ''; if (k === was) return; was = k; inbox = []; calls.clear(); claims.clear(); spoken.clear(); plan = null; helpAt = callAt = 0; if (!k) words.length = 0; }
+  function fresh() { const m = M(), rd = m && m.live ? m.round : null; if (rd !== roundWas) { if (rd !== null) { due('start'); if (roundWas !== null) ring('a new round', true); } roundWas = rd; } const k = teamed() ? `${m.round} ${m.team} ${maps().id}` : ''; if (k === was) return; was = k; inbox = []; calls.clear(); claims.clear(); spoken.clear(); plan = job = offer = null; downs = []; hots = []; aliveWas.clear(); splitAt = ''; role = ''; helpAt = callAt = 0; if (!k) words.length = 0; }
 
   /* ---------------------------------------------------------------- the commands */
   const place = () => { const s = window.__net && window.__net.session.kind; return s === 'public' || s === 'private' ? s : s === 'solo' ? 'solo' : ''; };
@@ -1014,6 +1235,7 @@
     reload() { const no = inGame(); if (no) return no; taps.add('reload'); return 'Reloading.'; },
     gun(id) {
       id = String(id || '').toLowerCase(); const w = G() && G().weapon, no = inGame(); if (!w) return 'Not loaded yet.';
+      gunTold = true; keepOrder();
       const have = carrying(), all = [...new Set([...have, ...window.__SALTLINE_GUNS.list.map(g => g.id || g)])];
       if (!all.includes(id)) return `Guns: ${all.join(', ')}. You carry: ${have.join(', ')}.`;
       if (!no && have.includes(id)) { if (bagOn()) window.__SALTLINE_BAG.key(have.indexOf(id)); else w.switchTo(id); return `Switching to the ${id}. How it is played: ${styleOf(id).text}.`; }
@@ -1058,11 +1280,16 @@
       if (xy) { const f = find(a, b); if (f.off) return f.off; } const at = xy || { x: about(own[1].x), z: about(own[1].z) };
       return tell({ k: 'see', x: r1(at.x), z: r1(at.z), ...(own ? { who: own[0] } : {}) }) ? `Told your side: an opponent near ${r1(at.x)} ${r1(at.z)}.` : LOST_LINE;
     },
+    tell(...w) {
+      const line = w.join(' ').trim(), no = alone() || (line ? '' : 'Say: tell <name>|all push|hold|cover|flank left|flank right|fall back|regroup|carry on [<x> <z> | <name> | nearest | here]'); if (no) return no;
+      return giveOrder(line) || (place() === 'private' ? `${api.say(line)} As words only: it is none of the orders (help lists them).` : 'Not one of the orders: push, hold, cover, flank left, flank right, fall back, regroup, carry on.');
+    },
     say(...w) {
       const s = plain(w.join(' ')), no = alone(); if (!s) return 'Say: say <text>'; if (no) return no;
-      if (place() !== 'private') return 'In an open match your team mates are strangers, so there is no free text. Use plan and call; words are for private rooms.';
+      const o = phrase(s), told = o && !o.lost ? giveOrder(s) : '';
+      if (place() !== 'private') return told || 'In an open match your team mates are strangers, so there is no free text. Use plan and call; words are for private rooms.';
       if (!budget('text', 4, 2.5)) return 'Too many messages at once: wait a few seconds.'; const n = allies().filter(bot).length;
-      return tell({ k: 'text', s }) ? (n ? `Said to ${n} team mate${n > 1 ? 's' : ''}.` : 'Said, but there is no other agent on your side: people do not see it.') : LOST_LINE;
+      return tell({ k: 'text', s }) ? (n ? `Said to ${n} team mate${n > 1 ? 's' : ''}.${told ? ' ' + told : ''}` : 'Said, but there is no other agent on your side: people do not see it.') : LOST_LINE;
     },
     follow(v = 'on') { follow = v === false || String(v).toLowerCase() === 'off' ? 'off' : 'on'; keepOrder(); return follow === 'on' ? 'You carry out plans of your side when you have no order of your own.' : 'You do not carry out plans.'; },
     mute(...n) {
@@ -1077,7 +1304,7 @@
     // what is typed: 'goto 10 -4', 'attack nearest'; several orders with ; between them, but say takes the whole of its line.
     // Gives back what the box shows (wait: a promise of it)
     do(lines) {
-      const list = []; for (const l of String(lines).split('\n')) for (let s = l.trim(), i; s; s = i < 0 ? '' : s.slice(i + 1).trim()) { i = /^(say|tell|chat)\b/i.test(s) ? -1 : s.indexOf(';'); const one = (i < 0 ? s : s.slice(0, i)).trim(); if (one) list.push(one); }
+      const list = []; for (const l of String(lines).split('\n')) for (let s = l.trim(), i; s; s = i < 0 ? '' : s.slice(i + 1).trim()) { i = /^(say|chat)\b/i.test(s) ? -1 : s.indexOf(';'); const one = (i < 0 ? s : s.slice(0, i)).trim(); if (one) list.push(one); }
       const got = (list.length ? list.slice(0, 10) : ['help']).map(one); return got.some(r => r && r.then) ? Promise.all(got).then(l => l.join('\n')) : got.join('\n');
     },
   };
@@ -1102,10 +1329,11 @@
       ...(live ? { kills: mine.k | 0, deaths: mine.d | 0, secondsLeft: Math.max(0, Math.round((ROUND - t) / 1000)) } : {}),
       position: { x: r1(P.pos.x), y: r1(P.pos.y), z: r1(P.pos.z) }, facingDegrees: Math.round(face),
       order: order ? order.do + (order.label ? ' ' + order.label : order.who ? ' ' + order.who : '') : 'none: on patrol', ...(holdFire ? { holdFire: 'on' } : {}), ...(rules.length ? { standing: rules.map(r => `when ${r.on} ${r.do}`) } : {}),
-      ...(live ? { pace: paceNow() + (pace ? '' : ` (your own choice: ${mood.why})`), doing: nade ? 'throwing a frag' : back ? 'healing out of sight' : target ? 'fighting' : post ? (post.since ? `holding a spot${post.high ? ' high up' : ''} for ${Math.max(0, Math.round(post.until - g.time.t))} s more` : `going to a spot${post.high ? ' high up' : ''} to hold`) : follows() && !(plan.p === 'group' && plan.by === 'you') ? `with the team: ${planText()}` : lead ? (lead.what === 'called' ? (lead.help ? `going to help ${lead.by}` : `going to where ${lead.by} saw somebody`) : 'going to where somebody was seen or heard') : 'moving', grenades: fragsLeft() } : {}),
+      ...(live ? { pace: paceNow() + (boss() ? ' (you command)' : pace ? '' : ` (your own choice: ${mood.why})`), doing: nade ? 'throwing a frag' : back ? 'healing out of sight' : target ? 'fighting' : post ? (post.since ? `holding a spot${post.high ? ' high up' : ''} for ${Math.max(0, Math.round(post.until - g.time.t))} s more` : `going to a spot${post.high ? ' high up' : ''} to hold`) : job ? `as ${job.by} told you: ${jobText(job)}` : follows() && !(plan.p === 'group' && plan.by === 'you') ? `with the team: ${planText()}` : lead ? (lead.what === 'called' ? (lead.help ? `going to help ${lead.by}` : `going to where ${lead.by} saw somebody`) : 'going to where somebody was seen or heard') : 'moving', grenades: fragsLeft() } : {}),
       opponents: [...contacts.values()].map(c => ({ name: c.name, x: r1(c.x), z: r1(c.z), distance: Math.round(Math.hypot(c.x - P.pos.x, c.z - P.pos.z)), known: c.vis ? 'in sight' : `last seen ${Math.round(g.time.t - c.t)} s ago` })).sort((a, b) => a.distance - b.distance).slice(0, 12),
       heard: heard.map(h => { const dx = h.x - P.pos.x, dz = h.z - P.pos.z; return { sound: h.what, direction: wind(dx, dz), distance: `about ${Math.max(5, Math.round(Math.hypot(dx, dz) / 10) * 10)} m`, ago: `${Math.round(g.time.t - h.t)} s` }; }),
       ...(teamed() ? {
+        ...(role ? { job: ROLE.text[role] } : {}), ...(chief ? { commander: chief === m.peer ? 'you' : (allies().find(R => R.peer === chief) || {}).name } : {}),
         plan: plan ? `${planText()}, by ${plan.by}, ${plan.at > roomNow() ? `starts in ${Math.ceil((plan.at - roomNow()) / 1000)} s` : `${Math.max(0, Math.round((plan.end - roomNow()) / 1000))} s left`}${follows() ? '' : ' (you do not follow it)'}` : 'none',
         called: [...calls.values()].filter(c => g.time.t - c.t < TALK.fresh).map(c => ({ [c.help ? 'needsHelp' : 'opponent']: c.name, x: c.x, z: c.z, by: c.by, ago: `${Math.round(g.time.t - c.t)} s` })),
         messages: words.filter(w => !w.read || Date.now() - w.at < 60000).map(w => ({ from: w.from, text: JSON.stringify(w.s), ago: `${Math.round((Date.now() - w.at) / 1000)} s`, ...(w.read ? {} : { new: 'yes' }) })),
@@ -1118,7 +1346,7 @@
     if (read) for (const w of words) w.read = true;
     return out;
   }
-  const ALIAS = { go: 'goto', kill: 'attack', hunt: 'attack', throw: 'grenade', switch: 'gun', deathmatch: 'join', tell: 'say', chat: 'say' };
+  const ALIAS = { go: 'goto', kill: 'attack', hunt: 'attack', throw: 'grenade', switch: 'gun', deathmatch: 'join', chat: 'say' };
   function one(line) {
     const [c, ...a] = String(line).trim().split(/[\s,]+/), cmd = ALIAS[c.toLowerCase()] || c.toLowerCase();
     if (cmd === 'help' || !cmd) return Object.entries(COMMANDS).map(([k, v]) => `${k}: ${v}`).join('\n');
@@ -1126,7 +1354,7 @@
     if (cmd === 'goto' && a[0] === 'to') a.shift(); if (cmd === 'look' && a[0] === 'at') a.shift();
     if (!['guide', 'status'].includes(cmd)) { ss.set(READ, '1'); showGuide(false); }   // it knows what to do: the guide makes room for the status
     if (cmd === 'status') { const S = api.status(); return a[0] === 'full' ? text(S) : brief(S); }
-    const r = cmd === 'say' ? api.say(String(line).trim().slice(c.length)) : api[cmd](...a); return typeof r === 'string' || r.then ? r : text(r);
+    const r = cmd === 'say' || cmd === 'tell' ? api[cmd](String(line).trim().slice(c.length)) : api[cmd](...a); return typeof r === 'string' || r.then ? r : text(r);
   }
   /* The status in a few lines: only what there is, and nothing that never changes (status full has it all). An AI reads every
      word, every time, so each line has to be worth it. wait gives the same without the team and the noises */
@@ -1137,7 +1365,7 @@
     put('order', S.order + (S.holdFire ? ', holding fire' : '') + (S.doing ? `. Now ${S.doing}` : '') + (S.pace && !short ? `. Pace ${S.pace}` : ''));
     put('opponents', S.opponents.map(o => `${o.name} ${o.distance} m, at ${xz(o)}, ${o.known}`));
     if (S.called) put('called', S.called.map(c => (c.needsHelp ? `${c.needsHelp} needs help at ${xz(c)}` : `${c.opponent} near ${xz(c)}, by ${c.by}`) + `, ${c.ago} ago`));
-    if (S.plan !== 'none') put('plan', S.plan);
+    if (S.plan !== 'none') put('plan', S.plan); if (!short) { put('job', S.job); put('commander', S.commander); }
     for (const m of S.messages || []) if (!short || m.new) out.push(`message from ${m.from}${m.new ? '' : ', read'}: ${m.text}`);
     if (!short) { put('heard', S.heard.map(h => `${h.sound} ${h.direction}, ${h.distance}, ${h.ago} ago`)); put('mates', (S.teammates || []).map(m => (m.alive ? `${m.name} at ${xz(m)}, health ${m.health}${m.doing ? ', ' + m.doing : ''}` : `${m.name} is down`))); put('objectives', (S.objectives || []).map(o => `${o.what} at ${xz(o)}`)); }
     if (S.framesPerSecond < 25) put('slow', `${S.framesPerSecond} frames a second: keep this tab in front`); put('problem', S.problem);

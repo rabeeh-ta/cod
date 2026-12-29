@@ -367,10 +367,17 @@ await sleep(200);
   const n = said(red2).length;
   for (const d of [{ k: 'cheat', x: 1, z: 1 }, { k: 'see', x: 'a', z: 1 }, { k: 'see', x: 1e9, z: 1 }, { k: 'help' }, { k: 'plan', p: 'quit', x: 1, z: 1 }, { k: 'plan', p: 'attack' }, { k: 'text', s: ' \n ' }, { k: 'text', s: { a: 1 } }]) red1.send({ t: 'team', d });
   red1.send({ t: 'team', d: { k: 'spot', x: 9, z: 9 } }); await heard(red2, n + 1); ok(said(red2).length === n + 1 && said(red2).at(-1).d.k === 'spot', 'what is not a proper call goes nowhere');
+  // orders to team mates, the answers, and what an agent is about: made anew field by field as well
+  const n1 = said(red2).length; red1.send({ t: 'team', d: { k: 'do', c: 1, w: 'words', l: [{ a: 'push', to: red2.peer, at: [10.123, -4.56, 9], s: 1, note: 'words' }, { a: 'flank', at: [1, 2], s: -1 }, { a: 'cover', who: red1.peer }, { a: 'fall' }, { a: 'group' }, { a: 'dance' }, { a: 'push' }, { a: 'cover', who: 'me' }, { a: 'hold', at: ['x', 1] }] } }); await heard(red2, n1 + 1);
+  const o1 = said(red2).at(-1).d; ok(said(red2).length === n1 + 1 && JSON.stringify(o1) === JSON.stringify({ k: 'do', l: [{ a: 'push', to: red2.peer, at: [10.1, -4.6] }, { a: 'flank', at: [1, 2], s: -1 }, { a: 'cover', who: red1.peer }, { a: 'fall' }, { a: 'group' }], c: 1 }), 'orders reach a team mate, only those there are and with nothing else in them'); ok(!said(blue).length, 'and not the other side');
+  red2.send({ t: 'team', d: { k: 're', to: red1.peer, a: 'push', ok: 1, s: 'words' } }); red2.send({ t: 'team', d: { k: 'me', g: 'sniper', p: 3, f: 1, b: 0, l: 1, hp: 50 } }); await heard(red1, said(red1).length + 2);
+  ok(JSON.stringify(said(red1).slice(-2).map(m => m.d)) === JSON.stringify([{ k: 're', to: red1.peer, a: 'push', ok: 1 }, { k: 'me', g: 'sniper', p: 3, f: 1, b: 0, l: 1 }]), 'so do an answer and what an agent is about');
+  const n2 = said(red2).length; for (const d of [{ k: 'do' }, { k: 'do', l: [] }, { k: 'do', l: 'push' }, { k: 'do', l: [null, 5, { a: 'push', to: 7, at: [1, 1] }] }, { k: 're', to: red1.peer, a: 'dance' }, { k: 'me', g: 'cannon', p: 1 }, { k: 'me', g: 'rifle', p: 9 }]) red1.send({ t: 'team', d }); await sleep(300); ok(said(red2).length === n2, 'and what is not a proper one goes nowhere');
   blue.send({ t: 'p', d: { tm: 0 } }); for (let i = 0; i < 150 && !red1.msgs.some(m => m.t === 'p' && m.peer === blue.peer && m.d.tm === 0); i++) await sleep(20); red1.send({ t: 'team', d: { k: 'help', x: 1, z: 1 } }); await heard(blue, 1);
   ok(said(blue).length === 1, 'a player who changes sides hears the new one from then on');
-  const m0 = said(red1).length; for (let i = 0; i < 30; i++) red2.send({ t: 'team', d: { k: 'see', x: i, z: 1 } }); await sleep(300); const calls = said(red1).length - m0;
+  await sleep(1500); const m0 = said(red1).length; for (let i = 0; i < 30; i++) red2.send({ t: 'team', d: { k: 'see', x: i, z: 1 } }); await sleep(300); const calls = said(red1).length - m0;
   for (let i = 0; i < 15; i++) red2.send({ t: 'team', d: { k: 'text', s: 'spam ' + i } }); await sleep(300); const texts = said(red1).length - m0 - calls;
+  const m1 = said(red1).length; for (let i = 0; i < 20; i++) red2.send({ t: 'team', d: { k: 'do', l: [{ a: 'group' }] } }); await sleep(300); const orders = said(red1).length - m1; ok(orders >= 4 && orders <= 5, `nor with orders (${orders} of 20)`);
   ok(calls >= 8 && calls <= 10 && texts >= 4 && texts <= 5 && !red2.shut(), `one player cannot flood their side (${calls} of 30 calls, ${texts} of 15 messages)`);
   for (const c of [...P, w]) c.ws.close();
   const open = await quick({ map: 'alpine', mode: 'tdm' }), a1 = client(open, 720), a2 = client(open, 721); await a1.in(); await a2.in();

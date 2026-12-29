@@ -12,7 +12,8 @@ import vm from 'node:vm';
 export const AGENT = readFileSync(new URL('../web/agent.js', import.meta.url), 'utf8');
 const server = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
 const cut = (a, b) => { const i = server.indexOf(a), j = server.indexOf(b, i); if (i < 0 || j < 0) throw new Error('not where it was in src/worker.js: ' + a); return server.slice(i, j); };
-const teamCall = vm.runInNewContext(`${cut('const PEER_RE', '\n')}\n${cut('const TEAM_CALLS', '// a plan starts')}\n${cut('const fin', '\n')}\n${cut('const tenth', '// a budget that refills')}\nteamCall`);
+const teamCall = vm.runInNewContext(`${cut('const PEER_RE', '\n')}\n${cut('const TEAM_CALLS', '// a plan starts')}\n${cut('const fin', '\n')}\n${cut('const whole', '\n')}\n${cut('const tenth', '// a budget that refills')}\nteamCall`);
+const budget = n => { const m = new RegExp(n + '_BUDGET = \\{ size: (\\d+), everyMs: (\\d+)').exec(server); if (!m) throw new Error('no such budget in src/worker.js: ' + n); return [+m[1], +m[2]]; }, BUDGET = { team: budget('TEAM'), plan: budget('PLAN'), text: budget('TEXT'), do: budget('ORDER') };
 let seed = +process.env.SEED || 1; export const reseed = n => { seed = n; }; export const random = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 export class V3 {
@@ -44,11 +45,14 @@ let maramKept = null; const maram = () => (maramKept ||= (() => {
   return place(l, new V3(-70, 0, -60), new V3(70, 40, 60), w.spawns.map(([x, y, z]) => new V3(x, y, z)));
 })());
 
+// any other map: its boxes, bounds and places to come in, as the game itself holds them (scripts/arena-maps.mjs takes them from its page), from the folder MAPS
+const taken = {}; const other = name => (taken[name] ||= (() => { const w = JSON.parse(readFileSync(`${process.env.MAPS}/${name}.json`, 'utf8')), v = a => new V3(...a); return place(w.boxes.map(b => ({ min: v(b.slice(0, 3)), max: v(b.slice(3, 6)), playerOnly: !!(b[6] & 1), bulletOnly: !!(b[6] & 2) })), v(w.bounds[0]), v(w.bounds[1]), w.spawns.map(v)); })());
+
 export const CYCLE = 310000, START = Math.ceil(1.76e12 / CYCLE) * CYCLE + 1000, DT = 1 / 30;
 const NAMES = ['window', 'console', 'performance', 'location', 'sessionStorage', 'Storage', 'document', 'fetch', 'KeyboardEvent', 'addEventListener', 'dispatchEvent', 'setTimeout', 'clearTimeout', 'setInterval', 'Math', 'Date'];
 const program = code => new Function(...NAMES, code);
 export class World {
-  constructor({ mode = 'tdm', kind = 'private', heal = [5.5, 16], map = 'yard', sides = false } = {}) { Object.assign(this, { mode, kind, heal, map, sides, nades: [], ph: map === 'maram' ? maram() : yard(), onKill: null, now: 0, all: [], timers: [], said: [], n: 0, frame: [] }); }
+  constructor({ mode = 'tdm', kind = 'private', heal = [5.5, 16], map = 'yard', sides = false } = {}) { Object.assign(this, { mode, kind, heal, map, sides, nades: [], ph: map === 'maram' ? maram() : map === 'yard' ? yard() : other(map), onKill: null, now: 0, all: [], timers: [], said: [], n: 0, frame: [] }); }
   body(name, tm, x, z, yaw = 0, y = this.map === 'yard' ? 0 : this.ph.groundHeight(x, z, 12)) { const R = { peer: 'peer' + String.fromCharCode(97 + this.all.length) + '000', name, pr: {}, away: false, tm, pos: new V3(x, y, z), yaw, lean: 0, crouchT: 0, crouch: false, alive: true, prot: false, hp: 100, shotAt: -1e9, speed: 0, air: false, k: 0, d: 0 }; this.all.push(R); return R; }
   // an agent: its own page
   agent(name, tm, x, z, { gun = 'rifle', yaw = 0, how = 'hardcore', code = AGENT, y, kept = {} } = {}) {
@@ -58,7 +62,7 @@ export class World {
     const g = { params: {}, time: { t: 0 }, player: P, THREE: { Vector3: V3 }, events: { on: (k, f) => (ears[k] ||= []).push(f) }, camera: { updateMatrixWorld() {} }, enemies: { list: [] }, game: { state: 'playing' }, consts: { world: GROUND },
       weapon: { current: gun, rigs: { [gun]: { def: rig, slot } }, ads: 0 }, level: { enemySpawns: W.ph.spawns.map(p => ({ type: 'ground', pos: p })) },
       physics: W.ph };
-    const round = () => Math.floor((START + W.now) / CYCLE), room = { onTeam: f => { hear.push(f); return () => {}; }, team: d => { W.say(R, d); return true; }, serverNow: () => START + W.now, mine: () => ({ k: R.k, d: R.d, rd: round(), ts: [0, 0], vm: 0, uid: 1 }), peers: () => [], presence: async () => {} };
+    const round = () => Math.floor((START + W.now) / CYCLE), room = { onTeam: f => { hear.push(f); return () => {}; }, team: d => { W.say(R, d); return true; }, serverNow: () => START + W.now, mine: () => ({ k: R.k, d: R.d, rd: round(), ts: W.score(round()), vm: 0, uid: 1 }), peers: () => [], presence: async () => {} };
     const store = { ...kept }, win = {
       console: { log() {}, warn() {}, error: (...a) => console.log('     ', ...a) }, URLSearchParams, Promise, performance: { now: () => W.now, getEntriesByType: () => [] }, location: { search: '?agent=1&name=' + name, pathname: '/r/ABCDEF', assign() {} }, sessionStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } }, Storage: class { getItem() {} setItem() {} },
       document: { body: null, documentElement: { classList: { contains: () => false } }, querySelector: () => null, querySelectorAll: q => (q.startsWith('.mp-frag') ? { length: win.frags } : []) }, frags: 0, fetch: () => Promise.reject(new Error('none')), KeyboardEvent: class { constructor(t, o) { Object.assign(this, { type: t }, o); } }, addEventListener() {}, dispatchEvent: e => { if (e.code !== 'KeyF') return; if (e.type === 'keydown') a.cook = g.time.t; else if (a.cook) { win.frags--; W.toss(a, FRAG.fuse - (g.time.t - a.cook)); a.cook = 0; } }, fragsBack: 0,
@@ -102,10 +106,12 @@ export class World {
   shot(a) {                                        // (nobody who only stands there is ever hurt)
     const { P, R } = a; a.slot.ammo--; for (const o of this.frame) { if (o.R === R || !o.R.alive || this.mode === 'tdm' && o.R.tm === R.tm) continue; const c = new V3(o.R.pos.x, o.R.pos.y + (o.R.crouch ? .65 : 1.05), o.R.pos.z), d = P.eye.distanceTo(c), y = Math.atan2(-(c.x - P.eye.x), -(c.z - P.eye.z)) - P.yaw, p = Math.atan2(c.y - P.eye.y, Math.hypot(c.x - P.eye.x, c.z - P.eye.z)) - P.pitch; if (Math.abs(Math.atan2(Math.sin(y), Math.cos(y))) < .3 / d && Math.abs(p) < (o.R.crouch ? .5 : .8) / d && this.ph.lineOfSight(P.eye, c)) { this.hurt(o, a.hits(d), R.pos); if (!o.R.alive) { R.k++; if (this.onKill) this.onKill(a, o); } break; } }
   }
-  hurt(o, by, from) { o.R.hp -= by; o.hitAt = this.now; o.emit('player:hit', { fromPos: from.clone() }); if (o.R.hp <= 0) { o.R.alive = false; o.R.d++; this.later(() => { o.R.alive = true; o.R.hp = 100; const l = this.sides ? this.ph.bases[o.R.tm] : this.ph.spawns.slice(0, this.map === 'yard' ? 8 : 99), s = l[Math.floor(random() * l.length)]; o.R.pos.copy(s); o.P.vel.set(0, 0, 0); }, 4000); } }
-  // the room: checks it and passes it on to that side, 60 ms later
+  hurt(o, by, from) { o.R.hp -= by; o.hitAt = this.now; o.emit('player:hit', { fromPos: from.clone() }); if (o.R.hp <= 0) { o.R.alive = false; o.R.d++; if (this.onDown) this.onDown(o); this.later(() => { o.R.alive = true; o.R.hp = 100; const l = this.sides ? this.ph.bases[o.R.tm] : this.ph.spawns.slice(0, this.map === 'yard' ? 8 : 99), s = l[Math.floor(random() * l.length)]; o.R.pos.copy(s); o.P.vel.set(0, 0, 0); }, 4000); } }
+  // the score of both sides in this round, as the scoreboard has it
+  score(round) { if (!this.tally || this.tally.round !== round) this.tally = { round, was: new Map(this.all.map(R => [R, R.k])) }; const n = [0, 0]; for (const R of this.all) if (R.tm === 0 || R.tm === 1) n[R.tm] += R.k - (this.tally.was.get(R) || 0); return n; }
+  // the room: checks it and passes it on to that side, 60 ms later. No more than it lets through (the budgets of src/worker.js)
   say(R, d) {
-    const m = teamCall(JSON.parse(JSON.stringify(d)), START + this.now, this.kind === 'public'); this.said.push({ t: this.now / 1000, by: R.name, raw: d, d: m }); if (!m || this.mode !== 'tdm') return;
+    let m = teamCall(JSON.parse(JSON.stringify(d)), START + this.now, this.kind === 'public'); const [size, every] = BUDGET[d.k] || BUDGET.team, b = (R.spent ||= {})[BUDGET[d.k] ? d.k : 'team'] ||= { n: size, t: this.now }; if (m) { b.n = Math.min(size, b.n + (this.now - b.t) / every); b.t = this.now; if (b.n < 1) { this.lostWords = (this.lostWords || 0) + 1; m = null; } else b.n--; } this.said.push({ t: this.now / 1000, by: R.name, raw: d, d: m }); if (!m || this.mode !== 'tdm') return;
     for (const a of this.frame) if (a.R.tm === R.tm) this.later(() => a.hear.forEach(f => f({ from: R.peer, now: START + this.now, d: JSON.parse(JSON.stringify(m)) })), 60);
   }
   later(f, ms, every) { const i = ++this.n; this.timers.push({ i, at: this.now + ms, f, every }); return i; }

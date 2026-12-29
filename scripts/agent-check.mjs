@@ -4,6 +4,7 @@
 //            follow somebody who hides, hears steps only roughly, and does not shoot after stop
 //   pace     the three ways to play, and an agent nobody told how to play picks one and changes it by itself
 //   team     Team deathmatch, two against one in the real page: calls, a message, a plan and wait go to their side and not to the other
+//   lead     five on a side: one commands, the others have their jobs, orders between mates are carried out and answered
 //   orders   with no order it patrols; orders last over a reload; hold on holds; a lost target is given up
 // and a normal page has nothing of agent mode. About a minute. Needs `npm run dev` running, Chrome and Node 22:
 //   node scripts/agent-check.mjs [http://localhost:8787]     (CHROME=/path MAP=alpine; CHROME_ARGS=--no-sandbox where Linux needs it)
@@ -244,9 +245,29 @@ async function crew() {
   await ben.js(`(() => { const b = document.querySelector('#agent-command'); b.value = 'wait 2'; b.form.requestSubmit(); })()`); ok(await ben.until(`/woke: |nothing to decide in/.test(document.querySelector('#agent-answer').textContent)`, 6), 'wait answers in the text box too');
   return l;
 }
+// orders to mates, the jobs and the commander, in the real page: five of one side and one to be found
+async function lead() {
+  const { code } = await (await fetch(base + '/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, mode: 'tdm' }) })).json();
+  const enter = (name, side) => tab(`${base}/r/${code}?agent=1&play=tdm&team=${side}&name=${name}`), red = await Promise.all(['Ana', 'Ben', 'Cleo', 'Dan', 'Finn'].map(n => enter(n, 'red'))), eve = await enter('Eve', 'blue'), l = [...red, eve];
+  if (!ok((await Promise.all(l.map(t => t.until(PLAYING, 60)))).every(Boolean) && await red[0].until('agent.status().teammates.length === 4', 15), 'five agents of one side are in')) return l; await eve.js(`agent.do('hold on; camp here')`);
+  const who = async () => (await Promise.all(red.map(t => t.js('agent.status().commander || ""')))), all = async f => { for (let i = 0; i < 80; i++) { const w = await who(); if (f(w)) return w; await sleep(250); } return who(); };
+  const w = await all(w => w.filter(x => x === 'you').length === 1 && new Set(w.filter(x => x !== 'you')).size === 1 && w.every(Boolean)), c = w.indexOf('you'); if (!ok(c >= 0 && w.filter(x => x === 'you').length === 1 && new Set(w).size === 2, `one of them commands, and all know who (${w.join(', ')})`)) return l;
+  ok(await red[c].js(`/you command/.test(agent.status().pace)`), 'it plays as the commander'); const jobs = await Promise.all(red.map(t => t.js('agent.status().job || ""'))); ok(jobs.filter(Boolean).length === 4 && !jobs[c], `the others have their jobs (${jobs.filter(Boolean).join(', ')})`);
+  const at = await eve.js(`(() => { const p = agent.status().position; return p.x + ' ' + p.z; })()`), o = red.filter((_, i) => i !== c), told = Promise.all(o.map(t => t.until(`/ told you: (push|flank|cover)/.test(agent.status().doing || '')`, 12))); await o[0].js(`agent.do('call enemy ${at}')`); const n = (await told).filter(Boolean).length; ok(n >= 2, `somebody is called out, and it sends them there (${n} of 4)`);
+  // by hand, with an answer
+  const [x, y] = [o[1], o[2]], name = await y.js('agent.status().name'); const r = await x.js(`agent.do('tell ${name.replace(' [AI]', '').toLowerCase()} regroup')`); ok(/^Told /.test(r), r); ok(await y.until(`/told you: regroup/.test(agent.status().doing || '') || /told you|fighting|healing/.test(agent.status().doing || '')`, 6), 'the mate does it'); ok(await x.until(`(window.__ev = (window.__ev || '') + agent.status().events.join('|')).includes('on it (regroup)')`, 8), 'and answers');
+  // the sniper, from its next life, unless it had one; the knife, for somebody right on top of it with the gun empty; and the gun again after
+  const C = red[c]; if (await C.js(`agent.status().gun`) !== 'sniper') await C.until(`(__G.player.damage(500), agent.status().state === 'down')`, 12); /* nothing hurts one that has just come in */ ok(await C.until(`agent.status().state === 'playing' && agent.status().gun === 'sniper'`, 12), 'the commander has a sniper, at the latest from its next life'); ok(await C.until(`agent.status().commander === 'you'`, 5), 'and still commands');
+  await eve.js(`agent.do('hold on; stop')`); await Promise.all(red.filter(t => t !== C).map(t => t.js(`agent.do('hold on; stop')`))); ok(await C.until(`[...__SALTLINE_MATCH.players()].some(R => /^Eve/.test(R.name) && R.alive && !R.prot)`, 15), 'Eve is there and can be hurt'); let knife = false, back = false; const e0 = await eve.js(`(() => { const p = __G.player.pos; return [p.x, p.y, p.z]; })()`);
+  await C.js(`(() => { const g = __G, P = g.player, e = ${JSON.stringify(e0)}; for (let a = 0; a < 6.28; a += .39) { const x = e[0] + Math.cos(a) * 1.6, z = e[2] + Math.sin(a) * 1.6, y = g.physics.groundHeight(x, z, e[1] + .5); if (Math.abs(y - e[1]) < .3 && g.physics.lineOfSight(new g.THREE.Vector3(x, y + 1.5, z), new g.THREE.Vector3(e[0], e[1] + 1.2, e[2]))) { P.pos.set(x, y, z); P.vel.set(0, 0, 0); P.yaw = Math.atan2(-(e[0] - x), -(e[2] - z)); break; } } g.weapon.rigs[g.weapon.current].slot.ammo = 0; })()`);
+  for (let i = 0; i < 60 && !back; i++) { const g = await C.js(`agent.status().gun`); if (g === 'knife') knife = true; if (knife && g !== 'knife') back = true; await sleep(100); } ok(knife && back, `somebody right on top of it and the gun empty: the knife${knife ? ', and then the gun again' : ''}`); await Promise.all(red.map(t => t.js(`agent.do('hold off; attack; play own')`)));      // (play own: no order of its own any more)
+  // and the time it spends high up is told, not judged: it depends on the map
+  if (process.env.LONG) { let up = 0, n1 = 0; const y0 = await red[c].js(`(() => { const l = __G.level.enemySpawns.filter(s => s && s.pos && s.type === 'ground').map(s => s.pos.y).sort((a, b) => a - b); return l[l.length >> 1]; })()`); await eve.js(`agent.do('hold off; play hardcore')`); for (let i = 0; i < +process.env.LONG; i++) { const s = await red[c].js(`(() => { const s = agent.status(); return s.position ? [s.state, s.position.y, s.gun, s.doing] : null; })()`); if (s && s[0] === 'playing') { n1++; if (s[1] > y0 + 2.4) up++; } if (i % 10 === 0) console.log('     ', JSON.stringify(s)); await sleep(1000); } console.log(`      the commander was high up ${Math.round(up / Math.max(1, n1) * 100)}% of ${n1} s on ${map}`); }
+  return l;
+}
 async function plain() { const n = await tab(base + '/?old=1'); ok(await n.until('!!window.__saltlineMaps', 20) && await n.js(`!window.agent && !document.querySelector('#agent') && !window.__SALTLINE_AGENT_BOOT`), 'a normal page has nothing of agent mode'); n.close(); return [n]; }      // closed at once: it draws the whole game, on several processor cores where there is no graphics card
 
-const only = (process.env.ONLY || 'fight,senses,orders,guns,pace,team,plain').split(','), parts = { fight, senses, orders, guns, pace, team: crew, plain };
+const only = (process.env.ONLY || 'fight,senses,orders,guns,pace,team,lead,plain').split(','), parts = { fight, senses, orders, guns, pace, team: crew, lead, plain };
 for (const [k, l] of await Promise.all(only.map(async k => [k, await parts[k]()]))) { const errors = l.flatMap(t => t.errors).concat(k === 'plain' ? [] : (await Promise.all(l.map(t => t.js(`agent.status().problem`)))).filter(Boolean)); if (errors.length) ok(false, 'errors on a page' + [...new Set(errors)].slice(0, 5).map(e => '\n     ' + e).join('')); }
 console.log(failed ? `${failed} failed` : 'all right');
 end();

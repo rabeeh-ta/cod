@@ -107,10 +107,13 @@ const MAX_DROPS_EACH = 10;
 const DROP_BUDGET = { size: 8, everyMs: 1000 }; // items: eight at once, then one a second
 const TAKE_BUDGET = { size: 10, everyMs: 500 }; // takes: ten at once, then two a second
 // What may be said to one's own side, and how often. see: an opponent near a place; lost: went down, shot from there; help;
-// go: on the way to a place; spot: holding a place; frag: a grenade about to go off there; plan; text: free words
-const TEAM_CALLS = ["see", "lost", "help", "go", "spot", "frag", "plan", "text"];
+// go: on the way to a place; spot: holding a place; frag: a grenade about to go off there; plan; text: free words.
+// do: orders to team mates, one line for each; re: the answer to one; me: what an agent is about, so that a side can split
+// its jobs and agree on a commander. Their places are lists (at), not x and z: a page from before them takes x and z for an opponent
+const TEAM_CALLS = ["see", "lost", "help", "go", "spot", "frag", "plan", "text", "do", "re", "me"];
+const TEAM_ORDERS = ["push", "hold", "cover", "flank", "fall", "group", "free"], TEAM_GUNS = ["rifle", "shotgun", "sniper", "pistol", "knife"], MAX_ORDERS = 9;
 const TEAM_PLANS = ["attack", "hold", "group", "free"];
-const TEAM_BUDGET = { size: 8, everyMs: 500 }, PLAN_BUDGET = { size: 2, everyMs: 8000 }, TEXT_BUDGET = { size: 4, everyMs: 2500 };
+const TEAM_BUDGET = { size: 8, everyMs: 500 }, PLAN_BUDGET = { size: 2, everyMs: 8000 }, TEXT_BUDGET = { size: 4, everyMs: 2500 }, ORDER_BUDGET = { size: 4, everyMs: 2000 };
 const MAX_TEXT = 200; // characters
 const PLAN_WAIT_S = 20; // a plan starts this many seconds after it is called at the latest
 const GUN_ROUNDS = { rifle: [30, 300], shotgun: [6, 128], sniper: [5, 50], knife: [0, 0] }; // [in the magazine, spare]
@@ -172,8 +175,23 @@ function teamCall(o, now, open) {
     if (!fin(o.x, -2000, 2000) || !fin(o.z, -2000, 2000)) return null;
     return { ...d, x: tenth(o.x), z: tenth(o.z), a: fin(o.a, -7, 7) ? Math.round(o.a * 100) / 100 : 0 };
   }
+  if (o.k === "do") {
+    const l = (Array.isArray(o.l) ? o.l.slice(0, MAX_ORDERS) : []).map(teamOrder).filter(Boolean);
+    return l.length ? { k: "do", l, ...(o.c === 1 ? { c: 1 } : {}) } : null;
+  }
+  if (o.k === "re") return typeof o.to === "string" && PEER_RE.test(o.to) && TEAM_ORDERS.includes(o.a) ? { k: "re", to: o.to, a: o.a, ok: o.ok === 1 ? 1 : 0 } : null;
+  if (o.k === "me") return TEAM_GUNS.includes(o.g) && whole(o.p, 0, 3) ? { k: "me", g: o.g, p: o.p, f: o.f === 1 ? 1 : 0, b: o.b === 1 ? 1 : 0, l: o.l === 1 ? 1 : 0 } : null;
   if (!fin(o.x, -2000, 2000) || !fin(o.z, -2000, 2000)) return null;
   return { k: o.k, x: tenth(o.x), z: tenth(o.z), ...(typeof o.who === "string" && PEER_RE.test(o.who) ? { who: o.who } : {}) };
+}
+
+// one line of a "do": what (a), for whom (to; none: for all of the side), where (at), whom to cover (who), which side to go round (s)
+function teamOrder(o) {
+  if (!o || typeof o !== "object" || !TEAM_ORDERS.includes(o.a)) return null;
+  const id = (v) => typeof v === "string" && PEER_RE.test(v), at = Array.isArray(o.at) && fin(o.at[0], -2000, 2000) && fin(o.at[1], -2000, 2000) ? [tenth(o.at[0]), tenth(o.at[1])] : null;
+  if (o.to !== undefined && !id(o.to)) return null;
+  if (o.a === "cover" ? !id(o.who) : ["push", "hold", "flank"].includes(o.a) && !at) return null;
+  return { a: o.a, ...(o.to ? { to: o.to } : {}), ...(at ? { at } : {}), ...(o.a === "cover" ? { who: o.who } : {}), ...(o.a === "flank" && (o.s === 1 || o.s === -1) ? { s: o.s } : {}) };
 }
 
 // a budget that refills: true if `cost` could be paid from it now
@@ -585,7 +603,7 @@ export class Room extends DurableObject {
       if (mine < 0) return;
       const d = teamCall(m.d, now, !!(await this.ctx.storage.get("mm")));
       if (!d) return;
-      const [name, budget] = d.k === "text" ? ["text", TEXT_BUDGET] : d.k === "plan" ? ["plan", PLAN_BUDGET] : ["team", TEAM_BUDGET];
+      const [name, budget] = d.k === "text" ? ["text", TEXT_BUDGET] : d.k === "plan" ? ["plan", PLAN_BUDGET] : d.k === "do" ? ["order", ORDER_BUDGET] : ["team", TEAM_BUDGET];
       if (!spend(r[name] || (r[name] = { n: budget.size, t: now }), now, budget)) return;
       const out = JSON.stringify({ t: "team", from: a.peer, now, d });
       for (const s of this.sockets()) {
