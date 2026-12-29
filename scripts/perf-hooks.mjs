@@ -54,6 +54,10 @@
 //     passes over a light that brings nothing to the point it is drawing. The picture is the same. The lights must stay in the
 //     scene, switched to nothing: taking one out changes the number of lights, and every material's program is made again.
 //
+// 16. Rain on a dry map. Every wall and floor works out the streaks the rain draws on it, three of the five noises in each
+//     point of the picture, and multiplies them by how wet the map is. A map that is never wet marks its materials SL_DRY
+//     (Alpine), and their programs leave the streaks out. The picture is the same.
+//
 //   import { applyPerfHooks } from './perf-hooks.mjs'    (scripts/import.mjs runs it on every import)
 //   node scripts/perf-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -120,6 +124,8 @@ export function applyPerfHooks(html) {
   // 15. a point light that brings nothing to this point of the picture is passed over
   hook(/(getPointLightInfo\( pointLight, geometryPosition, directLight \);[^}]{0,900}?\n\t\t)(RE_Direct\( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight \);)/,
     (m, head, add) => `${head}if ( directLight.visible ) ${add}`, 'the flash lights');
+  // 16. no rain streaks in a material marked dry (the darker band at the foot of a wall, in the next block, is no rain and stays)
+  hook(/#ifndef SL_TRIPLANAR(\n\s+float slSc = vSlPos\.x \+ vSlPos\.z;)/, (m, rest) => `#if !defined( SL_TRIPLANAR ) && !defined( SL_DRY )${rest}`, 'the rain streaks');
   return html;
 }
 

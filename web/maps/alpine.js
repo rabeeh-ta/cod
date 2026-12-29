@@ -212,7 +212,7 @@
       m.color.set(color); m.roughness = 1; m.metalness = 0; m.normalScale.set(nrm, nrm); m.vertexColors = true; if (double) m.side = T.DoubleSide;
       // a cut material lies over the ground and ends where its points say so (their fourth colour number): cobbles over earth, turf over earth
       if (cut) { m.alphaTest = 0.5; m.polygonOffset = true; m.polygonOffsetFactor = -cut; m.polygonOffsetUnits = -cut * 2; }
-      m.defines = { ...src.defines };
+      m.defines = { ...src.defines, SL_DRY: '' };                // it never rains here: no rain streaks in the program (scripts/perf-hooks.mjs, 16)
       const uniforms = { uSlWet: G.mats.uniforms.wet, uSlWetP: { value: new T.Vector4(0.3, 0.5, 0.6, 0) }, uSlMacro: { value: new T.Vector4(...macro) }, uSlUv: { value: new T.Vector3(1, 1, tx.size) }, uSlX: { value: new T.Vector2(1, 0) } };
       m.onBeforeCompile = shader => { src.onBeforeCompile(shader); Object.assign(shader.uniforms, uniforms); };
       m.customProgramCacheKey = src.customProgramCacheKey;

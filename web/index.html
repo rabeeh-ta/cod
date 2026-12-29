@@ -5648,7 +5648,7 @@ float slN3(vec3 x){
     slUp = smoothstep(0.15, 0.85, slWN.y);
     float slExpo = smoothstep(-0.4, -0.05, slWN.y);
     float slStreak = 0.0;
-    #ifndef SL_TRIPLANAR
+    #if !defined( SL_TRIPLANAR ) && !defined( SL_DRY )
       float slSc = vSlPos.x + vSlPos.z;
       slStreak = slN3(vec3(slSc * 9.0, vSlPos.y * 0.55, slSc * 0.7 + 3.0)) * slN3(vec3(slSc * 29.0, vSlPos.y * 1.1, 7.0));
       slStreak = smoothstep(0.12, 0.42, slStreak) * smoothstep(0.3, 0.7, slN3(vec3(slSc * 1.1, vSlPos.y * 0.25, 1.7)));
