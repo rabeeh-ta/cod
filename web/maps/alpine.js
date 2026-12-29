@@ -1245,6 +1245,7 @@ void main(){
   async function makeSky(G) {
     const T = G.THREE, sky = G.render.sky, mat = sky && sky.material;
     if (!mat || !mat.uniforms || !mat.uniforms.uSunDir) { console.warn('[alpine] the sky was left as it is: its material has changed'); return 'kept'; }
+    sky.renderOrder = 1000;                                        // after everything solid: it lies at the far end of the depth, so only what no house or ground covers is drawn (the game drew it first, all over the screen)
     let kind = 'painted';
     try {
       const loader = new T.TextureLoader(), wide = G.renderer.capabilities.maxTextureSize >= 8192;
