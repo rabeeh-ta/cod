@@ -146,8 +146,8 @@
     look: .1,                                       // it looks ten times a second
     react: [.28, .48], again: .8,                   // from seeing somebody to the first shot; out of sight for longer than `again`, it has to react anew
     turn: 5, tilt: 3.5, ease: 13,                   // the fastest it turns (radians a second), and how it slows down as it gets there
-    miss: 8 * DEG, steady: 2.7 * DEG, settle: 1.4, // how far off it aims at first and once settled, and how fast it settles (23 Dec, his: "they are too strong"; it was 5, 1.4 and .9)
-    near: .12, follow: .1,                          // and further off up close (metres), and the faster they cross its view (seconds of that movement): somebody running is harder to hit
+    miss: 6.5 * DEG, steady: 2 * DEG, settle: 1.15, // how far off it aims at first and once settled, and how fast it settles. Halfway (29 Dec, his: the aim error is "too much now") between 5, 1.4, .9 ("they are too strong", 23 Dec) and the 8, 2.7, 1.4 that came after
+    near: .06, follow: .05,                         // and further off up close (metres), and the faster they cross its view (seconds of that movement): somebody running is harder to hit
     memory: 8,                                      // how long it remembers where somebody was
     shots: 90, run: 26, walk: 18, crouch: 6,        // how far it hears (the steps: the game's own distances)
     ear: 14 * DEG, guess: [.75, 1.3],               // how far off it hears the direction, and the distance
@@ -783,8 +783,8 @@
     come: 60, two: 2,                               // from how far mates come, and how many
     claim: 25, apart: 9,                            // seconds a place a mate goes to counts as taken, and metres round it
   };
-  /* Stronger by its head, not by its aim (his, 25 Dec 2026: "stronger, but less load on the agent"; SKILL stays as he set it
-     on 23 Dec). In 728 fights of agents on Maram the health and the rounds each came in with decided most: 56% won at full
+  /* Stronger by its head, not by its aim (his, 25 Dec 2026: "stronger, but less load on the agent"; SKILL is his to
+     set). In 728 fights of agents on Maram the health and the rounds each came in with decided most: 56% won at full
      health, 35% at three quarters, 30% at half; 34% with under ten rounds in the rifle. So with nobody in sight it heals and
      reloads before the next fight. Against the same agents without it, on starts not used to choose it: 48 rounds won and 14
      lost three a side (1.15 kills to 1), 20 and 7 five a side (1.06 to 1). Only in Team deathmatch, where a death is a point for the others: in
