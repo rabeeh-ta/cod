@@ -47,6 +47,13 @@
 //     counts into their programs: the warm-up makes them for every quality an automatic drop can reach, so a drop does
 //     not stop the game while the browser makes them (web/perf.js, post).
 //
+// (11 to 14 are taken by work that is not live yet.)
+//
+// 15. Lights that are off. The game keeps six flash lights in the scene (gun shots, blasts), off nearly all the time, and
+//     three.js works each one out in full for every lit point of the picture whether it shines there or not. The shader now
+//     passes over a light that brings nothing to the point it is drawing. The picture is the same. The lights must stay in the
+//     scene, switched to nothing: taking one out changes the number of lights, and every material's program is made again.
+//
 //   import { applyPerfHooks } from './perf-hooks.mjs'    (scripts/import.mjs runs it on every import)
 //   node scripts/perf-hooks.mjs in.html out.html        (apply to a game file that has the other hooks but not these)
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -110,6 +117,9 @@ export function applyPerfHooks(html) {
   hook(new RegExp(`function ${V}\\((${V})\\)\\{if\\(!(${V})\\.enabled\\|\\|!(${V})\\|\\|\\1>1500\\)return;[^]*?\\[(${V})\\.quality\\.name\\];[^]*?` +
     `try\\{(${V})\\.setQuality\\(\\{\\.\\.\\.(${V})\\[(${V})\\]\\}\\),\\4\\.events\\.emit\\("quality:auto",\\{name:\\7\\}\\)\\}catch\\{\\}return\\}\\}else \\2\\.floorHits=0;(${V})!==\\2\\.scale&&\\(\\2\\.scale=\\8,\\2\\.settle=1,\\5\\.resize\\(\\)\\)\\}`),
     (m, dt, S, adv, game, render, presets) => m.replace(`){if(!${S}.enabled`, () => `){if(${PERF}&&${PERF}.adapt){${PERF}.adapt(${dt},${S},${adv},${game},${render},${presets});return}if(!${S}.enabled`), 'the frame rate');
+  // 15. a point light that brings nothing to this point of the picture is passed over
+  hook(/(getPointLightInfo\( pointLight, geometryPosition, directLight \);[^}]{0,900}?\n\t\t)(RE_Direct\( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight \);)/,
+    (m, head, add) => `${head}if ( directLight.visible ) ${add}`, 'the flash lights');
   return html;
 }
 
